@@ -195,7 +195,63 @@ COMMIT;
     if ($revSum -ne "500") { throw "FAIL [REPEATABLE READ duplicate reversal race]: expected total reversed 500, got $revSum" }
     Write-Output "PASS [REPEATABLE READ duplicate reversal race]: total_reversed=$revSum (capped at original settlement)"
 
-    Write-Output "ALL 3 T02 ISOLATED CONCURRENCY REGRESSION TESTS PASSED."
+    # 4. REPEATABLE READ concurrent branching adjustment posting race (prev=v1)
+    $seedBranch = @'
+DO $$
+DECLARE v_cat uuid;
+BEGIN
+    SELECT id INTO v_cat FROM public.categories WHERE code = 'groceries';
+    INSERT INTO public.report_periods (id, household_id, period_year, period_month, status)
+    VALUES ('70000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001', 2027, 1, 'open');
+
+    INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, posting_type, delta_amount_minor)
+    VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+            '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000001', 'initial', 1000);
+
+    INSERT INTO public.expense_revisions (id, household_id, expense_id, version, payer_member_id, amount_minor, category_id, expense_date, reason, changed_by_member_id, status) VALUES
+        ('40000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 2, '20000000-0000-4000-8000-000000000001', 1200, v_cat, DATE '2026-12-15', 'v2', '20000000-0000-4000-8000-000000000001', 'active'),
+        ('40000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 3, '20000000-0000-4000-8000-000000000001', 1500, v_cat, DATE '2026-12-15', 'v3', '20000000-0000-4000-8000-000000000001', 'active');
+
+    INSERT INTO public.expense_splits (household_id, revision_id, member_id, amount_minor) VALUES
+        ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 1200),
+        ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000002', 1500);
+END $$;
+'@
+    $r = Run-Psql -Container $c -Sql $seedBranch
+    if ($r.ExitCode -ne 0) { throw "SeedBranch failed: $($r.Output)" }
+
+    $sqlAdj1 = @"
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT 1;
+INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+        '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002',
+        '40000000-0000-4000-8000-000000000001', 'adjustment', 200);
+SELECT pg_sleep(1.5);
+COMMIT;
+"@
+    $sqlAdj2 = @"
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT 1;
+SELECT pg_sleep(0.4);
+INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+        '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000003',
+        '40000000-0000-4000-8000-000000000001', 'adjustment', 500);
+COMMIT;
+"@
+    $j1 = Start-Job -ScriptBlock { param($cn,$s) $s | docker exec -i $cn psql -U postgres -d postgres -v ON_ERROR_STOP=1 2>&1; exit $LASTEXITCODE } -ArgumentList $c, $sqlAdj1
+    $j2 = Start-Job -ScriptBlock { param($cn,$s) $s | docker exec -i $cn psql -U postgres -d postgres -v ON_ERROR_STOP=1 2>&1; exit $LASTEXITCODE } -ArgumentList $c, $sqlAdj2
+    Wait-Job $j1, $j2 | Out-Null
+    $adjCount = (Run-Psql -Container $c -Sql "SELECT COUNT(*) FROM public.expense_period_postings WHERE expense_id='30000000-0000-4000-8000-000000000001' AND posting_type='adjustment';").Output.Trim()
+    $postSum = (Run-Psql -Container $c -Sql "SELECT SUM(delta_amount_minor) FROM public.expense_period_postings WHERE expense_id='30000000-0000-4000-8000-000000000001';").Output.Trim()
+    Remove-Job $j1, $j2
+    if ($adjCount -ne "1" -or ($postSum -ne "1200" -and $postSum -ne "1500")) {
+        throw "FAIL [REPEATABLE READ branching adjustment race]: expected 1 adjustment & sum 1200 or 1500, got adjCount=$adjCount sum=$postSum"
+    }
+    Write-Output "PASS [REPEATABLE READ branching adjustment race]: adjustments=$adjCount cumulative_sum=$postSum (no double-count)"
+
+    Write-Output "ALL 4 T02 ISOLATED CONCURRENCY REGRESSION TESTS PASSED."
 } finally {
     docker rm -f $c 2>$null | Out-Null
 }

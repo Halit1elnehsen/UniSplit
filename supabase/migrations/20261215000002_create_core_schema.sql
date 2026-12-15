@@ -348,8 +348,21 @@ DECLARE
     v_prev_status text;
     v_prev_amount bigint;
     v_prev_effective bigint;
+    v_last_posted_rev_id uuid;
+    v_last_posted_version integer;
     v_expected_delta bigint;
 BEGIN
+    -- Serialize concurrent postings for the same expense across all isolation levels.
+    UPDATE public.expenses
+       SET posting_lock_version = posting_lock_version + 1
+     WHERE id = NEW.expense_id
+       AND household_id = NEW.household_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Expense % not found in household %', NEW.expense_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
     -- Touching report_periods serializes concurrent period closing vs posting even under REPEATABLE READ.
     UPDATE public.report_periods
        SET posting_lock_version = posting_lock_version + 1
@@ -379,9 +392,25 @@ BEGIN
             USING ERRCODE = '23503';
     END IF;
 
+    SELECT p.revision_id, r.version
+      INTO v_last_posted_rev_id, v_last_posted_version
+      FROM public.expense_period_postings p
+      JOIN public.expense_revisions r
+        ON r.id = p.revision_id
+       AND r.expense_id = p.expense_id
+       AND r.household_id = p.household_id
+     WHERE p.expense_id = NEW.expense_id
+       AND p.household_id = NEW.household_id
+     ORDER BY r.version DESC
+     LIMIT 1;
+
     v_rev_effective := CASE WHEN v_rev_status = 'active' THEN v_rev_amount ELSE 0 END;
 
     IF NEW.posting_type = 'initial' THEN
+        IF v_last_posted_rev_id IS NOT NULL THEN
+            RAISE EXCEPTION 'Expense % already has a posted revision (v%); cannot insert another initial posting', NEW.expense_id, v_last_posted_version
+                USING ERRCODE = '23514';
+        END IF;
         IF v_rev_version <> 1 THEN
             RAISE EXCEPTION 'Initial posting requires revision version 1 (got v%)', v_rev_version
                 USING ERRCODE = '23514';
@@ -398,6 +427,16 @@ BEGIN
         IF NOT FOUND THEN
             RAISE EXCEPTION 'Previous revision % not found for expense %', NEW.previous_revision_id, NEW.expense_id
                 USING ERRCODE = '23503';
+        END IF;
+
+        IF v_last_posted_rev_id IS NULL THEN
+            RAISE EXCEPTION 'Adjustment posting requires an existing posted revision for expense %', NEW.expense_id
+                USING ERRCODE = '23514';
+        END IF;
+
+        IF NEW.previous_revision_id <> v_last_posted_rev_id THEN
+            RAISE EXCEPTION 'Adjustment previous_revision_id (%) must match latest posted revision (%) for expense %', NEW.previous_revision_id, v_last_posted_rev_id, NEW.expense_id
+                USING ERRCODE = '23514';
         END IF;
 
         IF v_prev_version >= v_rev_version THEN
@@ -574,6 +613,7 @@ CREATE TABLE public.expenses (
     created_by_member_id uuid NOT NULL,
     current_revision_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
+    posting_lock_version bigint NOT NULL DEFAULT 0,
     CONSTRAINT uq_expenses_household_id_id UNIQUE (household_id, id),
     CONSTRAINT fk_expenses_creator_same_household
         FOREIGN KEY (household_id, created_by_member_id)
@@ -787,6 +827,14 @@ CREATE TABLE public.expense_period_postings (
 
 CREATE INDEX idx_expense_period_postings_household_period
     ON public.expense_period_postings (household_id, period_id);
+
+CREATE UNIQUE INDEX uq_expense_period_postings_one_initial_per_expense
+    ON public.expense_period_postings (expense_id)
+    WHERE posting_type = 'initial';
+
+CREATE UNIQUE INDEX uq_expense_period_postings_prev_revision
+    ON public.expense_period_postings (previous_revision_id)
+    WHERE previous_revision_id IS NOT NULL;
 
 CREATE TABLE public.audit_logs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

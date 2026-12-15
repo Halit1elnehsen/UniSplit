@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(51);
+SELECT plan(57);
 
 -- ============================================================================
 -- 1. Schema, RLS, Default-Deny & Seeded Categories Checks
@@ -603,6 +603,85 @@ SELECT throws_ok(
     '23514',
     NULL,
     'Clearing expenses.current_revision_id to NULL is rejected'
+);
+
+-- ============================================================================
+-- 7. T02-R02 Regression Tests (Linear Posting Chain: Increase / Decrease / Unchanged)
+-- ============================================================================
+
+-- Add v3=300 (increase), v4=120 (decrease), v5=120 (unchanged amount) for expense #1
+DO $$
+DECLARE v_cat uuid;
+BEGIN
+    SELECT id INTO v_cat FROM public.categories WHERE code = 'groceries';
+
+    INSERT INTO public.expense_revisions (id, household_id, expense_id, version, payer_member_id, amount_minor, category_id, expense_date, reason, changed_by_member_id, status) VALUES
+        ('40000000-0000-4000-8000-000000000012', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 3, '20000000-0000-4000-8000-000000000001', 300, v_cat, DATE '2026-12-15', 'Increase to 300', '20000000-0000-4000-8000-000000000001', 'active'),
+        ('40000000-0000-4000-8000-000000000013', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 4, '20000000-0000-4000-8000-000000000001', 120, v_cat, DATE '2026-12-15', 'Decrease to 120', '20000000-0000-4000-8000-000000000001', 'active'),
+        ('40000000-0000-4000-8000-000000000014', '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 5, '20000000-0000-4000-8000-000000000001', 120, v_cat, DATE '2026-12-15', 'Unchanged amount 120', '20000000-0000-4000-8000-000000000001', 'active');
+
+    INSERT INTO public.expense_splits (household_id, revision_id, member_id, amount_minor) VALUES
+        ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000102', 300),
+        ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000102', 120),
+        ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000014', '20000000-0000-4000-8000-000000000102', 120);
+
+    SET CONSTRAINTS ALL IMMEDIATE;
+    SET CONSTRAINTS ALL DEFERRED;
+END $$;
+
+-- Branching v3 off v1 (when v2 is already posted) MUST be rejected to prevent double counting
+SELECT throws_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000012',
+              '40000000-0000-4000-8000-000000000001', 'adjustment', 299)$$,
+    '23514',
+    NULL,
+    'Branching adjustment from older revision v1 when v2 is already posted is rejected'
+);
+
+-- Duplicate initial posting for same expense is rejected
+SELECT throws_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000012', 'initial', 300)$$,
+    '23514',
+    NULL,
+    'Second initial posting for an expense with existing postings is rejected'
+);
+
+-- Increasing amount: v2(250) -> v3(300), delta = +50
+SELECT lives_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000012',
+              '40000000-0000-4000-8000-000000000011', 'adjustment', 50)$$,
+    'Increasing adjustment posting (v2=250 -> v3=300, delta=+50) linked to latest posted revision succeeds'
+);
+
+-- Decreasing amount: v3(300) -> v4(120), delta = -180
+SELECT lives_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000013',
+              '40000000-0000-4000-8000-000000000012', 'adjustment', -180)$$,
+    'Decreasing adjustment posting (v3=300 -> v4=120, delta=-180) linked to latest posted revision succeeds'
+);
+
+-- Unchanged amount: v4(120) -> v5(120), delta = 0
+SELECT lives_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000014',
+              '40000000-0000-4000-8000-000000000013', 'adjustment', 0)$$,
+    'Unchanged-amount adjustment posting (v4=120 -> v5=120, delta=0) succeeds'
+);
+
+-- Telescope sum invariant: SUM(delta_amount_minor) across all postings for expense #1 MUST equal latest posted revision (120)
+SELECT is(
+    (SELECT SUM(delta_amount_minor)::bigint FROM public.expense_period_postings WHERE expense_id = '30000000-0000-4000-8000-000000000001'),
+    120::bigint,
+    'Cumulative posting sum for expense #1 equals exact latest posted revision amount (120)'
 );
 
 SELECT * FROM finish();
