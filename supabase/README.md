@@ -74,3 +74,7 @@ Start via the fail-closed shell launcher:
   .\supabase\scripts\test-default-privileges.ps1
   ```
 - `analytics.enabled` is set to `false` (approved by project owner) to avoid enabling insecure unencrypted Docker TCP `2375` for local Vector log collection.
+
+## T03 izole Auth doğrulaması
+
+`.\supabase\scripts\test-t03-auth.ps1` yerel Docker Desktop Linux bağlamında, mevcut PostgreSQL 17.12.0.006, GoTrue v2.199.0 ve PostgREST v16.7 imajlarıyla çalışır. İmajları indirmez. Geçici konteynerler dış ağa kapalıdır, host portu yayımlamaz ve mount kullanmaz. Gerçek yerel Auth oturumlarıyla RLS ve doğrudan yazma reddini sınar. 57 T02 ve 28 T03 pgTAP kontrolü de aynı geçici veritabanında çalışır. Mevcut yerel veya bulut veritabanına bağlanmaz.

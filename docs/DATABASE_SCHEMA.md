@@ -34,3 +34,7 @@ View erişimi security_invoker (uyumlu PostgreSQL) ve RLS ile veya dışarıya k
 - expense_revisions, expense_splits, audit_logs ve onay/ters kayıtlar append-only olmalı. Uygulama rollerinden UPDATE/DELETE kaldırılır. DB trigger değişiklik/silmeyi reddeder. expenses.current_revision_id yalnız kontrollü RPC ile ilerler. Yetkili bakım ve veri silme politikası ayrıca karara bağlanır.
 - Kapanan ayın görüntüsü veya eşdeğer değişmez dönem kayıtları korunur. Geçmiş giderin yeni revizyonu önceki ve yeni çift bazlı etkilerin farkını güncel Europe/Istanbul dönemine bir kez kaydeder. Aynı farkı güncel revizyon ve düzeltme kaydından iki kez sayma. Kapanış ile gider yazımı aynı ev kilidi altında sıralanır. Dönem kapanış ve ilk geriye tarihli gider politikası T10/T06 öncesi karara bağlanır.
 - Onaylı ödeme ters kaydı iki farklı tarafın onayına bağlıdır. Asıl ödeme korunur, ters kayıt bir kez etkili olur. Aynı çiftteki bekleyen rezervasyonlar ve taşma sınırları kilit altında tekrar doğrulanır. Kısmi düzeltme açık karardır.
+
+## T03 erişim katmanı
+
+Fiziksel T02 tabloları korunur. T03 migration'ı tablo/kolon izinleri, SELECT politikaları ve özel üyelik yardımcılarını ekler. Tüm yazmalar ve gelecekteki RPC'ler kapalıdır. Güncel erişim matrisi [T03 güvenlik tasarımındadır](plans/T03-security-design.md).
