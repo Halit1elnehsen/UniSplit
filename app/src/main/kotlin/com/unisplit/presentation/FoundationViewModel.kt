@@ -11,9 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class FoundationUiState(val appName: String)
 
 @HiltViewModel
-class FoundationViewModel @Inject constructor(
-    appInfoRepository: AppInfoRepository
-) : ViewModel() {
+class FoundationViewModel @Inject constructor(appInfoRepository: AppInfoRepository) : ViewModel() {
     private val mutableState = MutableStateFlow(
         FoundationUiState(appName = appInfoRepository.getAppInfo().name)
     )
