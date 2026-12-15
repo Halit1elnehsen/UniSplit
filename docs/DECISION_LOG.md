@@ -16,10 +16,10 @@ UniSplit çalışma adı, öğrenci hedefi, Android, online, başlangıç ücret
 
 ## Açık kullanıcı kararları
 - T02 öncesi gider tutarı, üye sayısı, taşma ve kategori çevirisi kararları onaylandı (aşağıda T02 bölümü).
-- T03/T05 öncesi davet süresi, kullanım sayısı ve rate limit eşikleri, geçmiş üyelerin erişim kapsamı, son yöneticinin arşivlemesi ve üyelikten çıkarma.
+- T03/T05 için davet, geçmiş üyelik, arşivleme ve üyelikten çıkarma kararları onaylandı. Aşağıdaki T03 bölümüne bakın.
 - T06 öncesi payer seçme ve geçmiş gider düzenleme yetkileri, geriye tarihli ilk gider politikası. T10 öncesi ayın ne zaman ve kim tarafından kapatılacağı.
 - T08 öncesi düzeltmeyi kimin başlatacağı, kısmi ters düzeltmenin desteklenip desteklenmeyeceği, onay süresi ve üyelikten ayrılmış tarafların durumu. İki taraf onayı kararı kesindir.
-- T03 öncesi veri gizliliği ve silme/anonimleştirme yaklaşımı, T14 öncesi saklama süresi, yedek/restore ve yayın maliyeti.
+- Veri gizliliği ve silme/anonimleştirme yaklaşımı T03 için onaylandı. T14 öncesi saklama süresi, yedek/restore ve yayın maliyeti açık.
 - GitHub planı ve Actions kotası hesapta doğrulanmadı.
 
 ## Süreç
@@ -41,3 +41,14 @@ T01-01 için Antigravity CHANGES_REQUESTED sonucu ekli review raporundan kaydedi
 - Tüm finansal değerler `bigint` kuruş olarak saklanır; sayısal taşmada işlem SQLSTATE `22003` ile reddedilir.
 - Kategoriler sabit kodlarla (`categories.code`) ve TR/AR/EN çevirileriyle (`category_translations`) tutulur; görsel ikon kararı kullanıcıya aittir.
 - T02 aşamasında tüm 18 tabloda RLS etkin (varsayılan red) ve `PUBLIC`/`anon`/`authenticated` doğrudan tablo/fonksiyon yetkileri kaldırılmıştır; RLS politikaları ve RPC'ler T03+ kapsamındadır. Kısmi ters kayıt ve diğer açık ürün kararları bu görevde kesinleştirilmemiştir.
+
+## T03 — Proje sahibinin 15.12.2026 kararları
+
+Kararlar görev tanımında bildirildi.
+
+- Davet bağlantısı 24 saat geçerli ve tek kullanımlıdır. 15 dakikada en fazla 5 başarısız deneme yapılabilir. Sayaç kapsamı ve yarış güvenliği T05 öncesi netleştirilir.
+- Ayrılan üye yalnız yetkili olduğu geçmiş kayıtları görebilir. T03, doğrudan finansal katılımı ve üyelik zamanını esas alan muhafazakâr okuma sınırını uygular.
+- Borcu, alacağı veya bekleyen ödemesi olan üye çıkarılamaz. Son yönetici tüm borçlar ve bekleyen işlemler kapandıktan sonra evi arşivleyebilir.
+- Hesap silinince kişisel bilgiler silinir. Gerekli finansal geçmiş anonimleştirilerek korunur. Uygulama ve saklama ayrıntıları ilgili görevde doğrulanır.
+- E-posta diğer üyelere gösterilmez.
+- T03 yalnız okuma izinlerini açar. Davet, üyelik, silme ve finansal yazma RPC'leri sonraki görevlerin doğrulamasını bekler.

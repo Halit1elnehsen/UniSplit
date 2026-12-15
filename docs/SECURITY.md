@@ -1,5 +1,5 @@
 # Güvenlik tasarımı
-- Varsayılan erişim reddi. anon finansal tablo/veri okuyamaz; aktif üyeler yalnız kendi evlerinin yetkili verilerini okuyabilir. Ayrılan kişi yeni ev verilerine ulaşamaz. Geçmiş rapor erişimi ve hesap silme/anonimleştirme T03/T14 açık karar.
+- Varsayılan erişim reddi. anon finansal tablo/veri okuyamaz; aktif üyeler yalnız kendi evlerinin yetkili verilerini okuyabilir. Ayrılan kişi yeni ev verilerine ulaşamaz. Ayrılmış üyenin yalnız yetkili geçmiş kayıtları görmesi ve hesap silmede kişisel bilgilerin kaldırılıp gerekli finansal geçmişin anonimleştirilmesi onaylandı. T03 erişim sınırları aşağıda belgelenir.
 - RLS tüm açılan tablolarda; tablo ve fonksiyon grants ayrı denetlenir. Finansal doğrudan INSERT/UPDATE/DELETE reddedilir. Bildirim yalnız alıcı tarafından okunur/okundu işaretlenir. Profilde yalnız izinli alanlar, e-posta diğer üyelere ifşa edilmez.
 - RPC kimlik kaynağı auth.uid(); request actor/user alanına güvenme. SECURITY DEFINER gerekirse dar ayrıcalık, sabit/boş search_path, şema nitelikli isimler, PUBLIC/anon execute revoke ve açık grant; recursion ve view RLS bypass testleri.
 - Davet tokenı kriptografik rastgele, hash saklama, süre, tek kullanımlık önerisi, brute-force/rate limit tasarımı. Tokenlar loglanmaz. Google OAuth redirect ve email doğrulaması güvenli şekilde yapılandırılır. Sadece public/publishable key istemcide; service role hiçbir zaman istemcide değil.
@@ -11,8 +11,8 @@ Resmi başvuru: https://supabase.com/docs/guides/database/postgres/row-level-sec
 ## R01 güvenlik sınırları
 - Idempotency yanıtı aktif üyelik ve işlem/nesne yetkisi doğrulanmadan dönmez. Ayrılma sonrası eski anahtar finansal veriyi açmaz. Çakışan istekler unique kısıt ve transaction ile korunur.
 - Revizyon, pay ve audit kayıtları uygulama rollerince değiştirilemez veya silinemez. DB seviyesinde grants ve tetikleyici koruması test edilir. Yetkili bakım politikası ayrıca incelenir.
-- Davet tahmin saldırılarına karşı yüksek entropili token, hash, süre ve sunucu tarafı deneme sınırı gerekir. Eşik ve kullanım sayısı açık karardır. Geçersiz denemelerin sayacı hata rollback'iyle kaybolmamalı. Beklenen ret için işlem sonucu döndürme yaklaşımı T03'te test edilir.
-- Profil satırının görünürlüğü ve alan görünürlüğü ayrı korunur. E-posta açılmaz. Aktif ortak evde yalnız gerekli display_name alanı için güvenli görünüm/RPC önerilir. Ayrılmış üye ve geçmiş ev erişimi kullanıcı kararını bekler.
+- Davet tahmin saldırılarına karşı yüksek entropili token, hash, süre ve sunucu tarafı deneme sınırı gerekir. 24 saat, tek kullanım ve 15 dakikada 5 başarısız deneme onaylıdır. Sayaç hata rollback'iyle kaybolmamalı. İşlem ve yarış testleri T05 kapsamında yapılır.
+- Profil satırının görünürlüğü ve alan görünürlüğü ayrı korunur. E-posta açılmaz. T03 aktif ortak evde yalnız id ve display_name alanlarını açar. Ayrılmış üye yalnız doğrudan katıldığı ve üyelik zaman aralığına giren geçmiş kayıtlara erişir.
 ## Public GitHub deposu güvenliği
 - Proje sahibi Halit1elnehsen/UniSplit için PUBLIC görünürlüğü onayladı. Kaynaklar, geçmiş, PR'lar ve Actions çıktıları herkese açık olabilecek şekilde incelenir.
 - Her yetkili push öncesi değişiklikler ve Git geçmişi sır ve kişisel veri açısından incelenir. Gerçek öğrenci verisi, erişim tokenı, service_role anahtarı, OAuth sırrı, imzalama anahtarı ve üretim verisi yayımlanmaz. .env, local.properties, *.jks, *.keystore ve benzeri yerel dosyalar dışlanır. .gitignore tek başına güvenlik kontrolü değildir.
@@ -22,3 +22,9 @@ Resmi başvuru: https://supabase.com/docs/guides/database/postgres/row-level-sec
 - Sır sızıntısı şüphesinde sahibine bildir, etkilenen sırrın iptal ve yenilenmesini önceliklendir. Geçmiş temizliği ve diğer yıkıcı işlemler ayrı onay gerektirir.
 
 Resmi kaynaklar [GitHub Actions güvenli kullanımı](https://docs.github.com/en/actions/reference/security/secure-use), [pull_request_target güvenliği](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), [secret scanning](https://docs.github.com/en/code-security/concepts/secret-security/about-alerts) ve [branch koruması](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+
+## T03 uygulanan güvenlik sınırları
+
+[18 tablo erişim matrisi ve testler](plans/T03-security-design.md) T03 migration'ının esasını oluşturur. Tüm doğrudan yazmalar kapalıdır. Authenticated okuma yalnız gerekli tablo ve kolonlara verilir. Anon rolü ve anonim Auth oturumları uygulama verisine erişemez. RLS, üyelik ve alıcı kontrolü için sabit search_path kullanan özel yardımcılar içerir. Bu şema Data API'ye açılmaz.
+
+Davet süresi, tek kullanım, başarısız deneme sınırı, üyelikten çıkarma ve arşivleme kararları [karar günlüğünde](DECISION_LOG.md) kayıtlıdır. İlgili RPC'ler henüz açık değildir. Hesap silme ve anonimleştirme bu görevde uygulanmaz. Geçmiş erişimin kapsamı genişletilecekse ürün kararı gerekir.

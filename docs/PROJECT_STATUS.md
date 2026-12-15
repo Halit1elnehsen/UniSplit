@@ -12,4 +12,7 @@ T01-03: Yerel Docker/Supabase altyapısı, fail-closed güvenlik kapısı, negat
 
 T01-04: Android CI, Detekt, Ktlint ve Turbine entegrasyonu [PR #4](https://github.com/Halit1elnehsen/UniSplit/pull/4) ile `main` dalına merge edildi.
 
-T02: Antigravity tarafından 18 tablolu PostgreSQL çekirdek şeması (`20261215000002_create_core_schema.sql`), 57 maddelik pgTAP test paketi (`supabase/tests/001_core_schema_pgtap.sql`) ve 4 izole `REPEATABLE READ` eş zamanlılık testi (`supabase/scripts/test-t02-concurrency.ps1`) `task/T02` dalında hazırlandı. `supabase db reset`, `supabase test db` (57/57) ve eş zamanlılık testleri (4/4) başarılı. RLS politikaları T03'e bırakıldı; tüm tablolarda RLS etkin ve doğrudan yetkiler kapalı. Codex bağımsız review bekleniyor. T03/T04 başlatılmadı.
+T02: 18 tabloluk şema, 57 pgTAP ve 4 eşzamanlılık testi bağımsız review sonrası [PR #5](https://github.com/Halit1elnehsen/UniSplit/pull/5) ile merge edildi. Merge SHA 01a94a65a6ec0d490252591f2dfcd1b1848c6276.
+
+
+T03: RLS ve açık izin migration'ı, 28 pgTAP kontrolü ve yerel gerçek Auth/PostgREST testi task/T03 üzerinde hazırlandı. 57/57 pgTAP, 28/28 güvenlik kontrolü, 4/4 eşzamanlılık ve 34 Auth kontrolü geçti. Antigravity bağımsız review bekleniyor. T04 başlatılmadı.

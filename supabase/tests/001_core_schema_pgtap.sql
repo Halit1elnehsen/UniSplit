@@ -25,7 +25,7 @@ SELECT is(
        JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity = true),
     18,
-    'All 18 core tables have Row Level Security enabled (default-deny before T03)'
+    'All 18 core tables have Row Level Security enabled'
 );
 
 SELECT is(
@@ -47,7 +47,7 @@ SELECT ok(
     AND NOT has_table_privilege('authenticated', 'public.audit_logs', 'INSERT')
     AND NOT has_function_privilege('anon', 'public.safe_add_minor(bigint, bigint)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'public.safe_add_minor(bigint, bigint)', 'EXECUTE'),
-    'Unauthorized roles (anon/authenticated) have zero direct table or function privileges'
+    'Client roles cannot write expenses or audit logs and cannot execute internal arithmetic'
 );
 
 -- ============================================================================
