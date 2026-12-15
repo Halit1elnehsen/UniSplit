@@ -30,14 +30,21 @@
 
 ---
 
-## 2. Doğrulama Kanıtları
+## 2. Doğrulama Kanıtları (T02-R01 Güncel)
 
 | Kontrol | Komut | Exit Code | Sonuç |
 |---|---|---|---|
-| Temiz Migration Uygulaması | `supabase db reset` | `0` | `20261215000001` ve `20261215000002` hatasız uygulandı |
-| pgTAP Bütünlük Testleri | `supabase test db` | `0` | `supabase/tests/001_core_schema_pgtap.sql` — **38/38 geçti** (`Result: PASS`) |
+| Temiz Migration Uygulaması | `supabase db reset` | `0` | `20261215000001` ve `20261215000002` temiz uygulandı |
+| pgTAP Bütünlük Testleri | `supabase test db` | `0` | `supabase/tests/001_core_schema_pgtap.sql` — **51/51 PASS** (38 temel + 13 T02-R01 regresyon testi) |
+| İzole Eş Zamanlılık Testleri (`REPEATABLE READ`) | `.\supabase\scripts\test-t02-concurrency.ps1` | `0` | **3/3 PASS** (`--network none` geçici Postgres 17.12: 20 üye sınırı, dönem kapatma vs posting yarışı, tekrarlanan ters kayıt yarışı) |
 | Yapılandırma Doğrulaması | `supabase config validate` | `0` | `valid: true`, `0` hata, `0` uyarı |
 | Satır Sonu / Diff Kontrolü | `git diff --check` | `0` | Temiz |
+
+### T02-R01 Düzeltilen 4 Bulgu
+1. **P0 — Ters ödeme bütünlüğü:** `settlement_reversals` → `settlement_corrections` `(household_id, correction_id, original_settlement_id)` composite FK ile bağlandı; düzeltme yalnızca `confirmed` ödemede, onay yalnızca `payer`/`receiver` taraflarınca, ters kayıt yalnızca her iki tarafın onayıyla ve toplam ters tutar `<= original_settlement.amount_minor` sınırı altında kabul edilir (kısmi düzeltme politikası açık bırakıldı).
+2. **P0 — Kapalı dönem koruması:** `expense_period_postings` tablosuna `expense_id` ve `(household_id, expense_id, previous_revision_id)` composite FK eklendi; `BEFORE INSERT` tetikleyicisi `report_periods.posting_lock_version` güncelleyerek dönem kapatmayla sıralanır, kapalı döneme yeni kaydı reddeder (`55000`) ve `delta_amount_minor` değerini revizyon farkıyla doğrular.
+3. **P1 — `REPEATABLE READ` 20 üye sınırı:** `households.lock_version` güncellemesiyle eş zamanlı işlemler tüm izolasyon seviyelerinde seri hale getirildi (`active_members = 20` garantili).
+4. **P1 — `expenses.current_revision_id` ileri yönlü & boşaltılamaz:** `BEFORE UPDATE` tetikleyicisi `NULL`'a çekmeyi ve eski/aynı sürüme geri dönmeyi reddeder (`23514`); ertelenebilir `AFTER INSERT OR UPDATE` tetikleyicisi commit anında `current_revision_id IS NOT NULL` olmasını zorunlu kılar.
 
 ---
 

@@ -1,12 +1,12 @@
 -- T02: UniSplit Core PostgreSQL Schema
 -- All financial amounts are stored in integer minor units (kurus, bigint).
 -- Max single expense: 100,000 TL (10,000,000 kurus); min single expense: 1 kurus.
--- Max active members per household: 20.
+-- Max active members per household: 20 (enforced across READ COMMITTED and REPEATABLE READ).
 -- RLS is enabled (default-deny) and table/function privileges are explicitly revoked
 -- from PUBLIC, anon, and authenticated; RLS policies and RPCs are implemented in T03+.
 
 -- ============================================================================
--- 1. Helper Trigger Functions (append-only, membership limits, split integrity)
+-- 1. Helper Trigger Functions
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.prevent_mutation()
@@ -51,7 +51,11 @@ BEGIN
     END IF;
 
     IF NEW.left_at IS NULL THEN
-        PERFORM 1 FROM public.households WHERE id = NEW.household_id FOR UPDATE;
+        -- Mutating households.lock_version forces write-write conflict (SQLSTATE 40001)
+        -- under REPEATABLE READ / SERIALIZABLE and serializes under READ COMMITTED.
+        UPDATE public.households
+           SET lock_version = lock_version + 1
+         WHERE id = NEW.household_id;
 
         SELECT COUNT(*)
           INTO v_active_count
@@ -67,6 +71,76 @@ BEGIN
     END IF;
 
     RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enforce_expense_current_revision_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_old_version integer;
+    v_new_version integer;
+BEGIN
+    IF OLD.household_id <> NEW.household_id OR OLD.created_by_member_id <> NEW.created_by_member_id THEN
+        RAISE EXCEPTION 'Cannot change household_id or created_by_member_id on expenses'
+            USING ERRCODE = '55000';
+    END IF;
+
+    IF OLD.current_revision_id IS NOT NULL THEN
+        IF NEW.current_revision_id IS NULL THEN
+            RAISE EXCEPTION 'expenses.current_revision_id cannot be cleared once set'
+                USING ERRCODE = '23514';
+        END IF;
+
+        IF NEW.current_revision_id <> OLD.current_revision_id THEN
+            SELECT version INTO v_old_version
+              FROM public.expense_revisions
+             WHERE id = OLD.current_revision_id
+               AND expense_id = NEW.id
+               AND household_id = NEW.household_id;
+
+            SELECT version INTO v_new_version
+              FROM public.expense_revisions
+             WHERE id = NEW.current_revision_id
+               AND expense_id = NEW.id
+               AND household_id = NEW.household_id;
+
+            IF v_new_version IS NULL THEN
+                RAISE EXCEPTION 'Target current_revision_id % does not belong to expense %', NEW.current_revision_id, NEW.id
+                    USING ERRCODE = '23503';
+            END IF;
+
+            IF v_old_version IS NOT NULL AND v_new_version <= v_old_version THEN
+                RAISE EXCEPTION 'expenses.current_revision_id must move forward (old v%, new v%)', v_old_version, v_new_version
+                    USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.validate_expense_has_current_revision()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_current_rev uuid;
+BEGIN
+    SELECT current_revision_id INTO v_current_rev
+      FROM public.expenses
+     WHERE id = NEW.id;
+
+    IF v_current_rev IS NULL THEN
+        RAISE EXCEPTION 'Expense % must have a non-null current_revision_id at commit', NEW.id
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NULL;
 END;
 $$;
 
@@ -91,6 +165,154 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.enforce_settlement_correction_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_status text;
+BEGIN
+    SELECT status INTO v_status
+      FROM public.settlements
+     WHERE id = NEW.original_settlement_id
+       AND household_id = NEW.household_id
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Original settlement % not found in household %', NEW.original_settlement_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF v_status <> 'confirmed' THEN
+        RAISE EXCEPTION 'Settlement correction requires confirmed settlement (actual status=%)', v_status
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enforce_correction_approval_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_status text;
+    v_payer uuid;
+    v_receiver uuid;
+BEGIN
+    SELECT s.status, s.payer_member_id, s.receiver_member_id
+      INTO v_status, v_payer, v_receiver
+      FROM public.settlement_corrections sc
+      JOIN public.settlements s
+        ON s.id = sc.original_settlement_id
+       AND s.household_id = sc.household_id
+     WHERE sc.id = NEW.correction_id
+       AND sc.household_id = NEW.household_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Settlement correction % not found in household %', NEW.correction_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF v_status <> 'confirmed' THEN
+        RAISE EXCEPTION 'Cannot approve correction for non-confirmed settlement (status=%)', v_status
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF NEW.member_id <> v_payer AND NEW.member_id <> v_receiver THEN
+        RAISE EXCEPTION 'Only settlement payer or receiver may approve correction %', NEW.correction_id
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enforce_settlement_reversal_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_status text;
+    v_payer uuid;
+    v_receiver uuid;
+    v_orig_amount bigint;
+    v_approval_count integer;
+    v_existing_reversed bigint := 0;
+    v_row_amount bigint;
+    v_new_total bigint;
+BEGIN
+    -- Serialize concurrent reversals on the same household/settlement across isolation levels.
+    UPDATE public.households
+       SET lock_version = lock_version + 1
+     WHERE id = NEW.household_id;
+
+    -- Verify correction belongs to the exact same household and original_settlement_id before amount checks.
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.settlement_corrections
+         WHERE id = NEW.correction_id
+           AND household_id = NEW.household_id
+           AND original_settlement_id = NEW.original_settlement_id
+    ) THEN
+        RAISE EXCEPTION 'Correction % does not belong to settlement % in household %', NEW.correction_id, NEW.original_settlement_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    SELECT status, payer_member_id, receiver_member_id, amount_minor
+      INTO v_status, v_payer, v_receiver, v_orig_amount
+      FROM public.settlements
+     WHERE id = NEW.original_settlement_id
+       AND household_id = NEW.household_id
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Original settlement % not found in household %', NEW.original_settlement_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF v_status <> 'confirmed' THEN
+        RAISE EXCEPTION 'Settlement reversal requires confirmed settlement (status=%)', v_status
+            USING ERRCODE = '23514';
+    END IF;
+
+    -- Require approvals from BOTH distinct settlement parties (payer and receiver).
+    SELECT COUNT(DISTINCT member_id)
+      INTO v_approval_count
+      FROM public.correction_approvals
+     WHERE correction_id = NEW.correction_id
+       AND household_id = NEW.household_id
+       AND member_id IN (v_payer, v_receiver);
+
+    IF v_approval_count < 2 THEN
+        RAISE EXCEPTION 'Settlement reversal requires both payer and receiver approvals (found %)', v_approval_count
+            USING ERRCODE = '23514';
+    END IF;
+
+    -- Checked bigint sum of existing reversals + NEW.amount_minor must not exceed original amount.
+    FOR v_row_amount IN
+        SELECT amount_minor
+          FROM public.settlement_reversals
+         WHERE original_settlement_id = NEW.original_settlement_id
+           AND household_id = NEW.household_id
+    LOOP
+        v_existing_reversed := v_existing_reversed + v_row_amount;
+    END LOOP;
+
+    v_new_total := v_existing_reversed + NEW.amount_minor;
+    IF v_new_total > v_orig_amount THEN
+        RAISE EXCEPTION 'Total reversed amount (%) exceeds original settlement amount (%)', v_new_total, v_orig_amount
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.enforce_report_period_immutability()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -107,6 +329,91 @@ BEGIN
         RAISE EXCEPTION 'Report period identity fields cannot be modified'
             USING ERRCODE = '55000';
     END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enforce_expense_period_posting_rules()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_period_status text;
+    v_rev_version integer;
+    v_rev_status text;
+    v_rev_amount bigint;
+    v_rev_effective bigint;
+    v_prev_version integer;
+    v_prev_status text;
+    v_prev_amount bigint;
+    v_prev_effective bigint;
+    v_expected_delta bigint;
+BEGIN
+    -- Touching report_periods serializes concurrent period closing vs posting even under REPEATABLE READ.
+    UPDATE public.report_periods
+       SET posting_lock_version = posting_lock_version + 1
+     WHERE id = NEW.period_id
+       AND household_id = NEW.household_id
+     RETURNING status INTO v_period_status;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Report period % not found in household %', NEW.period_id, NEW.household_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF v_period_status <> 'open' THEN
+        RAISE EXCEPTION 'Cannot insert expense posting into closed report period %', NEW.period_id
+            USING ERRCODE = '55000';
+    END IF;
+
+    SELECT version, status, amount_minor
+      INTO v_rev_version, v_rev_status, v_rev_amount
+      FROM public.expense_revisions
+     WHERE id = NEW.revision_id
+       AND expense_id = NEW.expense_id
+       AND household_id = NEW.household_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Expense revision % not found for expense %', NEW.revision_id, NEW.expense_id
+            USING ERRCODE = '23503';
+    END IF;
+
+    v_rev_effective := CASE WHEN v_rev_status = 'active' THEN v_rev_amount ELSE 0 END;
+
+    IF NEW.posting_type = 'initial' THEN
+        IF v_rev_version <> 1 THEN
+            RAISE EXCEPTION 'Initial posting requires revision version 1 (got v%)', v_rev_version
+                USING ERRCODE = '23514';
+        END IF;
+        v_expected_delta := v_rev_effective;
+    ELSE
+        SELECT version, status, amount_minor
+          INTO v_prev_version, v_prev_status, v_prev_amount
+          FROM public.expense_revisions
+         WHERE id = NEW.previous_revision_id
+           AND expense_id = NEW.expense_id
+           AND household_id = NEW.household_id;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Previous revision % not found for expense %', NEW.previous_revision_id, NEW.expense_id
+                USING ERRCODE = '23503';
+        END IF;
+
+        IF v_prev_version >= v_rev_version THEN
+            RAISE EXCEPTION 'Adjustment previous_revision version (v%) must be earlier than revision version (v%)', v_prev_version, v_rev_version
+                USING ERRCODE = '23514';
+        END IF;
+
+        v_prev_effective := CASE WHEN v_prev_status = 'active' THEN v_prev_amount ELSE 0 END;
+        v_expected_delta := v_rev_effective - v_prev_effective;
+    END IF;
+
+    IF NEW.delta_amount_minor <> v_expected_delta THEN
+        RAISE EXCEPTION 'Posting delta_amount_minor (%) does not match expected revision delta (%)', NEW.delta_amount_minor, v_expected_delta
+            USING ERRCODE = '23514';
+    END IF;
+
     RETURN NEW;
 END;
 $$;
@@ -201,6 +508,7 @@ CREATE TABLE public.households (
     created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
     created_at timestamptz NOT NULL DEFAULT now(),
     archived_at timestamptz,
+    lock_version bigint NOT NULL DEFAULT 0,
     CHECK (archived_at IS NULL OR archived_at >= created_at)
 );
 
@@ -382,6 +690,7 @@ CREATE TABLE public.settlement_corrections (
     created_by_member_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_settlement_corrections_household_id_id UNIQUE (household_id, id),
+    CONSTRAINT uq_settlement_corrections_household_id_settlement UNIQUE (household_id, id, original_settlement_id),
     CONSTRAINT fk_settlement_corrections_settlement_same_household
         FOREIGN KEY (household_id, original_settlement_id)
         REFERENCES public.settlements(household_id, id)
@@ -418,9 +727,9 @@ CREATE TABLE public.settlement_reversals (
     original_settlement_id uuid NOT NULL,
     amount_minor bigint NOT NULL CHECK (amount_minor > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT fk_settlement_reversals_correction_same_household
-        FOREIGN KEY (household_id, correction_id)
-        REFERENCES public.settlement_corrections(household_id, id)
+    CONSTRAINT fk_settlement_reversals_correction_same_settlement
+        FOREIGN KEY (household_id, correction_id, original_settlement_id)
+        REFERENCES public.settlement_corrections(household_id, id, original_settlement_id)
         ON DELETE RESTRICT,
     CONSTRAINT fk_settlement_reversals_settlement_same_household
         FOREIGN KEY (household_id, original_settlement_id)
@@ -439,6 +748,7 @@ CREATE TABLE public.report_periods (
     status text NOT NULL CHECK (status IN ('open', 'closed')),
     closed_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
+    posting_lock_version bigint NOT NULL DEFAULT 0,
     CONSTRAINT uq_report_periods_household_ym UNIQUE (household_id, period_year, period_month),
     CONSTRAINT uq_report_periods_household_id_id UNIQUE (household_id, id),
     CHECK (
@@ -451,6 +761,7 @@ CREATE TABLE public.expense_period_postings (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     household_id uuid NOT NULL REFERENCES public.households(id) ON DELETE RESTRICT,
     period_id uuid NOT NULL,
+    expense_id uuid NOT NULL,
     revision_id uuid NOT NULL UNIQUE,
     previous_revision_id uuid,
     posting_type text NOT NULL CHECK (posting_type IN ('initial', 'adjustment')),
@@ -464,13 +775,13 @@ CREATE TABLE public.expense_period_postings (
         FOREIGN KEY (household_id, period_id)
         REFERENCES public.report_periods(household_id, id)
         ON DELETE RESTRICT,
-    CONSTRAINT fk_postings_revision_same_household
-        FOREIGN KEY (household_id, revision_id)
-        REFERENCES public.expense_revisions(household_id, id)
+    CONSTRAINT fk_postings_revision_same_expense
+        FOREIGN KEY (household_id, expense_id, revision_id)
+        REFERENCES public.expense_revisions(household_id, expense_id, id)
         ON DELETE RESTRICT,
-    CONSTRAINT fk_postings_prev_revision_same_household
-        FOREIGN KEY (household_id, previous_revision_id)
-        REFERENCES public.expense_revisions(household_id, id)
+    CONSTRAINT fk_postings_prev_revision_same_expense
+        FOREIGN KEY (household_id, expense_id, previous_revision_id)
+        REFERENCES public.expense_revisions(household_id, expense_id, id)
         ON DELETE RESTRICT
 );
 
@@ -536,6 +847,15 @@ CREATE TRIGGER trg_household_members_no_delete
     BEFORE DELETE ON public.household_members
     FOR EACH ROW EXECUTE FUNCTION public.prevent_delete();
 
+CREATE TRIGGER trg_expenses_current_revision_rules
+    BEFORE UPDATE ON public.expenses
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_expense_current_revision_rules();
+
+CREATE CONSTRAINT TRIGGER trg_expenses_require_current_revision
+    AFTER INSERT OR UPDATE ON public.expenses
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION public.validate_expense_has_current_revision();
+
 CREATE TRIGGER trg_expenses_no_delete
     BEFORE DELETE ON public.expenses
     FOR EACH ROW EXECUTE FUNCTION public.prevent_delete();
@@ -566,13 +886,25 @@ CREATE TRIGGER trg_settlements_no_delete
     BEFORE DELETE ON public.settlements
     FOR EACH ROW EXECUTE FUNCTION public.prevent_delete();
 
+CREATE TRIGGER trg_settlement_corrections_rules
+    BEFORE INSERT ON public.settlement_corrections
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_settlement_correction_rules();
+
 CREATE TRIGGER trg_settlement_corrections_append_only
     BEFORE UPDATE OR DELETE ON public.settlement_corrections
     FOR EACH ROW EXECUTE FUNCTION public.prevent_mutation();
 
+CREATE TRIGGER trg_correction_approvals_rules
+    BEFORE INSERT ON public.correction_approvals
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_correction_approval_rules();
+
 CREATE TRIGGER trg_correction_approvals_append_only
     BEFORE UPDATE OR DELETE ON public.correction_approvals
     FOR EACH ROW EXECUTE FUNCTION public.prevent_mutation();
+
+CREATE TRIGGER trg_settlement_reversals_rules
+    BEFORE INSERT ON public.settlement_reversals
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_settlement_reversal_rules();
 
 CREATE TRIGGER trg_settlement_reversals_append_only
     BEFORE UPDATE OR DELETE ON public.settlement_reversals
@@ -585,6 +917,10 @@ CREATE TRIGGER trg_report_periods_immutability
 CREATE TRIGGER trg_report_periods_no_delete
     BEFORE DELETE ON public.report_periods
     FOR EACH ROW EXECUTE FUNCTION public.prevent_delete();
+
+CREATE TRIGGER trg_expense_period_postings_rules
+    BEFORE INSERT ON public.expense_period_postings
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_expense_period_posting_rules();
 
 CREATE TRIGGER trg_expense_period_postings_append_only
     BEFORE UPDATE OR DELETE ON public.expense_period_postings
@@ -671,7 +1007,13 @@ $$;
 REVOKE ALL ON FUNCTION public.prevent_mutation() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.prevent_delete() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.enforce_household_member_rules() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enforce_expense_current_revision_rules() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.validate_expense_has_current_revision() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.enforce_settlement_immutability() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enforce_settlement_correction_rules() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enforce_correction_approval_rules() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enforce_settlement_reversal_rules() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.enforce_report_period_immutability() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enforce_expense_period_posting_rules() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.validate_expense_revision_splits() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.safe_add_minor(bigint, bigint) FROM PUBLIC, anon, authenticated;

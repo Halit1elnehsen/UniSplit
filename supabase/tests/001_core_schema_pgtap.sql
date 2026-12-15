@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(38);
+SELECT plan(51);
 
 -- ============================================================================
 -- 1. Schema, RLS, Default-Deny & Seeded Categories Checks
@@ -390,9 +390,9 @@ SELECT throws_ok(
 SELECT lives_ok(
     $$INSERT INTO public.report_periods (id, household_id, period_year, period_month, status)
       VALUES ('70000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 2026, 12, 'open');
-      INSERT INTO public.expense_period_postings (household_id, period_id, revision_id, posting_type, delta_amount_minor)
+      INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, posting_type, delta_amount_minor)
       VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001',
-              '40000000-0000-4000-8000-000000000001', 'initial', 1);
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000001', 'initial', 1);
       UPDATE public.report_periods SET status = 'closed', closed_at = now()
        WHERE id = '70000000-0000-4000-8000-000000000001';$$,
     'Open report period accepts posting and closes cleanly'
@@ -431,6 +431,178 @@ SELECT throws_ok(
     '55000',
     NULL,
     'audit_logs cannot be deleted (append-only)'
+);
+
+-- ============================================================================
+-- 6. T02-R01 Regression Tests (Reversals, Closed Periods, Current Revision)
+-- ============================================================================
+
+-- Second confirmed settlement + pending settlement for reversal tests
+INSERT INTO public.settlements (id, household_id, payer_member_id, receiver_member_id, amount_minor, status) VALUES
+    ('50000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001',
+     '20000000-0000-4000-8000-000000000102', '20000000-0000-4000-8000-000000000001', 300, 'pending'),
+    ('50000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001',
+     '20000000-0000-4000-8000-000000000102', '20000000-0000-4000-8000-000000000001', 400, 'pending');
+UPDATE public.settlements
+   SET status = 'confirmed', resolved_at = now(), resolved_by_member_id = '20000000-0000-4000-8000-000000000001'
+ WHERE id = '50000000-0000-4000-8000-000000000003';
+
+SELECT throws_ok(
+    $$INSERT INTO public.settlement_corrections (household_id, original_settlement_id, reason, created_by_member_id)
+      VALUES ('10000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000002',
+              'Pending cannot be corrected', '20000000-0000-4000-8000-000000000102')$$,
+    '23514',
+    NULL,
+    'Settlement correction on pending settlement is rejected'
+);
+
+-- Correction on confirmed settlement #3 (no approvals yet)
+INSERT INTO public.settlement_corrections (id, household_id, original_settlement_id, reason, created_by_member_id)
+VALUES ('60000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001',
+        '50000000-0000-4000-8000-000000000003', 'Check approvals', '20000000-0000-4000-8000-000000000102');
+
+SELECT throws_ok(
+    $$INSERT INTO public.correction_approvals (correction_id, household_id, member_id)
+      SELECT '60000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', id
+        FROM public.household_members
+       WHERE household_id = '10000000-0000-4000-8000-000000000001'
+         AND id NOT IN ('20000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000102')
+         AND left_at IS NULL
+       LIMIT 1$$,
+    '23514',
+    NULL,
+    'Unrelated third household member cannot approve settlement correction'
+);
+
+SELECT throws_ok(
+    $$INSERT INTO public.settlement_reversals (household_id, correction_id, original_settlement_id, amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000003',
+              '50000000-0000-4000-8000-000000000003', 400)$$,
+    '23514',
+    NULL,
+    'Settlement reversal with zero approvals is rejected'
+);
+
+INSERT INTO public.correction_approvals (correction_id, household_id, member_id)
+VALUES ('60000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000102');
+
+SELECT throws_ok(
+    $$INSERT INTO public.settlement_reversals (household_id, correction_id, original_settlement_id, amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000003',
+              '50000000-0000-4000-8000-000000000003', 400)$$,
+    '23514',
+    NULL,
+    'Settlement reversal with only one party approval is rejected'
+);
+
+INSERT INTO public.correction_approvals (correction_id, household_id, member_id)
+VALUES ('60000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001');
+
+SELECT throws_ok(
+    $$INSERT INTO public.settlement_reversals (household_id, correction_id, original_settlement_id, amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000003',
+              '50000000-0000-4000-8000-000000000001', 100)$$,
+    '23503',
+    NULL,
+    'Settlement reversal pointing to mismatched original_settlement_id is rejected by composite FK'
+);
+
+-- Second correction on already fully reversed settlement #1 (500 kurus) -> second reversal rejected
+INSERT INTO public.settlement_corrections (id, household_id, original_settlement_id, reason, created_by_member_id)
+VALUES ('60000000-0000-4000-8000-000000000004', '10000000-0000-4000-8000-000000000001',
+        '50000000-0000-4000-8000-000000000001', 'Duplicate reversal attempt', '20000000-0000-4000-8000-000000000102');
+INSERT INTO public.correction_approvals (correction_id, household_id, member_id) VALUES
+    ('60000000-0000-4000-8000-000000000004', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000102'),
+    ('60000000-0000-4000-8000-000000000004', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001');
+
+SELECT throws_ok(
+    $$INSERT INTO public.settlement_reversals (household_id, correction_id, original_settlement_id, amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000004',
+              '50000000-0000-4000-8000-000000000001', 1)$$,
+    '23514',
+    NULL,
+    'Duplicate reversal exceeding original settlement amount is rejected'
+);
+
+-- Closed report period rejects new postings
+SELECT throws_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000001',
+              '30000000-0000-4000-8000-000000000002', '40000000-0000-4000-8000-000000000002', 'initial', 10000000)$$,
+    '55000',
+    NULL,
+    'Inserting a posting into a closed report period is rejected'
+);
+
+-- Open period 2027-01 for posting integrity & current_revision forward-only tests
+INSERT INTO public.report_periods (id, household_id, period_year, period_month, status)
+VALUES ('70000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001', 2027, 1, 'open');
+
+SELECT throws_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000002', '40000000-0000-4000-8000-000000000002', 'initial', 777)$$,
+    '23514',
+    NULL,
+    'Initial posting with mismatched delta_amount_minor is rejected'
+);
+
+-- Advance expense #1 to v2 (amount 250 kurus) and verify forward-only + valid adjustment posting
+SELECT lives_ok(
+    $$DO $body$
+      DECLARE v_cat uuid;
+      BEGIN
+          SELECT id INTO v_cat FROM public.categories WHERE code = 'groceries';
+          INSERT INTO public.expense_revisions (id, household_id, expense_id, version, payer_member_id, amount_minor, category_id, expense_date, reason, changed_by_member_id, status)
+          VALUES ('40000000-0000-4000-8000-000000000011', '10000000-0000-4000-8000-000000000001',
+                  '30000000-0000-4000-8000-000000000001', 2, '20000000-0000-4000-8000-000000000001',
+                  250, v_cat, DATE '2026-12-15', 'Corrected amount', '20000000-0000-4000-8000-000000000001', 'active');
+          INSERT INTO public.expense_splits (household_id, revision_id, member_id, amount_minor)
+          VALUES ('10000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000011',
+                  '20000000-0000-4000-8000-000000000102', 250);
+          UPDATE public.expenses
+             SET current_revision_id = '40000000-0000-4000-8000-000000000011'
+           WHERE id = '30000000-0000-4000-8000-000000000001';
+          SET CONSTRAINTS ALL IMMEDIATE;
+          SET CONSTRAINTS ALL DEFERRED;
+      END $body$;$$,
+    'Advancing expenses.current_revision_id from v1 to v2 succeeds'
+);
+
+SELECT throws_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000011',
+              '40000000-0000-4000-8000-000000000002', 'adjustment', 249)$$,
+    '23503',
+    NULL,
+    'Adjustment posting with previous_revision_id from another expense is rejected by composite FK'
+);
+
+SELECT lives_ok(
+    $$INSERT INTO public.expense_period_postings (household_id, period_id, expense_id, revision_id, previous_revision_id, posting_type, delta_amount_minor)
+      VALUES ('10000000-0000-4000-8000-000000000001', '70000000-0000-4000-8000-000000000002',
+              '30000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000011',
+              '40000000-0000-4000-8000-000000000001', 'adjustment', 249)$$,
+    'Valid adjustment posting into open period with exact delta succeeds'
+);
+
+SELECT throws_ok(
+    $$UPDATE public.expenses
+         SET current_revision_id = '40000000-0000-4000-8000-000000000001'
+       WHERE id = '30000000-0000-4000-8000-000000000001'$$,
+    '23514',
+    NULL,
+    'Rolling back expenses.current_revision_id from v2 to v1 is rejected'
+);
+
+SELECT throws_ok(
+    $$UPDATE public.expenses
+         SET current_revision_id = NULL
+       WHERE id = '30000000-0000-4000-8000-000000000001'$$,
+    '23514',
+    NULL,
+    'Clearing expenses.current_revision_id to NULL is rejected'
 );
 
 SELECT * FROM finish();

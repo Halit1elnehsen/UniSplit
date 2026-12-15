@@ -35,8 +35,9 @@ T01-01 için Antigravity CHANGES_REQUESTED sonucu ekli review raporundan kaydedi
 - PR #1 (T01-02), PR #2/#3 (T01-03) ve PR #4 (T01-04) main dalına merge edildi.
 
 ## T02 — Onaylanan PostgreSQL şema kararları
-- Bir evde maksimum 20 aktif üye (DB tetikleyicisiyle zorunlu).
-- Maksimum tek gider: 100.000 TL (`10.000.000` kuruş); minimum gider: `1` kuruş (`CHECK` ile zorunlu).
+- **Karar kaynağı:** 15 Aralık 2026 tarihli ChatGPT proje görüşmesinde proje sahibi tarafından onaylanmıştır (bağımsız GitHub kullanıcı onayı kaydı değildir; görev tanımıyla belgelenmiştir).
+- Bir evde maksimum 20 aktif üye (DB tetikleyicisi ve `households.lock_version` güncellemesiyle `READ COMMITTED` ve `REPEATABLE READ` altında zorunlu).
+- Minimum gider: `0,01 TL` (`1` kuruş); maksimum tek gider: `100.000 TL` (`10.000.000` kuruş) (`CHECK` ile zorunlu).
 - Tüm finansal değerler `bigint` kuruş olarak saklanır; sayısal taşmada işlem SQLSTATE `22003` ile reddedilir.
 - Kategoriler sabit kodlarla (`categories.code`) ve TR/AR/EN çevirileriyle (`category_translations`) tutulur; görsel ikon kararı kullanıcıya aittir.
-- T02 aşamasında tüm 18 tabloda RLS etkin (varsayılan red) ve `PUBLIC`/`anon`/`authenticated` doğrudan tablo/fonksiyon yetkileri kaldırılmıştır; RLS politikaları ve RPC'ler T03+ kapsamındadır.
+- T02 aşamasında tüm 18 tabloda RLS etkin (varsayılan red) ve `PUBLIC`/`anon`/`authenticated` doğrudan tablo/fonksiyon yetkileri kaldırılmıştır; RLS politikaları ve RPC'ler T03+ kapsamındadır. Kısmi ters kayıt ve diğer açık ürün kararları bu görevde kesinleştirilmemiştir.
