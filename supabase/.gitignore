@@ -2,7 +2,10 @@
 .branches
 .temp
 
-# dotenvx
-.env.keys
-.env.local
-.env.*.local
+# Environment & secret files
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
