@@ -6,8 +6,10 @@ T01-GH: Proje sahibi Antigravity APPROVED sonucunu ve kullanıcı kabulünü bil
 
 T01-GIT-01: Boş başlangıç commit'i main üzerinde doğrulandı. SHA `12c03cf193dcf50d109e452116f2d29abec17564`.
 
-T01-02: Proje sahibi önceki yerel uygulama review sonucunun APPROVED olduğunu bildirdi. Android build, dört birim testi ve lint başarılıydı. Lint 15 uyarı içeriyordu. Kanıtlar docs/plans/T01-02-review.md içindedir. GitHub yayını için protokol ve gizlilik düzenlemeleri yapıldı. [PR #1](https://github.com/Halit1elnehsen/UniSplit/pull/1) bağımsız review ve nihai kullanıcı onayı bekler. T01-02-PR kapsamında main koruması doğrulandı. Merge yapılmadı.
+T01-02: [PR #1](https://github.com/Halit1elnehsen/UniSplit/pull/1) bağımsız review sonrası `main` dalına merge edildi.
 
-T01-03 ve sonraki işler başlatılmadı. Docker daemon ve Supabase CLI için önceki engeller bu görevde yeniden doğrulanmadı.
+T01-03: Yerel Docker/Supabase altyapısı, fail-closed güvenlik kapısı, negatif testler ve PostgreSQL varsayılan ACL sertleştirmesi [PR #2](https://github.com/Halit1elnehsen/UniSplit/pull/2) ve [PR #3](https://github.com/Halit1elnehsen/UniSplit/pull/3) ile `main` dalına merge edildi.
 
-T01-04: Android CI, Detekt, Ktlint ve Turbine entegrasyonu yerel olarak doğrulandı. Bağımsız review ve GitHub Actions sonucu bekleniyor. Ayrıntılar docs/plans/T01-04-review.md içindedir. Backend ve RLS çalışmaları kapsam dışıdır.
+T01-04: Android CI, Detekt, Ktlint ve Turbine entegrasyonu [PR #4](https://github.com/Halit1elnehsen/UniSplit/pull/4) ile `main` dalına merge edildi.
+
+T02: Antigravity tarafından 18 tablolu PostgreSQL çekirdek şeması (`20261215000002_create_core_schema.sql`), 57 maddelik pgTAP test paketi (`supabase/tests/001_core_schema_pgtap.sql`) ve 4 izole `REPEATABLE READ` eş zamanlılık testi (`supabase/scripts/test-t02-concurrency.ps1`) `task/T02` dalında hazırlandı. `supabase db reset`, `supabase test db` (57/57) ve eş zamanlılık testleri (4/4) başarılı. RLS politikaları T03'e bırakıldı; tüm tablolarda RLS etkin ve doğrudan yetkiler kapalı. Codex bağımsız review bekleniyor. T03/T04 başlatılmadı.

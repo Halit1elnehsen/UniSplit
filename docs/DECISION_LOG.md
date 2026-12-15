@@ -15,7 +15,7 @@ UniSplit çalışma adı, öğrenci hedefi, Android, online, başlangıç ücret
 Çift bazlı view, revizyonlar, idempotency, household kilidi, nötr tasarım altyapısı, Room olmaması, sabit kuruş sırası ve gider sahibi düzenleme yetkisi review ile kesinleştirilecek. Ayrıntılar API_CONTRACT, DATABASE_SCHEMA ve SECURITY belgelerinde.
 
 ## Açık kullanıcı kararları
-- T02 öncesi gider tutarı ve üye sayısı üst sınırları, sayısal taşma sınırları.
+- T02 öncesi gider tutarı, üye sayısı, taşma ve kategori çevirisi kararları onaylandı (aşağıda T02 bölümü).
 - T03/T05 öncesi davet süresi, kullanım sayısı ve rate limit eşikleri, geçmiş üyelerin erişim kapsamı, son yöneticinin arşivlemesi ve üyelikten çıkarma.
 - T06 öncesi payer seçme ve geçmiş gider düzenleme yetkileri, geriye tarihli ilk gider politikası. T10 öncesi ayın ne zaman ve kim tarafından kapatılacağı.
 - T08 öncesi düzeltmeyi kimin başlatacağı, kısmi ters düzeltmenin desteklenip desteklenmeyeceği, onay süresi ve üyelikten ayrılmış tarafların durumu. İki taraf onayı kararı kesindir.
@@ -32,4 +32,12 @@ T01-01 için Antigravity CHANGES_REQUESTED sonucu ekli review raporundan kaydedi
 
 ## T01-02 — Yerel geliştirme
 - Hilt 2.57.2 seçildi. Diğer sürüm adayları ve build kanıtı docs/plans/T01-02.md içindedir.
-- T01-02 Antigravity bağımsız review ve kullanıcı kabulü bekler. Commit, push, merge ve T01-03 yetkisi verilmedi.
+- PR #1 (T01-02), PR #2/#3 (T01-03) ve PR #4 (T01-04) main dalına merge edildi.
+
+## T02 — Onaylanan PostgreSQL şema kararları
+- **Karar kaynağı:** 15 Aralık 2026 tarihli ChatGPT proje görüşmesinde proje sahibi tarafından onaylanmıştır (bağımsız GitHub kullanıcı onayı kaydı değildir; görev tanımıyla belgelenmiştir).
+- Bir evde maksimum 20 aktif üye (DB tetikleyicisi ve `households.lock_version` güncellemesiyle `READ COMMITTED` ve `REPEATABLE READ` altında zorunlu).
+- Minimum gider: `0,01 TL` (`1` kuruş); maksimum tek gider: `100.000 TL` (`10.000.000` kuruş) (`CHECK` ile zorunlu).
+- Tüm finansal değerler `bigint` kuruş olarak saklanır; sayısal taşmada işlem SQLSTATE `22003` ile reddedilir.
+- Kategoriler sabit kodlarla (`categories.code`) ve TR/AR/EN çevirileriyle (`category_translations`) tutulur; görsel ikon kararı kullanıcıya aittir.
+- T02 aşamasında tüm 18 tabloda RLS etkin (varsayılan red) ve `PUBLIC`/`anon`/`authenticated` doğrudan tablo/fonksiyon yetkileri kaldırılmıştır; RLS politikaları ve RPC'ler T03+ kapsamındadır. Kısmi ters kayıt ve diğer açık ürün kararları bu görevde kesinleştirilmemiştir.
