@@ -75,17 +75,38 @@ function Test-UniSplitConfigAndArgs {
     }
 
     $configuredPorts = [System.Collections.Generic.List[string]]::new()
-    if ($null -ne $cfg.api -and $null -ne $cfg.api.port) { $configuredPorts.Add([string]$cfg.api.port) }
-    if ($null -ne $cfg.db -and $null -ne $cfg.db.port) { $configuredPorts.Add([string]$cfg.db.port) }
-    if ($null -ne $cfg.db -and $null -ne $cfg.db.shadow_port) { $configuredPorts.Add([string]$cfg.db.shadow_port) }
-    if ($null -ne $cfg.db -and $null -ne $cfg.db.pooler -and $null -ne $cfg.db.pooler.port) { $configuredPorts.Add([string]$cfg.db.pooler.port) }
-    if ($null -ne $cfg.studio -and $null -ne $cfg.studio.port) { $configuredPorts.Add([string]$cfg.studio.port) }
-    if ($null -ne $cfg.local_smtp -and $null -ne $cfg.local_smtp.port) { $configuredPorts.Add([string]$cfg.local_smtp.port) }
-    if ($null -ne $cfg.analytics -and $null -ne $cfg.analytics.port) { $configuredPorts.Add([string]$cfg.analytics.port) }
+    function Add-ConfigPortIfPresent {
+        param($Obj, [string]$PropName)
+        if ($null -ne $Obj -and $null -ne $Obj.PSObject.Properties[$PropName]) {
+            $val = $Obj.PSObject.Properties[$PropName].Value
+            if ($null -ne $val -and -not [string]::IsNullOrWhiteSpace([string]$val) -and [int]$val -gt 0) {
+                $configuredPorts.Add([string]$val)
+            }
+        }
+    }
+
+    if ($null -ne $cfg.PSObject.Properties["api"]) { Add-ConfigPortIfPresent $cfg.api "port" }
+    if ($null -ne $cfg.PSObject.Properties["db"]) {
+        Add-ConfigPortIfPresent $cfg.db "port"
+        Add-ConfigPortIfPresent $cfg.db "shadow_port"
+        if ($null -ne $cfg.db.PSObject.Properties["pooler"]) { Add-ConfigPortIfPresent $cfg.db.pooler "port" }
+    }
+    if ($null -ne $cfg.PSObject.Properties["studio"]) { Add-ConfigPortIfPresent $cfg.studio "port" }
+    if ($null -ne $cfg.PSObject.Properties["local_smtp"]) {
+        Add-ConfigPortIfPresent $cfg.local_smtp "port"
+        Add-ConfigPortIfPresent $cfg.local_smtp "smtp_port"
+        Add-ConfigPortIfPresent $cfg.local_smtp "pop3_port"
+    }
+    if ($null -ne $cfg.PSObject.Properties["inbucket"]) {
+        Add-ConfigPortIfPresent $cfg.inbucket "port"
+        Add-ConfigPortIfPresent $cfg.inbucket "smtp_port"
+        Add-ConfigPortIfPresent $cfg.inbucket "pop3_port"
+    }
+    if ($null -ne $cfg.PSObject.Properties["analytics"]) { Add-ConfigPortIfPresent $cfg.analytics "port" }
 
     $uncovered = @($configuredPorts | Where-Object { $_ -notin $RequiredPorts })
     if ($uncovered.Count -gt 0) {
-        $failures.Add("Configured ports in supabase/config.jsonc are not covered by RequiredPorts: $($uncovered -join ', ').")
+        $failures.Add("Configured publishable ports in supabase/config.jsonc are not covered by firewall RequiredPorts: $($uncovered -join ', ').")
     }
 
     return $failures

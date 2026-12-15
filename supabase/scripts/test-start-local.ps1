@@ -174,4 +174,28 @@ try {
     Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Output "ALL 16 START-LOCAL SECURITY GATE TESTS PASSED."
+# 17. Negative: Uncovered optional local_smtp.smtp_port (55444)
+$tempSmtpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("unisplit_smtp_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+try {
+    New-Item -ItemType Directory -Path (Join-Path $tempSmtpDir "supabase") -Force | Out-Null
+    '{"project_id":"unisplit","api":{"port":55321},"db":{"port":55322,"shadow_port":55320,"pooler":{"port":55329}},"studio":{"port":55323},"local_smtp":{"port":55324,"smtp_port":55444},"analytics":{"port":55327}}' | Set-Content -Path (Join-Path $tempSmtpDir "supabase\config.jsonc")
+    Invoke-Case -Name "Reject uncovered local_smtp.smtp_port (55444)" -ExpectPass $false `
+        -ProjectRoot $tempSmtpDir `
+        -Profiles $validProfiles -Rules $validRule -PortFilter $validPort -AddrFilter $validAddr -AppFilter $validApp -SvcFilter $validSvc
+} finally {
+    Remove-Item -LiteralPath $tempSmtpDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 18. Negative: Uncovered optional local_smtp.pop3_port (55445)
+$tempPop3Dir = Join-Path ([System.IO.Path]::GetTempPath()) ("unisplit_pop3_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+try {
+    New-Item -ItemType Directory -Path (Join-Path $tempPop3Dir "supabase") -Force | Out-Null
+    '{"project_id":"unisplit","api":{"port":55321},"db":{"port":55322,"shadow_port":55320,"pooler":{"port":55329}},"studio":{"port":55323},"local_smtp":{"port":55324,"pop3_port":55445},"analytics":{"port":55327}}' | Set-Content -Path (Join-Path $tempPop3Dir "supabase\config.jsonc")
+    Invoke-Case -Name "Reject uncovered local_smtp.pop3_port (55445)" -ExpectPass $false `
+        -ProjectRoot $tempPop3Dir `
+        -Profiles $validProfiles -Rules $validRule -PortFilter $validPort -AddrFilter $validAddr -AppFilter $validApp -SvcFilter $validSvc
+} finally {
+    Remove-Item -LiteralPath $tempPop3Dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Output "ALL 18 START-LOCAL SECURITY GATE TESTS PASSED."
