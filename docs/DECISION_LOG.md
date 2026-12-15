@@ -1,0 +1,35 @@
+# Karar günlüğü — 15.12.2026
+## Onaylı kapsam
+UniSplit çalışma adı, öğrenci hedefi, Android, online, başlangıç ücretsiz, TRY, tek aktif ev, e-posta/Google, TR/AR/EN, gerçek para transferi yok, BR-001–015. Kotlin/Compose/Material 3/Clean + MVVM + UDF/Hilt/Supabase/PostgreSQL/Git/GitHub public/Actions/Docker/CLI/JUnit/MockK/pgTAP/Compose UI Test onaylı. Görsel tasarım kullanıcıya ait. Codex ve Antigravity her görevde karşılıklı review yapar. İnsan onayı ayrıdır.
+
+## T01-01-R01 — Proje sahibi kararları
+- minSdk 26, compileSdk 36. Yalnız uyumlu ve kararlı bağımlılıklar.
+- Detekt, Ktlint ve Turbine kullanılacak. Önceki aday matrisi docs/plans/T01-01.md içindedir. Hilt adayı T01-02 için 2.57.2 olarak güncellendi. Bağımsız review ve build ile doğrulanır.
+- Borçlu kendi bekleyen ödeme talebini iptal edebilir.
+- Hatalı onaylı ödeme iki tarafın onayıyla bağlı ters düzeltme kaydı üzerinden düzeltilir.
+- Bekleyen ödemeyi geçersiz kılacak gider düzenleme ve iptali engellenir.
+- Kapanmış aylık rapor değişmez. Geçmiş dönem gider düzeltme farkı güncel aya yazılır.
+- AGENTS.md ve kullanıcı talimatları writing-plans becerisinin otomatik commit ve yürütme önerilerine üstün gelir.
+
+## Teknik tasarım önerileri
+Çift bazlı view, revizyonlar, idempotency, household kilidi, nötr tasarım altyapısı, Room olmaması, sabit kuruş sırası ve gider sahibi düzenleme yetkisi review ile kesinleştirilecek. Ayrıntılar API_CONTRACT, DATABASE_SCHEMA ve SECURITY belgelerinde.
+
+## Açık kullanıcı kararları
+- T02 öncesi gider tutarı ve üye sayısı üst sınırları, sayısal taşma sınırları.
+- T03/T05 öncesi davet süresi, kullanım sayısı ve rate limit eşikleri, geçmiş üyelerin erişim kapsamı, son yöneticinin arşivlemesi ve üyelikten çıkarma.
+- T06 öncesi payer seçme ve geçmiş gider düzenleme yetkileri, geriye tarihli ilk gider politikası. T10 öncesi ayın ne zaman ve kim tarafından kapatılacağı.
+- T08 öncesi düzeltmeyi kimin başlatacağı, kısmi ters düzeltmenin desteklenip desteklenmeyeceği, onay süresi ve üyelikten ayrılmış tarafların durumu. İki taraf onayı kararı kesindir.
+- T03 öncesi veri gizliliği ve silme/anonimleştirme yaklaşımı, T14 öncesi saklama süresi, yedek/restore ve yayın maliyeti.
+- GitHub planı ve Actions kotası hesapta doğrulanmadı.
+
+## Süreç
+T01-01 için Antigravity CHANGES_REQUESTED sonucu ekli review raporundan kaydedildi. Proje sahibi R01 revizyonunun Antigravity tarafından APPROVED olduğunu bildirdi. Yerel writing-plans dosyası Codex tarafından okundu. Beceri planlama yapısını sağlıyor. Commit ve ajan yürütmesi için proje protokolü geçerli. Public depoda da manuel onay kapısı korunur. Branch korumasının etkinliği doğrulanmadı.
+## T01-GH — Proje sahibinin PUBLIC kararı
+- Proje sahibi önceki Private koşulunu iptal etti ve PUBLIC görünürlüğü kesin olarak onayladı.
+- Mevcut Halit1elnehsen/UniSplit deposu PUBLIC ve boş olarak doğrulandı. Önceki özel oluşturma ve ardından kullanıcının istediği görünürlük değişikliği tarihsel işlemlerdir. Bu belge revizyonunda depo ayarları değiştirilmedi.
+- T01-GH kabul ölçütleri PUBLIC kararına göre güncellendi. Proje sahibi Antigravity APPROVED sonucunu ve T01-GH kabulünü bildirdi. T01-02 yerel geliştirmesini onayladı.
+
+
+## T01-02 — Yerel geliştirme
+- Hilt 2.57.2 seçildi. Diğer sürüm adayları ve build kanıtı docs/plans/T01-02.md içindedir.
+- T01-02 Antigravity bağımsız review ve kullanıcı kabulü bekler. Commit, push, merge ve T01-03 yetkisi verilmedi.
