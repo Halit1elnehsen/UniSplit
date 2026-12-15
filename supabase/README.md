@@ -1,6 +1,6 @@
 # UniSplit — Local Supabase Infrastructure
 
-This directory holds the local-only Supabase configuration (`supabase/config.jsonc`) for UniSplit.
+This directory holds the local-only Supabase configuration (`supabase/config.jsonc`), fail-closed startup scripts (`supabase/scripts/`), and infrastructure-only default ACL hardening migration (`supabase/migrations/20261215000001_harden_public_default_privileges.sql`).
 Do **not** commit `.temp/`, `.branches/`, `.env`, `.env.*`, or any local/production secrets (only clean `.env.example` files are allowed).
 
 ## 1. Supported Supabase CLI Installation
@@ -10,20 +10,18 @@ Use an officially supported installation method ([Supabase CLI Getting Started](
 - **Project-local npm (pinned):** `npm install --save-dev supabase@3.6.0` and run via `npx supabase ...`
 - Do **not** rely on global `npm install -g supabase` as a supported method.
 
-## 2. Mandatory Pre-Start Network Security Gate (Fail-Closed)
+## 2. Mandatory Fail-Closed Local Startup Gate
 
 Supabase local services use well-known development credentials and **must never be exposed to external network traffic** ([Supabase Local Development Security](https://supabase.com/docs/guides/local-development/cli-workflows)).
 
-UniSplit uses non-default local ports configured in `supabase/config.jsonc`:
-- `55321` (API / Kong), `55322` (PostgreSQL), `55323` (Studio), `55324` (Mailpit)
+UniSplit ports configured in `supabase/config.jsonc`:
+- Published local ports: `55321` (API / Kong), `55322` (PostgreSQL), `55323` (Studio), `55324` (Mailpit)
 - Reserved / optional ports: `55320` (shadow DB), `55327` (analytics, disabled), `55329` (pooler, disabled)
 
-**Do NOT run `supabase start` until you have configured and verified external inbound blocking for all UniSplit ports on your machine.**
+**Always start local Supabase through the fail-closed entrypoints below — never invoke raw `supabase start` before verifying network protection.**
 
 ### Windows (Docker Desktop)
-Docker Desktop on Windows publishes container ports on `0.0.0.0` and `[::]` even with custom bridge `host_binding_ipv4=127.0.0.1`, and may include an inbound `Allow` rule for `Docker Desktop Backend`.
-
-1. **Create the explicit inbound Block rule (Run PowerShell as Administrator):**
+1. **Create the explicit inbound TCP Block rule once (Run PowerShell as Administrator):**
    ```powershell
    New-NetFirewallRule `
      -DisplayName "UniSplit Local Supabase - Block External Inbound" `
@@ -34,34 +32,44 @@ Docker Desktop on Windows publishes container ports on `0.0.0.0` and `[::]` even
      -Profile Domain,Private,Public `
      -Enabled True
    ```
-2. **Mandatory preflight check before `supabase start` (abort if this fails):**
+2. **Start via the fail-closed launcher:**
    ```powershell
-   $rule = Get-NetFirewallRule -DisplayName "UniSplit Local Supabase - Block External Inbound" -ErrorAction SilentlyContinue
-   $ports = ($rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue).LocalPort
-   $required = @("55320","55321","55322","55323","55324","55327","55329")
-   $missing = $required | Where-Object { $_ -notin $ports }
-   if (-not $rule -or $rule.Enabled -ne "True" -or $rule.Direction -ne "Inbound" -or $rule.Action -ne "Block" -or $missing.Count -gt 0) {
-     throw "SECURITY GATE FAILED: Do NOT run supabase start until the UniSplit inbound block rule covers all required ports."
-   }
+   .\supabase\scripts\start-local.ps1
    ```
-3. **Important limitations:**
-   - This Windows Defender Firewall rule applies **only to the configured host**; every new Windows developer machine must apply and verify it before starting Supabase.
+   `start-local.ps1` verifies BEFORE calling `supabase start` that:
+   - `Domain`, `Private`, and `Public` Windows Defender Firewall profiles are all enabled,
+   - The rule is `Enabled=True`, `Direction=Inbound`, `Action=Block`, `Protocol=TCP`, covers `Domain`, `Private`, and `Public`, covers all 7 UniSplit ports, and has `LocalAddress=Any` and `RemoteAddress=Any` (IPv4 + IPv6).
+   - If **any** check fails, it exits non-zero and **never invokes `supabase start`**.
+3. **Run the automated security gate test suite (8 positive + negative cases):**
+   ```powershell
+   .\supabase\scripts\test-start-local.ps1
+   ```
+4. **Important limitations:**
+   - The Windows Defender Firewall rule applies **only to the configured host**; each developer machine must configure and verify it.
    - This is a **host firewall inbound block**, not native loopback (`127.0.0.1`) socket binding.
    - External IPv4 blocking was verified from another device on the same Wi-Fi; external IPv6 blocking remains unverified on hosts without a routable IPv6 address.
-4. **Rollback (if removing local setup):**
+5. **Rollback:**
    ```powershell
    Remove-NetFirewallRule -DisplayName "UniSplit Local Supabase - Block External Inbound"
    ```
 
 ### Linux / macOS
-1. Create a loopback-only Docker bridge network or configure host firewall rules (`ufw` / `pf`) blocking inbound TCP `55320,55321,55322,55323,55324,55327,55329`:
-   ```bash
-   docker network create -o "com.docker.network.bridge.host_binding_ipv4=127.0.0.1" unisplit_loopback
-   supabase start --network-id unisplit_loopback
-   ```
-2. Verify all published ports with `docker ps --filter "name=unisplit"` and `ss -tlnp` / `lsof -iTCP -sTCP:LISTEN`. If any port is exposed to non-loopback interfaces without a verified firewall block, run `supabase stop` immediately.
+Start via the fail-closed shell launcher:
+```bash
+./supabase/scripts/start-local.sh
+```
+- On native Linux Docker Engine, `start-local.sh` creates/verifies a loopback-only bridge network (`host_binding_ipv4=127.0.0.1`, `enable_ipv6=false`) **before** starting Supabase.
+- On Docker Desktop (Linux/macOS) or unsupported environments where pre-start loopback binding cannot be verified automatically, `start-local.sh` **fails closed** (`exit 1`) and refuses to start Supabase.
 
-## 3. Default Database API Security
+## 3. PostgreSQL Default Privilege Hardening
 
-- `api.auto_expose_new_tables` is explicitly set to `false` in `supabase/config.jsonc` so newly created objects in `public` are **not** automatically granted to `anon` or `authenticated` roles without explicit `GRANT` and RLS policies (T02/T03).
+- `api.auto_expose_new_tables` is set to `false` in `supabase/config.jsonc`.
+- Infrastructure migration `supabase/migrations/20261215000001_harden_public_default_privileges.sql` revokes:
+  - Global `PUBLIC EXECUTE` and `anon`/`authenticated` `EXECUTE` defaults for future functions created by `postgres`.
+  - Remaining `public` schema `TABLES`, `SEQUENCES`, and `FUNCTIONS` default privileges from `PUBLIC`, `anon`, and `authenticated` for objects created by `postgres`.
+- **Scope boundary:** `supabase_admin` (Supabase superuser) and Supabase system schemas (`auth`, `storage`, `realtime`, `extensions`, `graphql`, `supabase_functions`) are intentionally left untouched so system services continue functioning normally. All T02/T03 application migrations must run as `postgres`, apply explicit `REVOKE ALL` / minimal `GRANT` + RLS per object, and pass pgTAP negative privilege tests.
+- **Automated isolated-DB negative privilege test suite (16 cases):**
+  ```powershell
+  .\supabase\scripts\test-default-privileges.ps1
+  ```
 - `analytics.enabled` is set to `false` (approved by project owner) to avoid enabling insecure unencrypted Docker TCP `2375` for local Vector log collection.
