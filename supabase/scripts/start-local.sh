@@ -1,13 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NETWORK_NAME="${UNISPLIT_DOCKER_NETWORK:-unisplit_loopback}"
+NETWORK_NAME="unisplit_loopback"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OS_NAME="$(uname -s)"
 
 fail_closed() {
   echo "SECURITY GATE FAILED (Supabase will NOT be started): $1" >&2
   exit 1
 }
+
+# Reject unverified override arguments (workdir, network-id, profile, exclude, experimental, ignore-health-check).
+for arg in "$@"; do
+  case "$arg" in
+    --workdir|--workdir=*|--network-id|--network-id=*|--profile|--profile=*|--exclude|--exclude=*|-x|--experimental|--ignore-health-check)
+      fail_closed "Disallowed override argument '$arg' is rejected."
+      ;;
+  esac
+done
+
+if [[ ! -f "$REPO_ROOT/supabase/config.jsonc" ]]; then
+  fail_closed "Expected UniSplit config not found at '$REPO_ROOT/supabase/config.jsonc'."
+fi
 
 if [[ "$OS_NAME" == "Linux" ]]; then
   DOCKER_OS="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
@@ -36,8 +50,8 @@ if [[ "$OS_NAME" == "Linux" ]]; then
     fail_closed "Docker network '$NETWORK_NAME' has IPv6 enabled; disable IPv6 or enforce host firewall rules."
   fi
 
-  echo "SECURITY GATE PASSED (Linux native Docker Engine): Starting Supabase on loopback network '$NETWORK_NAME'."
-  exec supabase start --network-id "$NETWORK_NAME" "$@"
+  echo "SECURITY GATE PASSED (Linux native Docker Engine): Starting UniSplit Supabase on loopback network '$NETWORK_NAME'."
+  exec supabase start --workdir "$REPO_ROOT" --network-id "$NETWORK_NAME" "$@"
 elif [[ "$OS_NAME" == "Darwin" ]]; then
   fail_closed "macOS Docker Desktop publishes ports via host VM forwarder; automatic pre-start loopback verification is unsupported. Configure and verify macOS pf firewall rules blocking inbound TCP 55320-55324,55327,55329 before running manually."
 else

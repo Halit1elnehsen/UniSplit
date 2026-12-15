@@ -4,6 +4,7 @@ param(
     [string]$RuleName = "UniSplit Local Supabase - Block External Inbound",
     [string[]]$RequiredPorts = @("55320", "55321", "55322", "55323", "55324", "55327", "55329"),
     [string[]]$RequiredProfiles = @("Domain", "Private", "Public"),
+    [string]$ProjectRoot = "",
     [scriptblock]$FirewallProfileProvider = { Get-NetFirewallProfile -PolicyStore ActiveStore },
     [scriptblock]$FirewallRuleProvider = { param($Name) Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName $Name -ErrorAction SilentlyContinue },
     [scriptblock]$PortFilterProvider = { param($Rule) $Rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue },
@@ -16,6 +17,79 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+$resolvedRoot = if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
+    (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+} else {
+    (Resolve-Path $ProjectRoot).Path
+}
+$configPath = Join-Path $resolvedRoot "supabase\config.jsonc"
+
+function Test-UniSplitConfigAndArgs {
+    $failures = [System.Collections.Generic.List[string]]::new()
+
+    # 1. Reject any unverified override or non-allowlisted CLI arguments.
+    $allowedValueFlags = @("--log-level", "--output", "-o", "--output-format")
+    $allowedBoolFlags = @("--debug")
+    $i = 0
+    while ($i -lt $SupabaseArgs.Count) {
+        $arg = [string]$SupabaseArgs[$i]
+        $flagName = ($arg -split '=', 2)[0]
+        if ($flagName -in $allowedBoolFlags -and $arg -eq $flagName) {
+            $i++
+            continue
+        }
+        if ($flagName -in $allowedValueFlags) {
+            if ($arg -match '=') {
+                $i++
+            } elseif (($i + 1) -lt $SupabaseArgs.Count) {
+                $i += 2
+            } else {
+                $failures.Add("Flag '$arg' is missing its value.")
+                $i++
+            }
+            continue
+        }
+        $failures.Add("Disallowed or unverified Supabase argument '$arg' is rejected (workdir/network/profile/exclude overrides are forbidden).")
+        $i++
+    }
+
+    # 2. Verify supabase/config.jsonc exists, belongs to UniSplit, and all configured ports are covered.
+    if (-not (Test-Path -LiteralPath $configPath)) {
+        $failures.Add("Expected UniSplit Supabase config not found at '$configPath'.")
+        return $failures
+    }
+
+    try {
+        $rawLines = Get-Content -LiteralPath $configPath
+        $stripped = ($rawLines | ForEach-Object { $_ -replace '^\s*//.*$', '' }) -join "`n"
+        $stripped = [regex]::Replace($stripped, ',\s*([}\]])', '$1')
+        $cfg = $stripped | ConvertFrom-Json
+    } catch {
+        $failures.Add("Failed to parse '$configPath': $($_.Exception.Message)")
+        return $failures
+    }
+
+    if ([string]$cfg.project_id -ne "unisplit") {
+        $failures.Add("Config project_id must be 'unisplit' (actual: '$($cfg.project_id)').")
+    }
+
+    $configuredPorts = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $cfg.api -and $null -ne $cfg.api.port) { $configuredPorts.Add([string]$cfg.api.port) }
+    if ($null -ne $cfg.db -and $null -ne $cfg.db.port) { $configuredPorts.Add([string]$cfg.db.port) }
+    if ($null -ne $cfg.db -and $null -ne $cfg.db.shadow_port) { $configuredPorts.Add([string]$cfg.db.shadow_port) }
+    if ($null -ne $cfg.db -and $null -ne $cfg.db.pooler -and $null -ne $cfg.db.pooler.port) { $configuredPorts.Add([string]$cfg.db.pooler.port) }
+    if ($null -ne $cfg.studio -and $null -ne $cfg.studio.port) { $configuredPorts.Add([string]$cfg.studio.port) }
+    if ($null -ne $cfg.local_smtp -and $null -ne $cfg.local_smtp.port) { $configuredPorts.Add([string]$cfg.local_smtp.port) }
+    if ($null -ne $cfg.analytics -and $null -ne $cfg.analytics.port) { $configuredPorts.Add([string]$cfg.analytics.port) }
+
+    $uncovered = @($configuredPorts | Where-Object { $_ -notin $RequiredPorts })
+    if ($uncovered.Count -gt 0) {
+        $failures.Add("Configured ports in supabase/config.jsonc are not covered by RequiredPorts: $($uncovered -join ', ').")
+    }
+
+    return $failures
+}
 
 function Test-UniSplitFirewallGate {
     $failures = [System.Collections.Generic.List[string]]::new()
@@ -144,16 +218,20 @@ function Test-UniSplitFirewallGate {
     return $failures
 }
 
-$gateFailures = @(Test-UniSplitFirewallGate)
-if ($gateFailures.Count -gt 0) {
-    Write-Error ("SECURITY GATE FAILED (Supabase will NOT be started):`n - " + ($gateFailures -join "`n - "))
+$allFailures = [System.Collections.Generic.List[string]]::new()
+foreach ($f in @(Test-UniSplitConfigAndArgs)) { $allFailures.Add($f) }
+foreach ($f in @(Test-UniSplitFirewallGate)) { $allFailures.Add($f) }
+
+if ($allFailures.Count -gt 0) {
+    Write-Error ("SECURITY GATE FAILED (Supabase will NOT be started):`n - " + ($allFailures -join "`n - "))
     exit 1
 }
 
-Write-Output "SECURITY GATE PASSED: Effective ActiveStore Windows Defender Firewall profiles and inbound TCP Block rule verified."
+Write-Output "SECURITY GATE PASSED: Verified UniSplit config ($resolvedRoot) and ActiveStore Windows Defender Firewall rule."
 if ($CheckOnly) {
     exit 0
 }
 
-& $StartCommand $SupabaseArgs
+$pinnedArgs = @("--workdir", $resolvedRoot) + $SupabaseArgs
+& $StartCommand $pinnedArgs
 exit $LASTEXITCODE
