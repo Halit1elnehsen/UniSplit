@@ -5,6 +5,7 @@ param()
 # No host ports, bind mounts, cloud credentials or existing database are used.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($env:DOCKER_HOST -or $env:DOCKER_CONTEXT -or
     (docker.exe context show).Trim() -ne 'desktop-linux' -or
     (docker.exe context inspect desktop-linux --format '{{json .Endpoints.docker.Host}}').Trim() -ne '"npipe:////./pipe/dockerDesktopLinuxEngine"') {
@@ -14,6 +15,59 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $nonce = [guid]::NewGuid().ToString('N')
 $containers = [System.Collections.Generic.List[string]]::new()
 $pg = ''
+# Run readiness probes without PowerShell's native stderr handling. Windows
+# PowerShell 5.1 can otherwise turn an expected connection refusal into a
+# terminating NativeCommandError when ErrorActionPreference is Stop.
+function Wait-T03Service {
+    param(
+        [string]$Name,
+        [string]$ProbeArguments,
+        [int[]]$RetryExitCodes,
+        [int]$TimeoutSeconds = 45
+    )
+    $dockerPath = (Get-Command docker.exe -CommandType Application -ErrorAction Stop).Source
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $lastResult = 'no attempt'
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        $remainingMs = [int][Math]::Ceiling(($TimeoutSeconds * 1000) - $clock.Elapsed.TotalMilliseconds)
+        if ($remainingMs -le 0) { break }
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $dockerPath
+        # Arguments are fixed probe commands and the validated container ID.
+        $start.Arguments = "exec $pg $ProbeArguments"
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo = $start
+        try {
+            if (!$process.Start()) { throw "Could not start the $Name readiness probe." }
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (!$process.WaitForExit([Math]::Min(4000, $remainingMs))) {
+                $process.Kill()
+                $null = $process.WaitForExit(1000)
+                $lastResult = 'probe timeout'
+            } else {
+                $null = $stdout.Result
+                $null = $stderr.Result
+                $code = $process.ExitCode
+                if ($code -eq 0) { return }
+                $lastResult = "exit $code"
+                if ($code -notin $RetryExitCodes) {
+                    throw "$Name readiness probe failed permanently ($lastResult)."
+                }
+            }
+        } finally {
+            $process.Dispose()
+        }
+        $remainingMs = [int][Math]::Floor(($TimeoutSeconds * 1000) - $clock.Elapsed.TotalMilliseconds)
+        if ($remainingMs -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(1000, $remainingMs)) }
+    }
+    throw "$Name did not become ready within $TimeoutSeconds seconds ($lastResult)."
+}
+
 function Invoke-T03Docker {
     param([string[]]$Arguments)
     $result = & docker.exe @Arguments
@@ -42,7 +96,7 @@ function Invoke-T03Sql {
 }
 function Invoke-T03Tap {
     param([string]$Path, [int]$Expected)
-    $output = Get-Content -Raw -LiteralPath $Path | & docker.exe exec -i $pg psql -U postgres -v ON_ERROR_STOP=1 -qAt -c 'SET search_path=public,extensions' -f - 2>&1
+    $output = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | & docker.exe exec -i $pg psql -U postgres -v ON_ERROR_STOP=1 -qAt -c 'SET search_path=public,extensions' -f - 2>&1
     $exitCode = $LASTEXITCODE
     $ok = @($output | Where-Object { $_ -match '^ok [0-9]+' }).Count
     $bad = @($output | Where-Object { $_ -match '^not ok|^ERROR|^psql:.*ERROR' })
@@ -74,13 +128,7 @@ function Assert-T03 {
 try {
     $init = 'initdb -D /tmp/pg -A trust -U postgres --no-locale >/tmp/init.log && exec postgres -D /tmp/pg -c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp'
     $pg = Start-T03Container -Name "unisplit_t03_pg_$nonce" -Options @('--network','none','--user','postgres','--entrypoint','sh','-e','PGHOST=/tmp','public.ecr.aws/supabase/postgres:17.12.0.006','-c',$init)
-    $ready = $false
-    for ($i=0; $i -lt 45; $i++) {
-        & docker.exe exec $pg pg_isready -U postgres 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-        Start-Sleep -Seconds 1
-    }
-    if (!$ready) { throw 'Isolated PostgreSQL did not start.' }
+    Wait-T03Service -Name PostgreSQL -ProbeArguments 'pg_isready -U postgres -t 2' -RetryExitCodes @(1,2)
     Invoke-T03Sql @'
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
@@ -107,13 +155,7 @@ GRANT USAGE ON SCHEMA auth, extensions TO anon, authenticated, authenticator;
         '-e','GOTRUE_MAILER_AUTOCONFIRM=true','-e',"GOTRUE_JWT_SECRET=$secret",
         '-e','GOTRUE_JWT_AUD=authenticated','-e','GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated',
         '-e','GOTRUE_JWT_ADMIN_ROLES=service_role','public.ecr.aws/supabase/gotrue:v2.199.0')
-    $ready = $false
-    for ($i=0; $i -lt 45; $i++) {
-        & docker.exe exec $pg curl -fsS http://127.0.0.1:9999/health 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-        Start-Sleep -Seconds 1
-    }
-    if (!$ready) { throw 'Isolated Supabase Auth did not start.' }
+    Wait-T03Service -Name GoTrue -ProbeArguments 'curl -fs --connect-timeout 1 --max-time 3 http://127.0.0.1:9999/health' -RetryExitCodes @(7,22,28,52,56)
     Invoke-T03Sql @'
 CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE SET search_path='' AS $f$
  SELECT coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
@@ -121,7 +163,7 @@ $f$;
 GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
 '@ | Out-Null
     foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $root 'supabase/migrations') -Filter '*.sql' | Sort-Object Name)) {
-        Invoke-T03Sql (Get-Content -Raw -LiteralPath $file.FullName) | Out-Null
+        Invoke-T03Sql (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName) | Out-Null
     }
     Invoke-T03Tap (Join-Path $root 'supabase/tests/001_core_schema_pgtap.sql') 57
     Invoke-T03Tap (Join-Path $root 'supabase/tests/002_rls_security_pgtap.sql') 28
@@ -132,13 +174,7 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
         '-e','PGRST_SERVER_HOST=127.0.0.1','-e','PGRST_SERVER_PORT=3000',
         '-e',"PGRST_JWT_SECRET=$secret",'public.ecr.aws/supabase/postgrest:v16.7')
     $secret = $null
-    $ready = $false
-    for ($i=0; $i -lt 45; $i++) {
-        $response = Invoke-T03Request -Url 'http://127.0.0.1:3000/'
-        if ($response.Status -eq 200) { $ready = $true; break }
-        Start-Sleep -Seconds 1
-    }
-    if (!$ready) { throw 'Isolated PostgREST did not start.' }
+    Wait-T03Service -Name PostgREST -ProbeArguments 'curl -fs --connect-timeout 1 --max-time 3 http://127.0.0.1:3000/' -RetryExitCodes @(7,22,28,52,56)
 
     $users = @()
     for ($i=1; $i -le 4; $i++) {
