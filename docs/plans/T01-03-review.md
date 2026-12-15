@@ -50,7 +50,13 @@
   - **Localhost (IPv4 & IPv6) testleri:** `127.0.0.1` ve `[::1]` üzerinden Studio (`:55323`), Auth (`:55321/auth/v1/health`) ve Mailpit (`:55324`) → `HTTP 200`.
   - **Başka cihazdan IPv4 LAN testi (Proje sahibi tarafından doğrulandı):** Aynı Wi-Fi ağına bağlı telefondan `http://<host-lan-ip>:55323` (Studio) ve `http://<host-lan-ip>:55321/auth/v1/health` (Auth) adreslerine erişim denendi; her iki sayfaya da **erişim sağlanamadı** (engellendi).
   - **Doğrulanamayan kapsam (IPv6 harici test):** Wi-Fi arayüzünde yönlendirilebilir harici IPv6 adresi bulunmadığı için başka bir cihazdan IPv6 üzerinden harici erişim testi doğrudan yapılamadı. Firewall kuralı `LocalAddress: Any` ve `RemoteAddress: Any` ile IPv4 ve IPv6 protokollerini kapsayacak şekilde tanımlanmıştır; ancak harici IPv6 erişim testi doğrulanmamış kontrol olarak açıkça kaydedilmiştir.
-  - **Açık uyarı:** Bu yöntem gerçek loopback (`127.0.0.1`) binding değildir; Windows Defender Firewall tabanlı gelen trafik engelidir.
+  - **Açık uyarı:** Bu yöntem gerçek loopback (`127.0.0.1`) binding değildir; Windows Defender Firewall tabanlı gelen trafik engelidir ve yalnızca ilgili Windows makinesinde geçerlidir.
+  - **Zorunlu önkoşul rehberi (`supabase/README.md`):** Yeni kurulumlarda `supabase start` öncesinde işletim sistemi bazında (Windows için fail-closed PowerShell ön kontrol betiği + kural/rollback; Linux/macOS için loopback köprü ağı veya host güvenlik duvarı + port doğrulaması) dış erişimin engellenmesi ve kontrol başarısızsa servisin başlatılmaması zorunlu kılındı.
+
+### Bulgu 6 (P2 — Yeni Tabloların Varsayılan API İzinleri): **DÜZELTİLDİ VE DOĞRULANDI**
+- `supabase/config.jsonc` içinde `"auto_expose_new_tables": false` açıkça etkinleştirildi ve `supabase config validate` (exit `0`, `valid: true`, `0` hata/uyarı) ile doğrulandı.
+- Temiz `supabase stop --no-backup` → `supabase start` sonrası `pg_default_acl` sorgusu (exit `0`) ile `postgres` rolünün `public` şemasındaki yeni tablolar için `anon` ve `authenticated` rollerine `SELECT/INSERT/UPDATE/DELETE` (`arwd`), yeni fonksiyonlara `EXECUTE` (`X`) ve yeni dizilere `SELECT/USAGE` (`rU`) varsayılan izinlerinin **verilmediği** doğrulandı (`postgres` tablo ACL: `anon=Dxtm/postgres, authenticated=Dxtm/postgres`; fonksiyon ACL: `{postgres=X/postgres}`).
+- Kalan artık default ACL bitleri (`Dxtm`, sequence `w` ve `supabase_admin` varsayılanları) için T02/T03 migration'larında açık `ALTER DEFAULT PRIVILEGES ... REVOKE ALL`, tablo/fonksiyon bazlı `REVOKE ALL` / dar `GRANT`, RLS ve pgTAP yetki testleri zorunludur.
 
 ### Bulgu 2 (P1 — Kişisel Bilgiler): **DÜZELTİLDİ (Güncel Dosyalar) / GEÇMİŞ RİSKİ RAPORLANDI**
 - `docs/plans/T01-03.md` ve `docs/plans/T01-03-review.md` içindeki tüm kişisel mutlak Windows dosya yolları kaldırıldı; depo göreli/genel ifadeler kullanıldı.
