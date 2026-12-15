@@ -36,11 +36,12 @@ UniSplit ports configured in `supabase/config.jsonc`:
    ```powershell
    .\supabase\scripts\start-local.ps1
    ```
-   `start-local.ps1` verifies BEFORE calling `supabase start` that:
+   `start-local.ps1` verifies against the effective **`ActiveStore`** BEFORE calling `supabase start` that:
    - `Domain`, `Private`, and `Public` Windows Defender Firewall profiles are all enabled,
-   - The rule is `Enabled=True`, `Direction=Inbound`, `Action=Block`, `Protocol=TCP`, covers `Domain`, `Private`, and `Public`, covers all 7 UniSplit ports, and has `LocalAddress=Any` and `RemoteAddress=Any` (IPv4 + IPv6).
+   - GPO does not disable `AllowLocalFirewallRules` for a local rule,
+   - The rule is `Enabled=True`, `Direction=Inbound`, `Action=Block`, `Protocol=TCP`, covers `Domain`, `Private`, and `Public`, covers all 7 UniSplit ports, has `LocalAddress=Any` and `RemoteAddress=Any` (IPv4 + IPv6), and has unrestricted `Program=Any` (no App Package filter) and `Service=Any`.
    - If **any** check fails, it exits non-zero and **never invokes `supabase start`**.
-3. **Run the automated security gate test suite (8 positive + negative cases):**
+3. **Run the automated security gate test suite (12 positive + negative cases):**
    ```powershell
    .\supabase\scripts\test-start-local.ps1
    ```

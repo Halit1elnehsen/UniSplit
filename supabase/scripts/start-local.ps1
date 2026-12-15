@@ -4,10 +4,12 @@ param(
     [string]$RuleName = "UniSplit Local Supabase - Block External Inbound",
     [string[]]$RequiredPorts = @("55320", "55321", "55322", "55323", "55324", "55327", "55329"),
     [string[]]$RequiredProfiles = @("Domain", "Private", "Public"),
-    [scriptblock]$FirewallProfileProvider = { Get-NetFirewallProfile },
-    [scriptblock]$FirewallRuleProvider = { param($Name) Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue },
+    [scriptblock]$FirewallProfileProvider = { Get-NetFirewallProfile -PolicyStore ActiveStore },
+    [scriptblock]$FirewallRuleProvider = { param($Name) Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName $Name -ErrorAction SilentlyContinue },
     [scriptblock]$PortFilterProvider = { param($Rule) $Rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue },
     [scriptblock]$AddressFilterProvider = { param($Rule) $Rule | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue },
+    [scriptblock]$ApplicationFilterProvider = { param($Rule) $Rule | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue },
+    [scriptblock]$ServiceFilterProvider = { param($Rule) $Rule | Get-NetFirewallServiceFilter -ErrorAction SilentlyContinue },
     [scriptblock]$StartCommand = { param($StartArgs) & supabase start @StartArgs },
     [string[]]$SupabaseArgs = @()
 )
@@ -18,21 +20,28 @@ $ErrorActionPreference = "Stop"
 function Test-UniSplitFirewallGate {
     $failures = [System.Collections.Generic.List[string]]::new()
 
-    # 1. Verify all Windows Defender Firewall profiles (Domain, Private, Public) are enabled.
+    # 1. Verify effective ActiveStore firewall profiles (Domain, Private, Public) are enabled.
     $profiles = @(& $FirewallProfileProvider)
+    $localRulesBlockedProfiles = [System.Collections.Generic.List[string]]::new()
     foreach ($reqProfile in $RequiredProfiles) {
         $match = $profiles | Where-Object { [string]$_.Name -eq $reqProfile } | Select-Object -First 1
         if ($null -eq $match) {
-            $failures.Add("Firewall profile '$reqProfile' was not found.")
-        } elseif ([string]$match.Enabled -ne "True") {
-            $failures.Add("Firewall profile '$reqProfile' is disabled (Enabled=$($match.Enabled)).")
+            $failures.Add("ActiveStore firewall profile '$reqProfile' was not found.")
+        } else {
+            if ([string]$match.Enabled -ne "True") {
+                $failures.Add("ActiveStore firewall profile '$reqProfile' is disabled (Enabled=$($match.Enabled)).")
+            }
+            $allowLocalProp = $match.PSObject.Properties["AllowLocalFirewallRules"]
+            if ($null -ne $allowLocalProp -and [string]$allowLocalProp.Value -eq "False") {
+                $localRulesBlockedProfiles.Add($reqProfile)
+            }
         }
     }
 
-    # 2. Verify the UniSplit inbound block rule exists and matches all security requirements.
+    # 2. Verify the UniSplit inbound block rule exists in ActiveStore and matches all security requirements.
     $rules = @(& $FirewallRuleProvider $RuleName)
     if ($rules.Count -eq 0 -or $null -eq $rules[0]) {
-        $failures.Add("Required firewall rule '$RuleName' was not found.")
+        $failures.Add("Required ActiveStore firewall rule '$RuleName' was not found.")
         return $failures
     }
 
@@ -50,6 +59,12 @@ function Test-UniSplitFirewallGate {
         }
         if ([string]$rule.Action -ne "Block") {
             $currentErrors.Add("Rule action is not Block (Action=$($rule.Action)).")
+        }
+
+        $sourceTypeProp = $rule.PSObject.Properties["PolicyStoreSourceType"]
+        $sourceType = if ($null -ne $sourceTypeProp) { [string]$sourceTypeProp.Value } else { "Local" }
+        if ($sourceType -eq "Local" -and $localRulesBlockedProfiles.Count -gt 0) {
+            $currentErrors.Add("GPO disables AllowLocalFirewallRules on profile(s): $($localRulesBlockedProfiles -join ', '); local rule is not enforced.")
         }
 
         $profileText = [string]$rule.Profile
@@ -88,6 +103,28 @@ function Test-UniSplitFirewallGate {
             }
         }
 
+        $appFilter = & $ApplicationFilterProvider $rule | Select-Object -First 1
+        if ($null -eq $appFilter) {
+            $currentErrors.Add("Rule has no application filter.")
+        } else {
+            if ([string]$appFilter.Program -ne "Any") {
+                $currentErrors.Add("Rule Program filter must be 'Any' (Program=$($appFilter.Program)).")
+            }
+            $pkgProp = $appFilter.PSObject.Properties["Package"]
+            if ($null -ne $pkgProp -and -not [string]::IsNullOrEmpty([string]$pkgProp.Value)) {
+                $currentErrors.Add("Rule must not be restricted to a single App Package (Package=$($pkgProp.Value)).")
+            }
+        }
+
+        $svcFilter = & $ServiceFilterProvider $rule | Select-Object -First 1
+        if ($null -eq $svcFilter) {
+            $currentErrors.Add("Rule has no service filter.")
+        } else {
+            if ([string]$svcFilter.Service -ne "Any") {
+                $currentErrors.Add("Rule Service filter must be 'Any' (Service=$($svcFilter.Service)).")
+            }
+        }
+
         if ($currentErrors.Count -eq 0) {
             $validRuleFound = $true
             break
@@ -113,7 +150,7 @@ if ($gateFailures.Count -gt 0) {
     exit 1
 }
 
-Write-Output "SECURITY GATE PASSED: Active Windows Defender Firewall profiles and inbound TCP Block rule verified."
+Write-Output "SECURITY GATE PASSED: Effective ActiveStore Windows Defender Firewall profiles and inbound TCP Block rule verified."
 if ($CheckOnly) {
     exit 0
 }
