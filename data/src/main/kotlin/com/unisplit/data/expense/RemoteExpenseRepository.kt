@@ -211,6 +211,7 @@ class RemoteExpenseRepository(private val gateway: ExpenseGateway) : ExpenseRepo
         "FORBIDDEN" -> ExpenseError.Forbidden
         "INVALID_INPUT" -> ExpenseError.InvalidInput
         "PERIOD_CLOSED" -> ExpenseError.PeriodClosed
+        "PENDING_CONFLICT" -> ExpenseError.PendingConflict
         "IDEMPOTENCY_CONFLICT" -> ExpenseError.IdempotencyConflict
         "NOT_FOUND" -> ExpenseError.NotFound
         else -> ExpenseError.Unknown

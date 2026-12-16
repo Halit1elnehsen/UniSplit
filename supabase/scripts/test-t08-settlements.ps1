@@ -195,7 +195,7 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
         Invoke-T08Sql (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName) | Out-Null
     }
 
-    Invoke-T08Tap (Join-Path $root 'supabase/tests/007_settlements_and_gates_pgtap.sql') 22
+    Invoke-T08Tap (Join-Path $root 'supabase/tests/007_settlements_and_gates_pgtap.sql') 24
 
     $null = Start-T08Container -Name "unisplit_t08_rest_$nonce" -Options @(
         '--network',"container:$pg",
@@ -284,7 +284,62 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
     $revCount = [int](Invoke-T08Sql "SELECT count(*) FROM public.settlement_reversals WHERE original_settlement_id = '$winningSettlementId'::uuid;").Trim()
     Assert-T08 ($revCount -eq 1 -and (@($ra1, $ra2 | Where-Object { $_.ok -eq $true }).Count -eq 1)) 'RACE: concurrent second approval creates exactly one reversal'
 
-    # 4. Joint leave_household gate: u2 cannot leave while debt=100; after cancel_expense -> debt=0 -> u2 leaves cleanly
+    # 4. T08-R01 RACE: concurrent request_settlement(60) vs counter create_expense(200 equal, payer=m2)
+    # After both finish, reservation invariant MUST hold (no invalid pending reservation).
+    # First reset u2 debt back to 100 (currently 100 after reversal in step 3).
+    $raceReqBody = @{ p_household_id = $houseId; p_receiver_member_id = $m1; p_amount_minor = 60; p_reason = 'r01-req'; p_idempotency_key = "r01-race-req-$nonce" } | ConvertTo-Json -Compress
+    $raceExpBody = @{
+        p_household_id = $houseId; p_payer_member_id = $m2; p_category_id = $catId
+        p_amount_minor = 200; p_expense_date = $today; p_split_mode = 'equal'
+        p_splits = @($m1, $m2); p_description = 'r01 counter'; p_idempotency_key = "r01-race-exp-$nonce"
+    } | ConvertTo-Json -Compress
+    $jr1 = Start-Job -ScriptBlock { param($p,$u,$t,$b) ($b | & docker.exe exec -i $p curl -sS -X POST -H "Authorization: Bearer $t" -H 'Content-Type: application/json' --data-binary '@-' $u) -join "`n" } -ArgumentList $pg, "$restBase/rpc/request_settlement", $u2.access_token, $raceReqBody
+    $jr2 = Start-Job -ScriptBlock { param($p,$u,$t,$b) ($b | & docker.exe exec -i $p curl -sS -X POST -H "Authorization: Bearer $t" -H 'Content-Type: application/json' --data-binary '@-' $u) -join "`n" } -ArgumentList $pg, "$restBase/rpc/create_expense", $u2.access_token, $raceExpBody
+    $rr1 = (Receive-Job $jr1 -Wait) | ConvertFrom-Json
+    $rr2 = (Receive-Job $jr2 -Wait) | ConvertFrom-Json
+    Remove-Job $jr1, $jr2 -Force
+    $null = Invoke-T08Sql "SELECT unisplit_security.verify_household_reservations('$houseId'::uuid);"
+    $validOutcome = ($rr1.ok -eq $true -and $rr2.ok -eq $false -and $rr2.code -eq 'PENDING_CONFLICT') -or ($rr2.ok -eq $true -and $rr1.ok -eq $false -and $rr1.code -eq 'PAYMENT_EXCEEDS_DEBT')
+    Assert-T08 $validOutcome 'RACE (T08-R01): create_expense vs request_settlement preserves reservation invariant'
+
+    # Clean up step 4 winner so step 5 has a known state (u2 owes u1 100, 0 pending)
+    if ($rr1.ok) {
+        $null = Invoke-T08Request "$restBase/rpc/cancel_settlement" $u2.access_token 'POST' (@{ p_household_id = $houseId; p_settlement_id = $rr1.data.settlement_id; p_reason = 'cleanup'; p_idempotency_key = "r01-clean-1-$nonce" } | ConvertTo-Json -Compress)
+    } else {
+        $null = Invoke-T08Request "$restBase/rpc/cancel_expense" $u2.access_token 'POST' (@{ p_household_id = $houseId; p_expense_id = $rr2.data.expense_id; p_expected_version = 1; p_reason = 'cleanup'; p_idempotency_key = "r01-clean-2-$nonce" } | ConvertTo-Json -Compress)
+    }
+
+    # 5. T08-R01 RACE: approve_settlement_correction vs reverse-direction request_settlement(60)
+    # u2 pays 100 to u1 (confirmed), then u2 pays 200 equal (u1 owes u2 100), u2 initiates correction on the 100 settlement.
+    # Concurrently: u1 requests 60 settlement to u2 AND u1 approves the 100 reversal -> invariant MUST hold!
+    $s100 = (Invoke-T08Request "$restBase/rpc/request_settlement" $u2.access_token 'POST' (@{ p_household_id = $houseId; p_receiver_member_id = $m1; p_amount_minor = 100; p_reason = 'full100'; p_idempotency_key = "r01-s100-$nonce" } | ConvertTo-Json -Compress)).Json.data.settlement_id
+    $null = Invoke-T08Request "$restBase/rpc/confirm_settlement" $u1.access_token 'POST' (@{ p_household_id = $houseId; p_settlement_id = $s100; p_idempotency_key = "r01-c100-$nonce" } | ConvertTo-Json -Compress)
+    $revExp = (Invoke-T08Request "$restBase/rpc/create_expense" $u2.access_token 'POST' (@{
+        p_household_id = $houseId; p_payer_member_id = $m2; p_category_id = $catId
+        p_amount_minor = 200; p_expense_date = $today; p_split_mode = 'equal'
+        p_splits = @($m1, $m2); p_description = 'u1 owes u2 100'; p_idempotency_key = "r01-revexp-$nonce"
+    } | ConvertTo-Json -Compress)).Json.data.expense_id
+    $corr100 = (Invoke-T08Request "$restBase/rpc/request_settlement_correction" $u2.access_token 'POST' (@{ p_household_id = $houseId; p_settlement_id = $s100; p_reason = 'r01 race'; p_idempotency_key = "r01-corr100-$nonce" } | ConvertTo-Json -Compress)).Json.data.correction_id
+
+    $revReqBody = @{ p_household_id = $houseId; p_receiver_member_id = $m2; p_amount_minor = 60; p_reason = 'rev-req'; p_idempotency_key = "r01-revreq-$nonce" } | ConvertTo-Json -Compress
+    $revAppBody = @{ p_household_id = $houseId; p_correction_id = $corr100; p_idempotency_key = "r01-revapp-$nonce" } | ConvertTo-Json -Compress
+    $jc1 = Start-Job -ScriptBlock { param($p,$u,$t,$b) ($b | & docker.exe exec -i $p curl -sS -X POST -H "Authorization: Bearer $t" -H 'Content-Type: application/json' --data-binary '@-' $u) -join "`n" } -ArgumentList $pg, "$restBase/rpc/request_settlement", $u1.access_token, $revReqBody
+    $jc2 = Start-Job -ScriptBlock { param($p,$u,$t,$b) ($b | & docker.exe exec -i $p curl -sS -X POST -H "Authorization: Bearer $t" -H 'Content-Type: application/json' --data-binary '@-' $u) -join "`n" } -ArgumentList $pg, "$restBase/rpc/approve_settlement_correction", $u1.access_token, $revAppBody
+    $rc1 = (Receive-Job $jc1 -Wait) | ConvertFrom-Json
+    $rc2 = (Receive-Job $jc2 -Wait) | ConvertFrom-Json
+    Remove-Job $jc1, $jc2 -Force
+    $null = Invoke-T08Sql "SELECT unisplit_security.verify_household_reservations('$houseId'::uuid);"
+    $validRevOutcome = ($rc1.ok -eq $true -and $rc2.ok -eq $false -and $rc2.code -eq 'PENDING_CONFLICT') -or ($rc2.ok -eq $true -and $rc1.ok -eq $false -and $rc1.code -eq 'PAYMENT_EXCEEDS_DEBT')
+    Assert-T08 $validRevOutcome 'RACE (T08-R01): approve_settlement_correction vs reverse request_settlement preserves reservation invariant'
+
+    # Clean up step 5 so u2 owes u1 100 again for step 6 leave test
+    if ($rc1.ok) {
+        $null = Invoke-T08Request "$restBase/rpc/cancel_settlement" $u1.access_token 'POST' (@{ p_household_id = $houseId; p_settlement_id = $rc1.data.settlement_id; p_reason = 'cleanup'; p_idempotency_key = "r01-clean-3-$nonce" } | ConvertTo-Json -Compress)
+        $null = Invoke-T08Request "$restBase/rpc/approve_settlement_correction" $u1.access_token 'POST' (@{ p_household_id = $houseId; p_correction_id = $corr100; p_idempotency_key = "r01-clean-4-$nonce" } | ConvertTo-Json -Compress)
+    }
+    $null = Invoke-T08Request "$restBase/rpc/cancel_expense" $u2.access_token 'POST' (@{ p_household_id = $houseId; p_expense_id = $revExp; p_expected_version = 1; p_reason = 'cleanup'; p_idempotency_key = "r01-clean-5-$nonce" } | ConvertTo-Json -Compress)
+
+    # 6. Joint leave_household gate: u2 cannot leave while debt=100; after cancel_expense -> debt=0 -> u2 leaves cleanly
     $leaveBlocked = (Invoke-T08Request "$restBase/rpc/leave_household" $u2.access_token 'POST' (@{
         p_household_id = $houseId; p_idempotency_key = "t08-leave-blk-$nonce"
     } | ConvertTo-Json -Compress)).Json

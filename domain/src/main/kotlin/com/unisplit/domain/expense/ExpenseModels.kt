@@ -60,6 +60,7 @@ enum class ExpenseError {
     Forbidden,
     InvalidInput,
     PeriodClosed,
+    PendingConflict,
     IdempotencyConflict,
     NotFound,
     NetworkUnavailable,

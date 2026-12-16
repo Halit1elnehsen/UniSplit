@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(22);
+SELECT plan(24);
 
 -- Synthetic users: u1 (owner), u2 (member), u3 (member) in House A; u4 (outsider) in House B
 INSERT INTO auth.users (id, instance_id, aud, role, email, encrypted_password, created_at, updated_at)
@@ -250,6 +250,42 @@ SELECT ok(
                 OR has_function_privilege('authenticated', p.oid, 'EXECUTE'))
     ),
     'T22 direct settlement writes remain revoked and get_monthly_report remains closed'
+);
+
+-- T23 (T08-R01 Scenario 1): Counter-expense via create_expense that would invalidate a pending
+-- settlement reservation returns PENDING_CONFLICT and rolls back completely.
+SELECT pg_temp.call_as(1, format($$SELECT public.create_expense(%L::uuid, '30000000-0000-4000-8000-000000000001'::uuid, (SELECT id FROM public.categories WHERE code='groceries'), 200, %L::date, 'equal', '["30000000-0000-4000-8000-000000000001","30000000-0000-4000-8000-000000000003"]'::jsonb, 'u3 owes u1 100', 't08-r01-s1-init')$$, md5('t08-h1')::uuid, (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date)) AS r_t23a \gset
+SELECT pg_temp.call_as(3, format($$SELECT public.request_settlement(%L::uuid, '30000000-0000-4000-8000-000000000001'::uuid, 60, 'Pending 60', 't08-r01-s1-req')$$, md5('t08-h1')::uuid)) AS r_t23b \gset
+SELECT count(*)::int AS exp_before_t23 FROM public.expenses WHERE household_id = md5('t08-h1')::uuid \gset
+SELECT pg_temp.call_as(3, format($$SELECT public.create_expense(%L::uuid, '30000000-0000-4000-8000-000000000003'::uuid, (SELECT id FROM public.categories WHERE code='groceries'), 200, %L::date, 'equal', '["30000000-0000-4000-8000-000000000001","30000000-0000-4000-8000-000000000003"]'::jsonb, 'Counter 200', 't08-r01-s1-counter')$$, md5('t08-h1')::uuid, (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date)) AS r_t23c \gset
+SELECT ok(
+    (:'r_t23a'::jsonb ->> 'ok') = 'true'
+    AND (:'r_t23b'::jsonb ->> 'ok') = 'true'
+    AND (:'r_t23c'::jsonb ->> 'code') = 'PENDING_CONFLICT'
+    AND (SELECT count(*)::int FROM public.expenses WHERE household_id = md5('t08-h1')::uuid) = :exp_before_t23
+    AND (SELECT available_minor FROM unisplit_security.payment_capacity(md5('t08-h1')::uuid, '30000000-0000-4000-8000-000000000003'::uuid, '30000000-0000-4000-8000-000000000001'::uuid)) = 40,
+    'T23 counter-expense create_expense invalidating pending reservation returns PENDING_CONFLICT and rolls back'
+);
+
+-- T24 (T08-R01 Scenario 2): Bilateral reversal via approve_settlement_correction that would
+-- invalidate a reverse-direction pending settlement returns PENDING_CONFLICT and rolls back completely.
+-- Confirm u3->u1 60 + confirm remaining 40 (total 100 confirmed), then u3 pays 200 equal (u1 owes u3 100),
+-- u1 requests pending 60 to u3, u3 requests correction on the 60 settlement -> u1 approve must return PENDING_CONFLICT!
+SELECT pg_temp.call_as(1, format($$SELECT public.confirm_settlement(%L::uuid, %L::uuid, 't08-r01-s2-conf1')$$, md5('t08-h1')::uuid, (:'r_t23b'::jsonb #>> '{data,settlement_id}')::uuid)) AS r_t24a \gset
+SELECT pg_temp.call_as(3, format($$SELECT public.request_settlement(%L::uuid, '30000000-0000-4000-8000-000000000001'::uuid, 40, 'Rest 40', 't08-r01-s2-req2')$$, md5('t08-h1')::uuid)) AS r_t24b \gset
+SELECT pg_temp.call_as(1, format($$SELECT public.confirm_settlement(%L::uuid, %L::uuid, 't08-r01-s2-conf2')$$, md5('t08-h1')::uuid, (:'r_t24b'::jsonb #>> '{data,settlement_id}')::uuid)) AS r_t24c \gset
+SELECT pg_temp.call_as(3, format($$SELECT public.create_expense(%L::uuid, '30000000-0000-4000-8000-000000000003'::uuid, (SELECT id FROM public.categories WHERE code='groceries'), 200, %L::date, 'equal', '["30000000-0000-4000-8000-000000000001","30000000-0000-4000-8000-000000000003"]'::jsonb, 'u1 owes u3 100', 't08-r01-s2-revexp')$$, md5('t08-h1')::uuid, (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date)) AS r_t24d \gset
+SELECT pg_temp.call_as(1, format($$SELECT public.request_settlement(%L::uuid, '30000000-0000-4000-8000-000000000003'::uuid, 60, 'Reverse pending 60', 't08-r01-s2-revreq')$$, md5('t08-h1')::uuid)) AS r_t24e \gset
+SELECT pg_temp.call_as(3, format($$SELECT public.request_settlement_correction(%L::uuid, %L::uuid, 'Try reverse 60', 't08-r01-s2-corr')$$, md5('t08-h1')::uuid, (:'r_t23b'::jsonb #>> '{data,settlement_id}')::uuid)) AS r_t24f \gset
+SELECT pg_temp.call_as(1, format($$SELECT public.approve_settlement_correction(%L::uuid, %L::uuid, 't08-r01-s2-app')$$, md5('t08-h1')::uuid, (:'r_t24f'::jsonb #>> '{data,correction_id}')::uuid)) AS r_t24g \gset
+SELECT ok(
+    (:'r_t24e'::jsonb ->> 'ok') = 'true'
+    AND (:'r_t24f'::jsonb ->> 'ok') = 'true'
+    AND (:'r_t24g'::jsonb ->> 'code') = 'PENDING_CONFLICT'
+    AND NOT EXISTS (SELECT 1 FROM public.settlement_reversals WHERE correction_id = (:'r_t24f'::jsonb #>> '{data,correction_id}')::uuid)
+    AND (SELECT count(*) = 1 FROM public.correction_approvals WHERE correction_id = (:'r_t24f'::jsonb #>> '{data,correction_id}')::uuid)
+    AND (SELECT available_minor FROM unisplit_security.payment_capacity(md5('t08-h1')::uuid, '30000000-0000-4000-8000-000000000001'::uuid, '30000000-0000-4000-8000-000000000003'::uuid)) = 40,
+    'T24 bilateral reversal invalidating reverse-direction pending reservation returns PENDING_CONFLICT and rolls back'
 );
 
 SELECT * FROM finish();
