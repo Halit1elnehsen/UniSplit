@@ -40,3 +40,11 @@ Davetler 24 saat ve tek kullanımlıktır. Başarısız denemeler kullanıcı ba
 kayan 15 dakikalık pencerede sayılır. Beklenen ret hata zarfıyla döner ve sayaç
 commit edilir. Token ve e-posta audit kayıtlarına yazılmaz. Üyelikten ayrılma,
 çıkarma ve arşivleme finansal kontroller doğrulanana kadar açılmaz.
+
+## T07 — Bakiye erişimi
+
+Bakiye RPC'leri kalıcı Auth oturumu ve aktif ev üyeliği gerektirir.
+Eski üyeye toplu bakiye açılmaz. Özel yardımcılar istemciye kapalıdır.
+Finansal yazma yetkileri kapalı kalır. Gelecekteki ödeme ve üyelik
+işlemleri ortak ev kilidi altında bakiye ve bekleyen rezervasyonu yeniden
+doğrulamalıdır.

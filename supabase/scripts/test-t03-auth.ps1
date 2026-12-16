@@ -266,6 +266,7 @@ COMMIT;
     Assert-T03 ($r.Status -in @(401,403,404)) 'future RPC remains closed'
     Write-Output "T03_AUTH_INTEGRATION_PASS=$passed"
     . (Join-Path $root 'supabase/scripts/test-t05-http.ps1')
+    . (Join-Path $root 'supabase/scripts/test-t07-http.ps1')
 } finally {
     # Stop only containers created and labelled by this invocation.
     for ($index=$containers.Count-1; $index -ge 0; $index--) {

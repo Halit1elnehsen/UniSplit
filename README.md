@@ -18,3 +18,10 @@ yerel Auth/PostgREST üzerinden T05 RPC testlerini çalıştırır. Testler geç
 ağdan yalıtılmış konteynerler kullanır. Teknik sözleşme
 [API_CONTRACT](docs/API_CONTRACT.md) ve [T05 planı](docs/plans/T05-household.md)
 içindedir. Finansal kapılar doğrulanana kadar ayrılma ve arşivleme kapalıdır.
+
+## T07 — Bakiye hesaplama
+
+Yerel Docker Desktop Linux ortamında `./supabase/scripts/test-t07-security.ps1`
+çift bakiyelerini, dönem devrini ve eşzamanlılık kontrollerini çalıştırır.
+`./supabase/scripts/test-t03-auth.ps1` gerçek yerel Auth/PostgREST üzerinden
+bakiye erişimini de doğrular. Ayrıntılar [T07 planında](docs/plans/T07-implementation.md).

@@ -1,5 +1,7 @@
 package com.unisplit.data.auth
 
+import com.unisplit.data.balance.BalanceGateway
+import com.unisplit.data.balance.SupabaseKtBalanceGateway
 import com.unisplit.data.expense.ExpenseGateway
 import com.unisplit.data.expense.SupabaseKtExpenseGateway
 import com.unisplit.data.household.HouseholdGateway
@@ -24,4 +26,6 @@ class SupabaseServices(config: SupabaseAuthConfig) {
     fun householdGateway(): HouseholdGateway? = client?.let(::SupabaseKtHouseholdGateway)
 
     fun expenseGateway(): ExpenseGateway? = client?.let(::SupabaseKtExpenseGateway)
+
+    fun balanceGateway(): BalanceGateway? = client?.let(::SupabaseKtBalanceGateway)
 }

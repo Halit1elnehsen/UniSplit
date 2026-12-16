@@ -67,3 +67,19 @@ Tüm T06 RPC'leri yalnız kalıcı Auth oturumundaki `auth.uid()` ile çalışı
 | get_expense_revisions | p_household_id, p_expense_id | T03 görünürlük sınırına uygun revizyon geçmişi ve paylar |
 
 Kilit sırası T05 ile uyumludur: `lock_household_actor` → `lock_household` → `report_periods FOR UPDATE`. Kapalı dönemlere ilk gider `PERIOD_CLOSED`, gelecek tarih ve geçersiz pay toplamı `INVALID_INPUT` döndürür. `update_expense` ve `cancel_expense` uçları T07/T08 doğrulaması tamamlanana kadar kapalıdır.
+
+## T07 — Bakiye okuma
+
+- `get_household_balances(p_household_id)` aktif üyeye `household_id`,
+  `pairs` (debtor_member_id, creditor_member_id, pozitif amount_minor) ve
+  `members` (member_id, işaretli net_receivable_minor) döndürür.
+- `get_household_period_balances(p_household_id, p_year, p_month)` aynı
+  yetkiyle year, month, pairs ve members döndürür. Çiftlerde low_member_id ve
+  high_member_id sıralıdır. opening_minor, movement_minor ve closing_minor
+  pozitifse düşük ID'nin yüksek ID'ye borcunu gösterir. Üye netleri
+  opening_net_minor, movement_net_minor, closing_net_minor alanlarındadır.
+- Tüm tutarlar bigint kuruştur. Önceki dönemlerin kapanışı açılışa devreder.
+  Gider düzeltmesi posting dönemine, onaylı ödeme resolved_at ayına, ters
+  kayıt created_at ayına yazılır. Ay sınırı Europe/Istanbul'dur.
+- AUTH_REQUIRED, FORBIDDEN, INVALID_INPUT beklenen hatalardır. Toplam taşması
+  SQLSTATE 22003 ile reddedilir. Finansal yazma ve aylık rapor kapatma uçları kapalıdır.
