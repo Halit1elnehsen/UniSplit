@@ -65,7 +65,10 @@ BEGIN
         VALUES (v_uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
                 'synthetic_user_' || v_i || '@example.invalid', 'not_a_real_hash', now(), now());
         INSERT INTO public.profiles (id, display_name, language)
-        VALUES (v_uid, 'Synthetic User ' || v_i, 'tr');
+        VALUES (v_uid, 'Synthetic User ' || v_i, 'tr')
+        ON CONFLICT (id) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                language = EXCLUDED.language;
     END LOOP;
 END;
 $$;

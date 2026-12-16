@@ -190,7 +190,8 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
 BEGIN;
 INSERT INTO public.profiles (id,display_name) VALUES
  ('$($users[0].Id)','Synthetic A'),('$($users[1].Id)','Synthetic Former'),
- ('$($users[2].Id)','Synthetic B'),('$($users[3].Id)','Synthetic New');
+ ('$($users[2].Id)','Synthetic B'),('$($users[3].Id)','Synthetic New')
+ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name;
 INSERT INTO public.households (id,name,created_by) VALUES
  (md5('t03-h1')::uuid,'House A','$($users[0].Id)'),
  (md5('t03-h2')::uuid,'House B','$($users[2].Id)');

@@ -20,7 +20,15 @@ ktlint {
 
 dependencies {
     implementation(project(":domain"))
+    implementation(libs.coroutines.core)
+    implementation(platform(libs.supabase.bom))
+    implementation(libs.supabase.auth)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(libs.mockk)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.turbine)
 }
 
 tasks.withType<JavaCompile>().configureEach {

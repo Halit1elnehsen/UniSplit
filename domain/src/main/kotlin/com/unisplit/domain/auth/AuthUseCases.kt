@@ -1,0 +1,53 @@
+package com.unisplit.domain.auth
+
+import kotlinx.coroutines.flow.Flow
+
+class SignUpWithEmailUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String, password: String): AuthResult<AuthState> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Failure -> emailResult
+            is AuthResult.Success -> {
+                when (val passwordResult = AuthValidator.validatePassword(password)) {
+                    is AuthResult.Failure -> passwordResult
+                    is AuthResult.Success -> authRepository.signUpWithEmail(
+                        email = emailResult.value,
+                        password = passwordResult.value
+                    )
+                }
+            }
+        }
+}
+
+class SignInWithEmailUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String, password: String): AuthResult<AuthSession> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Failure -> emailResult
+            is AuthResult.Success -> if (password.isBlank()) {
+                AuthResult.Failure(AuthError.InvalidCredentials)
+            } else {
+                authRepository.signInWithEmail(emailResult.value, password)
+            }
+        }
+}
+
+class SignInWithGoogleUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(
+        idToken: String,
+        rawNonce: String? = null
+    ): AuthResult<AuthSession> = when (val result = AuthValidator.validateGoogleIdToken(idToken)) {
+        is AuthResult.Success -> authRepository.signInWithGoogleIdToken(result.value, rawNonce)
+        is AuthResult.Failure -> result
+    }
+}
+
+class SignOutUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(): AuthResult<Unit> = authRepository.signOut()
+}
+
+class RefreshSessionUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(): AuthResult<AuthSession> = authRepository.refreshSession()
+}
+
+class ObserveAuthStateUseCase(private val authRepository: AuthRepository) {
+    operator fun invoke(): Flow<AuthState> = authRepository.authState
+}

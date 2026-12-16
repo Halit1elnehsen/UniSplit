@@ -13,6 +13,10 @@ detekt = "1.23.8"
 ktlintPlugin = "14.0.1"
 ktlint = "1.7.1"
 turbine = "1.2.1"
+supabase = "3.2.6"
+ktor = "3.3.1"
+serialization = "1.9.0"
+mockk = "1.14.11"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
@@ -26,6 +30,11 @@ core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
 hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "hilt" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+supabase-bom = { module = "io.github.jan-tennert.supabase:bom", version.ref = "supabase" }
+supabase-auth = { module = "io.github.jan-tennert.supabase:auth-kt" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

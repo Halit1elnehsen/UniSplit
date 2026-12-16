@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.detekt)
     alias(libs.plugins.ktlint)
@@ -6,6 +8,20 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun readLocalConfig(key: String): String {
+    val value = (project.findProperty(key) as? String)
+        ?: localProps.getProperty(key)
+        ?: ""
+    return value.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
 android {
@@ -19,6 +35,22 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        buildConfigField(
+            "String",
+            "SUPABASE_URL",
+            "\"${readLocalConfig("UNISPLIT_SUPABASE_URL")}\""
+        )
+        buildConfigField(
+            "String",
+            "SUPABASE_ANON_KEY",
+            "\"${readLocalConfig("UNISPLIT_SUPABASE_ANON_KEY")}\""
+        )
+        buildConfigField(
+            "String",
+            "GOOGLE_WEB_CLIENT_ID",
+            "\"${readLocalConfig("UNISPLIT_GOOGLE_WEB_CLIENT_ID")}\""
+        )
     }
 
     compileOptions {
@@ -27,6 +59,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -58,6 +91,7 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
+    testImplementation(libs.mockk)
     testImplementation(libs.turbine)
     testImplementation(libs.coroutines.test)
 }

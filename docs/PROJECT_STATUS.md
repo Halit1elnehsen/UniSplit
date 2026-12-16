@@ -15,4 +15,6 @@ T01-04: Android CI, Detekt, Ktlint ve Turbine entegrasyonu [PR #4](https://githu
 T02: 18 tabloluk şema, 57 pgTAP ve 4 eşzamanlılık testi bağımsız review sonrası [PR #5](https://github.com/Halit1elnehsen/UniSplit/pull/5) ile merge edildi. Merge SHA 01a94a65a6ec0d490252591f2dfcd1b1848c6276.
 
 
-T03: RLS ve açık izin migration'ı, 28 pgTAP kontrolü ve yerel gerçek Auth/PostgREST testi task/T03 üzerinde hazırlandı. 57/57 pgTAP, 28/28 güvenlik kontrolü, 4/4 eşzamanlılık ve 34 Auth kontrolü geçti. Antigravity bağımsız review bekleniyor. T04 başlatılmadı.
+T03: RLS ve açık izin migration'ı, 28 pgTAP kontrolü ve yerel gerçek Auth/PostgREST testi [PR #6](https://github.com/Halit1elnehsen/UniSplit/pull/6) ile bağımsız review sonrası `main` dalına merge edildi.
+
+T04: Supabase Auth (`supabase-kt 3.2.6`), saf Kotlin `:domain` kimlik doğrulama katmanı, `:data` Supabase Auth veri katmanı, Hilt DI + `AuthViewModel` + nötr Compose `AuthScreen` (TR/EN/AR), otomatik güvenli profil oluşturma ve e-posta metadata sızıntı engeli (`T04-R01`/`T04-R02`), 29 Android birim testi, 96 pgTAP kontrolü (57+28+11), 34 T03 Auth/PostgREST testi ve 22 T04 GoTrue/PostgREST profil/çapraz üye gizlilik testi `task/T04` (PR #7) üzerinde tamamlandı. Codex yeniden review bekleniyor. T05 başlatılmadı.
