@@ -59,7 +59,7 @@ SELECT ok(
     'E01 T06 RPCs are hardened SECURITY DEFINER and authenticated-only'
 );
 
--- E02: Financial gate — update_expense and cancel_expense remain strictly closed
+-- E02: update_expense and cancel_expense deny anon (opened to authenticated in T08)
 SELECT ok(
     NOT EXISTS (
         SELECT 1
@@ -68,9 +68,9 @@ SELECT ok(
          WHERE n.nspname = 'public'
            AND p.proname IN ('update_expense', 'cancel_expense')
            AND (has_function_privilege('anon', p.oid, 'EXECUTE')
-                OR has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+                OR has_function_privilege('public', p.oid, 'EXECUTE'))
     ),
-    'E02 update_expense and cancel_expense remain closed until T07/T08'
+    'E02 update_expense and cancel_expense remain denied to anon and PUBLIC'
 );
 
 -- E03: list_categories returns 6 localized categories for tr/ar/en and rejects bad locale

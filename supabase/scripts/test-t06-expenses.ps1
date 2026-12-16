@@ -242,10 +242,10 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
     $anonCreate = Invoke-T06Request "$restBase/rpc/create_expense" '' 'POST' '{}'
     Assert-T06 ($anonCreate.Status -in @(401, 403, 404)) 'HTTP anonymous create_expense denied'
 
-    # 3. update_expense and cancel_expense remain closed via HTTP
-    $updClosed = Invoke-T06Request "$restBase/rpc/update_expense" $u1.access_token 'POST' '{}'
-    $canClosed = Invoke-T06Request "$restBase/rpc/cancel_expense" $u1.access_token 'POST' '{}'
-    Assert-T06 ($updClosed.Status -in @(403, 404) -and $canClosed.Status -in @(403, 404)) 'HTTP update_expense and cancel_expense remain closed'
+    # 3. update_expense and cancel_expense remain denied to anonymous callers via HTTP
+    $updAnon = Invoke-T06Request "$restBase/rpc/update_expense" '' 'POST' '{}'
+    $canAnon = Invoke-T06Request "$restBase/rpc/cancel_expense" '' 'POST' '{}'
+    Assert-T06 ($updAnon.Status -in @(401, 403, 404) -and $canAnon.Status -in @(401, 403, 404)) 'HTTP anonymous update_expense and cancel_expense denied'
 
     # 4. create_expense equal split via HTTP RPC
     $today = (Invoke-T06Sql "SELECT (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date::text;").Trim()

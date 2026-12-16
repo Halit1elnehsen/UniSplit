@@ -262,7 +262,7 @@ COMMIT;
     $settlementId = (Invoke-T03Sql "SELECT md5('t03-s1')::uuid;").Trim()
     $r = Invoke-T03Request "$base/settlements?id=eq.$settlementId" $users[0].Token 'DELETE'
     Assert-T03 ($r.Status -in @(403,404)) 'direct financial DELETE denied'
-    $r = Invoke-T03Request "$base/rpc/cancel_expense" $users[0].Token 'POST' '{}'
+    $r = Invoke-T03Request "$base/rpc/get_monthly_report" $users[0].Token 'POST' '{}'
     Assert-T03 ($r.Status -in @(401,403,404)) 'future RPC remains closed'
     Write-Output "T03_AUTH_INTEGRATION_PASS=$passed"
     . (Join-Path $root 'supabase/scripts/test-t05-http.ps1')
