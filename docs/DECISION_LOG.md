@@ -58,3 +58,9 @@ Kararlar görev tanımında bildirildi.
 - **BR-001 korundu:** Normal e-posta ve şifre + e-posta doğrulama akışı uygulanır; `.edu` alan adı veya öğrenci kimliği kısıtı eklenmez.
 - **Cloud / Google OAuth sınırı:** T04 kapsamında Cloud veya ücretli servis oluşturulmaz. E-posta kayıt/giriş/oturum yenileme/çıkış gerçek yerel GoTrue üzerinde test edilir; Google ile giriş soyutlanmış ID Token akışı, fail-closed yapılandırma kontrolü ve birim/güvenlik testleriyle hazırlanır. Gerçek Google OAuth istemci kimliği (`UNISPLIT_GOOGLE_WEB_CLIENT_ID`) sonradan commit edilmeyen yerel yapılandırma üzerinden bağlanır.
 - **T04-R01 otomatik profil oluşturma:** Kalıcı `auth.users` kayıtları için `unisplit_security.provision_profile_for_auth_user()` (`SECURITY DEFINER`, `SET search_path = ''`, istemci `EXECUTE` yetkisi yok) ve `trg_auth_users_provision_profile` tetikleyicisi eklendi. Anonim kullanıcılar atlanır; e-posta adresi gizlilik kuralı gereği `display_name` içine kopyalanmaz (açık ad metadata'sı yoksa nötr `Member <id8>` teknik yer tutucusu kullanılır). Son kullanıcı görünen ad (onboarding/profil düzenleme) ürün kararı sonraki aşamalar için açık bırakıldı.
+## T05 — Proje sahibi kararları
+
+Proje sahibi başarısız davet denemelerinin kullanıcı bazında kayan 15 dakikalık
+pencerede sayılmasını onayladı. En fazla beş başarısız deneme sınırı korunur.
+Üye çıkarma ve arşivleme finansal kapılar T07/T08 sonrasında doğrulanana kadar
+kapalı kalır. Ayrılma da aynı finansal doğrulamayı bekler.

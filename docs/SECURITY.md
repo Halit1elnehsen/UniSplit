@@ -28,3 +28,15 @@ Resmi kaynaklar [GitHub Actions güvenli kullanımı](https://docs.github.com/en
 [18 tablo erişim matrisi ve testler](plans/T03-security-design.md) T03 migration'ının esasını oluşturur. Tüm doğrudan yazmalar kapalıdır. Authenticated okuma yalnız gerekli tablo ve kolonlara verilir. Anon rolü ve anonim Auth oturumları uygulama verisine erişemez. RLS, üyelik ve alıcı kontrolü için sabit search_path kullanan özel yardımcılar içerir. Bu şema Data API'ye açılmaz.
 
 Davet süresi, tek kullanım, başarısız deneme sınırı, üyelikten çıkarma ve arşivleme kararları [karar günlüğünde](DECISION_LOG.md) kayıtlıdır. İlgili RPC'ler henüz açık değildir. Hesap silme ve anonimleştirme bu görevde uygulanmaz. Geçmiş erişimin kapsamı genişletilecekse ürün kararı gerekir.
+## T05 — Üyelik güvenliği
+
+T05 RPC'leri kalıcı oturumu ve güncel üyeliği doğrular. İstemcinin doğrudan
+tablo yazma yetkisi kapalıdır. İşlemler önce çağıranın özel guard satırını,
+ardından ortak ev kilidini alır. Ev kilidi altında rol, kapasite ve davet durumu
+yeniden kontrol edilir. Tek aktif üyelik ve tek aktif owner kısıtları korunur.
+Ertelenmiş kontrol aktif evde commit anında owner bulunmasını zorunlu kılar.
+
+Davetler 24 saat ve tek kullanımlıktır. Başarısız denemeler kullanıcı bazlı
+kayan 15 dakikalık pencerede sayılır. Beklenen ret hata zarfıyla döner ve sayaç
+commit edilir. Token ve e-posta audit kayıtlarına yazılmaz. Üyelikten ayrılma,
+çıkarma ve arşivleme finansal kontroller doğrulanana kadar açılmaz.

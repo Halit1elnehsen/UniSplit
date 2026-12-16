@@ -89,8 +89,8 @@ SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.not
 SELECT ok(pg_temp.closed_rpc(ARRAY['get_household_balances','get_monthly_report'])
  AND to_regclass('public.v_pairwise_balances') IS NULL AND to_regclass('public.v_member_balances') IS NULL,'S11 balance and report endpoints remain closed');
 SELECT ok(pg_temp.closed_rpc(ARRAY['create_expense','update_expense','cancel_expense']),'S12 expense RPCs remain closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['create_invitation']),'S13 invitation creation remains closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['join_household']),'S14 invitation redemption remains closed');
+SELECT ok(has_function_privilege('authenticated','public.create_invitation(uuid,text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.create_invitation(uuid,text,text)','EXECUTE'),'S13 invitation creation requires authenticated role');
+SELECT ok(has_function_privilege('authenticated','public.join_household(text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.join_household(text,text)','EXECUTE'),'S14 invitation redemption requires authenticated role');
 SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.household_members WHERE user_id=md5(''t03-u3'')::uuid'),'0','S15 foreign actor identity cannot reveal membership');
 SELECT ok(pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense']),'S16 versioned expense RPCs not exposed');
 SELECT ok(pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense','request_settlement']),'S17 reservation-changing RPCs closed');
@@ -111,7 +111,7 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
  WHERE n.nspname='unisplit_security' AND p.prosecdef AND
  (NOT coalesce(p.proconfig @> ARRAY['search_path=""'],false)
  OR has_function_privilege('anon',p.oid,'EXECUTE')
- OR has_function_privilege('public',p.oid,'EXECUTE') OR p.proowner <> 'postgres'::regrole)) AND (SELECT count(*)=7 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='unisplit_security' AND p.prosecdef),'S26 definer helpers have fixed search path and no public execution');
+ OR has_function_privilege('public',p.oid,'EXECUTE') OR p.proowner <> 'postgres'::regrole)) AND (SELECT count(*)=8 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='unisplit_security' AND p.prosecdef),'S26 definer helpers have fixed search path and no public execution');
 SELECT is(pg_temp.probe(4,'authenticated','SELECT count(*)::text FROM public.expense_splits'),'2','S27 active member can read own house splits');
 SELECT is(pg_temp.probe(3,'authenticated','SELECT count(*)::text FROM public.expense_revisions'),'1','S28 foreign house revisions remain invisible');
 SELECT * FROM finish();

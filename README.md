@@ -8,3 +8,13 @@ Başlangıç: AGENTS.md → docs/MASTER_PLAN.md → docs/PROJECT_STATUS.md → d
 ## T03 yerel güvenlik testleri
 
 Docker Desktop Linux bağlamında, yerel Supabase PostgreSQL, GoTrue ve PostgREST imajları mevcutken `.\supabase\scripts\test-t03-auth.ps1` komutunu çalıştırın. Test ağsız, portsuz ve mountsuz geçici konteynerler kullanır. 57 T02 ve 28 T03 pgTAP kontrolü ile gerçek yerel Auth oturumlarını doğrular. Ayrıntılar [T03 güvenlik tasarımında](docs/plans/T03-security-design.md) bulunur. Bulut bağlantısı kurulmaz.
+
+## T05 yerel doğrulama
+
+Docker Desktop Linux ve yerel Supabase imajlarıyla
+`.supabasescripts	est-t05-security.ps1` pgTAP ve bağımsız bağlantı yarışlarını
+çalıştırır. `.supabasescripts	est-t03-auth.ps1` mevcut RLS testlerini ve gerçek
+yerel Auth/PostgREST üzerinden T05 RPC testlerini çalıştırır. Testler geçici,
+ağdan yalıtılmış konteynerler kullanır. Teknik sözleşme
+[API_CONTRACT](docs/API_CONTRACT.md) ve [T05 planı](docs/plans/T05-household.md)
+içindedir. Finansal kapılar doğrulanana kadar ayrılma ve arşivleme kapalıdır.

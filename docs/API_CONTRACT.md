@@ -29,3 +29,28 @@ Kimlik auth.uid() ile doğrulanır. Ev, üyelik ve nesne yetkisi sunucuda kontro
 - Tekrar aynı anahtar ve aynı içerikle yapılırsa yetki yeniden denetlenir. Farklı içerik IDEMPOTENCY_CONFLICT döndürür. Yetkisiz eski yanıt verilmez.
 
 Hata aileleri AUTH_REQUIRED, FORBIDDEN, INVALID_INPUT, MEMBERSHIP_CONFLICT, VERSION_CONFLICT, PAYMENT_EXCEEDS_DEBT, PENDING_CONFLICT, IDEMPOTENCY_CONFLICT, NOT_FOUND. UI yerelleştirilmiş mesaj gösterir. SQL hataları ve sırlar gösterilmez. Yetkisiz kaydın varlığı ifşa edilmez.
+
+## T05 — Ev ve üyelik RPC'leri
+
+Kimlik yalnız kalıcı Auth oturumundaki auth.uid() ile alınır. Tüm mutasyonlar
+p_idempotency_key (1–128 karakter) alır ve JSONB ok/data veya ok/code döndürür.
+
+| RPC | Parametreler | Sonuç |
+|---|---|---|
+| get_my_household | yok | household_id, name, aktif members (member_id, display_name, role) |
+| create_household | p_name, p_idempotency_key | household_id, member_id, role |
+| create_invitation | p_household_id, p_token_hash, p_idempotency_key | invitation_id, expires_at |
+| join_household | p_token, p_idempotency_key | household_id, member_id, role |
+| transfer_ownership | p_household_id, p_target_member_id, p_idempotency_key | household_id, new_owner_member_id |
+
+Davet tokenı istemcide 32 güvenli rastgele bayttan küçük harfli hex olarak üretilir.
+SHA-256 ham baytlar üzerinden hesaplanır. Oluşturma yalnız hash alır. Yeniden deneme
+aynı token ve anahtarı kullanır. Ham token yalnız katılma isteğinde iletilir.
+Geçersiz davetler INVALID_INVITATION, beş başarısız deneme sonrası RATE_LIMITED
+döndürür. Pencere kullanıcı bazında 15 dakikadır. Aynı anahtarın aynı istekle
+tekrarı denemeyi yeniden saymaz. Başarılı tekrarlar güncel yetkiyi doğrular.
+
+AUTH_REQUIRED, FORBIDDEN, INVALID_INPUT, NOT_FOUND, MEMBERSHIP_CONFLICT ve
+IDEMPOTENCY_CONFLICT diğer beklenen hata kodlarıdır. Serialization hatasında
+istemci aynı anahtarla tüm isteği yeniden deneyebilir. Ayrılma, çıkarma ve
+arşivleme uçları T07/T08 finansal kapıları doğrulanana kadar kapalıdır.
