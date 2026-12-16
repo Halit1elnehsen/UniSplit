@@ -202,7 +202,7 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
     }
 
     # Verify T04 profile provisioning pgTAP suite cleanly.
-    Invoke-T04Tap (Join-Path $root 'supabase/tests/003_auth_profile_provisioning_pgtap.sql') 8
+    Invoke-T04Tap (Join-Path $root 'supabase/tests/003_auth_profile_provisioning_pgtap.sql') 11
 
     $null = Start-T04Container -Name "unisplit_t04_rest_$nonce" -Options @(
         '--network',"container:$pg",
@@ -247,14 +247,60 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
     Assert-T04 ($directInsert.Status -in @(403, 404) -and $directUpdate.Status -in @(403, 404) -and $directDelete.Status -in @(403, 404)) 'direct client INSERT/UPDATE/DELETE on profiles denied'
 
     # 6. Auto-provisioned profile satisfies public.households(created_by) FK precondition
-    $houseInsert = Invoke-T04Sql "INSERT INTO public.households (name, created_by) VALUES ('T04 Auto FK House', '$userId'::uuid) RETURNING id;"
-    Assert-T04 ($houseInsert.Trim() -match '^[a-f0-9-]{36}$') 'auto-provisioned profile satisfies households.created_by FK'
+    $houseId = (Invoke-T04Sql "INSERT INTO public.households (name, created_by) VALUES ('T04 Auto FK House', '$userId'::uuid) RETURNING id;").Trim()
+    Assert-T04 ($houseId -match '^[a-f0-9-]{36}$') 'auto-provisioned profile satisfies households.created_by FK'
 
-    # 7. Migration/backfill is safely re-runnable (idempotent) without duplicating or failing
+    # 7. Real GoTrue signup with email in metadata does not leak email to another active household member
+    $memberBEmail = "member-b-t04-$nonce@example.invalid"
+    $memberBBody = @{
+        email = $memberBEmail
+        password = $password
+        data = @{
+            display_name = $memberBEmail
+            full_name = "Member <$memberBEmail>"
+            name = $memberBEmail
+        }
+    } | ConvertTo-Json -Compress
+    $memberBSignup = Invoke-T04Request -Url "$authBase/signup" -Method 'POST' -Body $memberBBody
+    Assert-T04 ($memberBSignup.Status -eq 200 -and $memberBSignup.Json.user.id -match '^[a-f0-9-]{36}$') 'second user signup with email metadata succeeds'
+    $memberBId = $memberBSignup.Json.user.id
+
+    Invoke-T04Sql @"
+INSERT INTO public.household_members (household_id, user_id, role) VALUES
+ ('$houseId'::uuid, '$userId'::uuid, 'owner'),
+ ('$houseId'::uuid, '$memberBId'::uuid, 'member');
+"@ | Out-Null
+
+    $sharedProfiles = Invoke-T04Request -Url "$restBase/profiles?select=id,display_name" -Token $signup.Json.access_token -Method 'GET'
+    $memberBProfile = @($sharedProfiles.Json | Where-Object { $_.id -eq $memberBId })
+    Assert-T04 (
+        $sharedProfiles.Status -eq 200 -and
+        @($sharedProfiles.Json).Count -eq 2 -and
+        $memberBProfile.Count -eq 1 -and
+        $memberBProfile[0].display_name -like 'Member *' -and
+        $memberBProfile[0].display_name -notlike '*@*' -and
+        $memberBProfile[0].display_name -notlike "*$memberBEmail*"
+    ) 'cross-member PostgREST read cannot see email passed in auth metadata'
+
+    # 8. Backfill path is idempotent and also rejects email-containing metadata
+    $backfillEmail = "backfill-t04-$nonce@example.invalid"
+    $backfillSignup = Invoke-T04Request -Url "$authBase/signup" -Method 'POST' -Body (@{
+        email = $backfillEmail
+        password = $password
+        data = @{ display_name = $backfillEmail }
+    } | ConvertTo-Json -Compress)
+    $backfillUserId = $backfillSignup.Json.user.id
+    Invoke-T04Sql "DELETE FROM public.profiles WHERE id = '$backfillUserId'::uuid;" | Out-Null
     $reapply = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'supabase/migrations/20261216125000_t04_auth_profile_provisioning.sql')
     Invoke-T04Sql $reapply | Out-Null
+    $backfillDisplayName = (Invoke-T04Sql "SELECT display_name FROM public.profiles WHERE id = '$backfillUserId'::uuid;").Trim()
     $profileCountAfter = [int](Invoke-T04Sql "SELECT count(*) FROM public.profiles WHERE id = '$userId'::uuid;").Trim()
-    Assert-T04 ($profileCountAfter -eq 1) 'profile provisioning migration is idempotent when re-run'
+    Assert-T04 (
+        $profileCountAfter -eq 1 -and
+        $backfillDisplayName -like 'Member *' -and
+        $backfillDisplayName -notlike '*@*' -and
+        $backfillDisplayName -notlike "*$backfillEmail*"
+    ) 'profile provisioning backfill is idempotent and blocks email metadata leakage'
 
     # 8. Duplicate email signup rejected
     $dupSignup = Invoke-T04Request -Url "$authBase/signup" -Method 'POST' -Body $signupBody
