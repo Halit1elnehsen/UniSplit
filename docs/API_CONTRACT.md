@@ -54,3 +54,16 @@ AUTH_REQUIRED, FORBIDDEN, INVALID_INPUT, NOT_FOUND, MEMBERSHIP_CONFLICT ve
 IDEMPOTENCY_CONFLICT diğer beklenen hata kodlarıdır. Serialization hatasında
 istemci aynı anahtarla tüm isteği yeniden deneyebilir. Ayrılma, çıkarma ve
 arşivleme uçları T07/T08 finansal kapıları doğrulanana kadar kapalıdır.
+
+## T06 — Gider yönetimi RPC'leri
+
+Tüm T06 RPC'leri yalnız kalıcı Auth oturumundaki `auth.uid()` ile çalışır, `SECURITY DEFINER` + `SET search_path = ''` + `postgres` sahipliğindedir ve JSONB `{ok, data}` / `{ok, code}` döndürür.
+
+| RPC | Parametreler | Sonuç |
+|---|---|---|
+| list_categories | p_locale (`tr`/`ar`/`en`) | Sabit kategoriler (`category_id`, `code`, `label`) |
+| create_expense | p_household_id, p_payer_member_id, p_category_id, p_amount_minor (1..10000000), p_expense_date, p_split_mode (`equal`/`custom`), p_splits, p_description, p_idempotency_key | `expense_id`, `revision_id`, `version` (1), `period_id`, `amount_minor`, deterministik `splits`; atomik `audit_logs`, `expense_period_postings` (`initial`) ve diğer aktif üyelere `notifications` |
+| list_household_expenses | p_household_id, p_limit (1..100), p_offset | Aktif evin giderleri (`current_revision`, `splits`, `revision_count`) |
+| get_expense_revisions | p_household_id, p_expense_id | T03 görünürlük sınırına uygun revizyon geçmişi ve paylar |
+
+Kilit sırası T05 ile uyumludur: `lock_household_actor` → `lock_household` → `report_periods FOR UPDATE`. Kapalı dönemlere ilk gider `PERIOD_CLOSED`, gelecek tarih ve geçersiz pay toplamı `INVALID_INPUT` döndürür. `update_expense` ve `cancel_expense` uçları T07/T08 doğrulaması tamamlanana kadar kapalıdır.

@@ -88,7 +88,11 @@ SELECT ok(NOT has_table_privilege('authenticated','public.expense_revisions','IN
 SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.notifications'),'1','S10 notifications limited to recipient');
 SELECT ok(pg_temp.closed_rpc(ARRAY['get_household_balances','get_monthly_report'])
  AND to_regclass('public.v_pairwise_balances') IS NULL AND to_regclass('public.v_member_balances') IS NULL,'S11 balance and report endpoints remain closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['create_expense','update_expense','cancel_expense']),'S12 expense RPCs remain closed');
+SELECT ok(
+ has_function_privilege('authenticated','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
+ AND pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense']),
+ 'S12 create_expense requires authenticated role while update/cancel remain closed');
 SELECT ok(has_function_privilege('authenticated','public.create_invitation(uuid,text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.create_invitation(uuid,text,text)','EXECUTE'),'S13 invitation creation requires authenticated role');
 SELECT ok(has_function_privilege('authenticated','public.join_household(text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.join_household(text,text)','EXECUTE'),'S14 invitation redemption requires authenticated role');
 SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.household_members WHERE user_id=md5(''t03-u3'')::uuid'),'0','S15 foreign actor identity cannot reveal membership');
