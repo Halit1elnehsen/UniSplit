@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 # A disposable, network-isolated Supabase Auth + PostgREST integration test.
@@ -101,7 +101,7 @@ function Invoke-T03Tap {
     $ok = @($output | Where-Object { $_ -match '^ok [0-9]+' }).Count
     $bad = @($output | Where-Object { $_ -match '^not ok|^ERROR|^psql:.*ERROR' })
     if ($exitCode -ne 0 -or $ok -ne $Expected -or $bad.Count -gt 0) {
-        throw "pgTAP failed: exit=$exitCode pass=$ok fail=$($bad.Count)"
+        throw "pgTAP failed: exit=$exitCode pass=$ok fail=$($bad.Count) $($bad -join '; ')"
     }
     Write-Output "PGTAP $([IO.Path]::GetFileName($Path)) pass=$ok exit=$exitCode"
 }
@@ -265,6 +265,7 @@ COMMIT;
     $r = Invoke-T03Request "$base/rpc/cancel_expense" $users[0].Token 'POST' '{}'
     Assert-T03 ($r.Status -in @(401,403,404)) 'future RPC remains closed'
     Write-Output "T03_AUTH_INTEGRATION_PASS=$passed"
+    . (Join-Path $root 'supabase/scripts/test-t05-http.ps1')
 } finally {
     # Stop only containers created and labelled by this invocation.
     for ($index=$containers.Count-1; $index -ge 0; $index--) {

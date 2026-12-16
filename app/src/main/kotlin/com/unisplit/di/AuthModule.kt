@@ -3,7 +3,7 @@ package com.unisplit.di
 import com.unisplit.BuildConfig
 import com.unisplit.data.auth.SupabaseAuthConfig
 import com.unisplit.data.auth.SupabaseAuthRepository
-import com.unisplit.data.auth.SupabaseKtAuthDataSource
+import com.unisplit.data.auth.SupabaseServices
 import com.unisplit.data.auth.UnconfiguredAuthRepository
 import com.unisplit.domain.auth.AuthRepository
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
@@ -39,12 +39,16 @@ object AuthModule {
 
     @Provides
     @Singleton
-    fun provideAuthRepository(config: SupabaseAuthConfig): AuthRepository =
-        if (config.isConfigured) {
-            SupabaseAuthRepository(config, SupabaseKtAuthDataSource(config))
-        } else {
-            UnconfiguredAuthRepository()
-        }
+    fun provideSupabaseServices(config: SupabaseAuthConfig): SupabaseServices =
+        SupabaseServices(config)
+
+    @Provides
+    @Singleton
+    fun provideAuthRepository(
+        config: SupabaseAuthConfig,
+        services: SupabaseServices
+    ): AuthRepository = services.authDataSource()?.let { SupabaseAuthRepository(config, it) }
+        ?: UnconfiguredAuthRepository()
 
     @Provides
     fun provideAuthUseCases(repo: AuthRepository): AuthUseCases = AuthUseCases(

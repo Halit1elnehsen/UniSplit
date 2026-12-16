@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 # Disposable, network-isolated PostgreSQL + GoTrue + PostgREST authentication and
@@ -247,7 +247,7 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
     Assert-T04 ($directInsert.Status -in @(403, 404) -and $directUpdate.Status -in @(403, 404) -and $directDelete.Status -in @(403, 404)) 'direct client INSERT/UPDATE/DELETE on profiles denied'
 
     # 6. Auto-provisioned profile satisfies public.households(created_by) FK precondition
-    $houseId = (Invoke-T04Sql "INSERT INTO public.households (name, created_by) VALUES ('T04 Auto FK House', '$userId'::uuid) RETURNING id;").Trim()
+    $houseId = (Invoke-T04Sql "WITH h AS (INSERT INTO public.households (name, created_by) VALUES ('T04 Auto FK House', '$userId'::uuid) RETURNING id), m AS (INSERT INTO public.household_members(household_id,user_id,role) SELECT id,'$userId'::uuid,'owner' FROM h RETURNING household_id) SELECT household_id FROM m;").Trim()
     Assert-T04 ($houseId -match '^[a-f0-9-]{36}$') 'auto-provisioned profile satisfies households.created_by FK'
 
     # 7. Real GoTrue signup with email in metadata does not leak email to another active household member
@@ -267,7 +267,6 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
 
     Invoke-T04Sql @"
 INSERT INTO public.household_members (household_id, user_id, role) VALUES
- ('$houseId'::uuid, '$userId'::uuid, 'owner'),
  ('$houseId'::uuid, '$memberBId'::uuid, 'member');
 "@ | Out-Null
 
