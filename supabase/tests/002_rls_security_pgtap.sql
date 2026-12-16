@@ -94,16 +94,28 @@ SELECT ok(has_function_privilege('authenticated','public.get_household_balances(
 SELECT ok(
  has_function_privilege('authenticated','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
  AND NOT has_function_privilege('anon','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
- AND pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense']),
- 'S12 create_expense requires authenticated role while update/cancel remain closed');
+ AND has_function_privilege('authenticated','public.update_expense(uuid,uuid,integer,uuid,uuid,bigint,date,text,jsonb,text,text,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.update_expense(uuid,uuid,integer,uuid,uuid,bigint,date,text,jsonb,text,text,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.cancel_expense(uuid,uuid,integer,text,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.cancel_expense(uuid,uuid,integer,text,text)','EXECUTE'),
+ 'S12 expense RPCs require authenticated role and deny anon');
 SELECT ok(has_function_privilege('authenticated','public.create_invitation(uuid,text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.create_invitation(uuid,text,text)','EXECUTE'),'S13 invitation creation requires authenticated role');
 SELECT ok(has_function_privilege('authenticated','public.join_household(text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.join_household(text,text)','EXECUTE'),'S14 invitation redemption requires authenticated role');
 SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.household_members WHERE user_id=md5(''t03-u3'')::uuid'),'0','S15 foreign actor identity cannot reveal membership');
-SELECT ok(pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense']),'S16 versioned expense RPCs not exposed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['update_expense','cancel_expense','request_settlement']),'S17 reservation-changing RPCs closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['cancel_settlement']),'S18 settlement cancellation RPC closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['confirm_settlement','reject_settlement','cancel_settlement']),'S19 settlement state RPCs closed');
-SELECT ok(pg_temp.closed_rpc(ARRAY['request_settlement_correction','approve_settlement_correction']),'S20 correction approval RPCs closed');
+SELECT ok(NOT has_function_privilege('anon','public.update_expense(uuid,uuid,integer,uuid,uuid,bigint,date,text,jsonb,text,text,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.cancel_expense(uuid,uuid,integer,text,text)','EXECUTE'),'S16 versioned expense RPCs deny anon');
+SELECT ok(NOT has_function_privilege('anon','public.request_settlement(uuid,uuid,bigint,text,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.request_settlement(uuid,uuid,bigint,text,text)','EXECUTE'),'S17 settlement request RPC requires authenticated role');
+SELECT ok(NOT has_function_privilege('anon','public.cancel_settlement(uuid,uuid,text,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.cancel_settlement(uuid,uuid,text,text)','EXECUTE'),'S18 settlement cancellation RPC requires authenticated role');
+SELECT ok(NOT has_function_privilege('anon','public.confirm_settlement(uuid,uuid,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.reject_settlement(uuid,uuid,text,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.confirm_settlement(uuid,uuid,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.reject_settlement(uuid,uuid,text,text)','EXECUTE'),'S19 settlement state RPCs require authenticated role');
+SELECT ok(NOT has_function_privilege('anon','public.request_settlement_correction(uuid,uuid,text,text)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.approve_settlement_correction(uuid,uuid,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.request_settlement_correction(uuid,uuid,text,text)','EXECUTE')
+ AND has_function_privilege('authenticated','public.approve_settlement_correction(uuid,uuid,text)','EXECUTE'),'S20 correction approval RPCs require authenticated role');
 SELECT ok(NOT has_table_privilege('authenticated','public.correction_approvals','INSERT')
  AND NOT has_table_privilege('authenticated','public.settlement_reversals','INSERT'),'S21 duplicate correction writes denied');
 SELECT ok(NOT has_table_privilege('authenticated','public.idempotency_keys','SELECT')

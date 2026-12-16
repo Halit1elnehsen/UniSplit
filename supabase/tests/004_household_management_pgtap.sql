@@ -121,9 +121,12 @@ SELECT is((SELECT count(*)::int FROM public.audit_logs WHERE action IN ('househo
 SELECT ok(NOT has_table_privilege('authenticated','unisplit_security.invitation_failures','SELECT')
     AND NOT has_table_privilege('authenticated','unisplit_security.household_actor_guards','UPDATE'),
     'private guards inaccessible');
-SELECT ok(NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname='public' AND p.proname IN ('leave_household','remove_household_member','archive_household')),
-    'financially gated endpoints remain closed');
+SELECT ok(
+    has_function_privilege('authenticated','public.leave_household(uuid,text)','EXECUTE')
+    AND NOT has_function_privilege('anon','public.leave_household(uuid,text)','EXECUTE')
+    AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname IN ('remove_household_member','archive_household')),
+    'leave_household is authenticated-only and remaining gated endpoints stay closed');
 SELECT is(pg_temp.rpc(md5('t05-user-5')::uuid,$$SELECT public.get_my_household()$$)->>'code',
     'NOT_FOUND','outsider cannot read another household');
 SELECT is(pg_temp.rpc(md5('t05-user-1')::uuid,$$SELECT public.get_my_household()$$)#>>'{data,household_id}',

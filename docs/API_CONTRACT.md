@@ -83,3 +83,22 @@ Kilit sırası T05 ile uyumludur: `lock_household_actor` → `lock_household` �
   kayıt created_at ayına yazılır. Ay sınırı Europe/Istanbul'dur.
 - AUTH_REQUIRED, FORBIDDEN, INVALID_INPUT beklenen hatalardır. Toplam taşması
   SQLSTATE 22003 ile reddedilir. Finansal yazma ve aylık rapor kapatma uçları kapalıdır.
+
+## T08 — Ödeme yönetimi ve doğrulanan T05/T06 finansal kapıları
+
+Tüm T08 RPC'leri yalnız kalıcı Auth oturumundaki `auth.uid()` ile çalışır, `SECURITY DEFINER` + `SET search_path = ''` + `postgres` sahipliğindedir ve kilit sırasını (`lock_household_actor` → `lock_household`) korur. Gerçek para transferi yoktur.
+
+| RPC | Yetki ve davranış |
+|---|---|
+| request_settlement | Borçlu aktif üye; `payment_capacity` kontrolü (`PAYMENT_EXCEEDS_DEBT`); `pending` rezervasyon + audit + alıcı bildirimi |
+| confirm_settlement | Yalnız alıcı; `pending` → `confirmed`, kilit altında borç yeniden doğrulanır; borçtan düşer |
+| reject_settlement | Yalnız alıcı; `pending` → `rejected`, rezervasyonu kaldırır, borç değişmez |
+| cancel_settlement | Yalnız borçlu; `pending` → `cancelled`, rezervasyonu kaldırır, borç değişmez |
+| request_settlement_correction | Her iki aktif taraf; `confirmed` ödeme için düzeltme kaydı + 1. onay (finansal etki yok); ayrılmış taraf varsa `MEMBERSHIP_CONFLICT` |
+| approve_settlement_correction | Diğer ayrı aktif taraf; 2. onayda atomik tam ters kayıt (`settlement_reversals`); aynı tarafın ikinci onayı `FORBIDDEN` |
+| list_household_settlements | Aktif üye okuma |
+| leave_household | T05 kapısı: `member_departure_check` (non-owner, tüm çiftlerde 0 borç, 0 bekleyen ödeme) doğrulanmadan `MEMBERSHIP_CONFLICT` |
+| update_expense | T06 kapısı: yalnız oluşturan, `expected_version` (`VERSION_CONFLICT`), `verify_household_reservations` (`PENDING_CONFLICT` ile rollback), güncel açık aya `adjustment` |
+| cancel_expense | T06 kapısı: yalnız oluşturan, `expected_version` (`VERSION_CONFLICT`), `verify_household_reservations` (`PENDING_CONFLICT` ile rollback), yeni `cancelled` revizyonu |
+
+`get_monthly_report`, `remove_household_member` ve `archive_household` uçları kapalı kalmaya devam eder.
