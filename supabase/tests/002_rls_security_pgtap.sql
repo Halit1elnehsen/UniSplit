@@ -86,8 +86,11 @@ SELECT ok(NOT has_table_privilege('authenticated','public.expense_revisions','IN
  AND NOT has_table_privilege('authenticated','public.audit_logs','INSERT')
  AND NOT has_table_privilege('authenticated','public.idempotency_keys','SELECT'),'S09 direct financial and audit writes denied');
 SELECT is(pg_temp.probe(1,'authenticated','SELECT count(*)::text FROM public.notifications'),'1','S10 notifications limited to recipient');
-SELECT ok(pg_temp.closed_rpc(ARRAY['get_household_balances','get_monthly_report'])
- AND to_regclass('public.v_pairwise_balances') IS NULL AND to_regclass('public.v_member_balances') IS NULL,'S11 balance and report endpoints remain closed');
+SELECT ok(has_function_privilege('authenticated','public.get_household_balances(uuid)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.get_household_balances(uuid)','EXECUTE')
+ AND pg_temp.closed_rpc(ARRAY['get_monthly_report'])
+ AND to_regclass('public.v_pairwise_balances') IS NULL AND to_regclass('public.v_member_balances') IS NULL,
+ 'S11 balance RPC is restricted and monthly report remains closed');
 SELECT ok(
  has_function_privilege('authenticated','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
  AND NOT has_function_privilege('anon','public.create_expense(uuid,uuid,uuid,bigint,date,text,jsonb,text,text)','EXECUTE')
