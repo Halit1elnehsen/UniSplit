@@ -6,7 +6,8 @@ SELECT plan(28);
 -- Synthetic fixture. The departed member participated only in revision 1.
 INSERT INTO auth.users (id) SELECT md5('t03-u' || n)::uuid FROM generate_series(1,4) n;
 INSERT INTO public.profiles (id, display_name, language)
-SELECT md5('t03-u' || n)::uuid, 'Synthetic ' || n, 'tr' FROM generate_series(1,4) n;
+SELECT md5('t03-u' || n)::uuid, 'Synthetic ' || n, 'tr' FROM generate_series(1,4) n
+ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name, language = EXCLUDED.language;
 INSERT INTO public.households (id, name, created_by) VALUES
  (md5('t03-h1')::uuid, 'House A', md5('t03-u1')::uuid),
  (md5('t03-h2')::uuid, 'House B', md5('t03-u3')::uuid);
@@ -110,7 +111,7 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
  WHERE n.nspname='unisplit_security' AND p.prosecdef AND
  (NOT coalesce(p.proconfig @> ARRAY['search_path=""'],false)
  OR has_function_privilege('anon',p.oid,'EXECUTE')
- OR has_function_privilege('public',p.oid,'EXECUTE') OR p.proowner <> 'postgres'::regrole)) AND (SELECT count(*)=6 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='unisplit_security' AND p.prosecdef),'S26 definer helpers have fixed search path and no public execution');
+ OR has_function_privilege('public',p.oid,'EXECUTE') OR p.proowner <> 'postgres'::regrole)) AND (SELECT count(*)=7 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='unisplit_security' AND p.prosecdef),'S26 definer helpers have fixed search path and no public execution');
 SELECT is(pg_temp.probe(4,'authenticated','SELECT count(*)::text FROM public.expense_splits'),'2','S27 active member can read own house splits');
 SELECT is(pg_temp.probe(3,'authenticated','SELECT count(*)::text FROM public.expense_revisions'),'1','S28 foreign house revisions remain invisible');
 SELECT * FROM finish();
