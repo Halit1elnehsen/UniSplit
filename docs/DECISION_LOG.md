@@ -52,3 +52,8 @@ Kararlar görev tanımında bildirildi.
 - Hesap silinince kişisel bilgiler silinir. Gerekli finansal geçmiş anonimleştirilerek korunur. Uygulama ve saklama ayrıntıları ilgili görevde doğrulanır.
 - E-posta diğer üyelere gösterilmez.
 - T03 yalnız okuma izinlerini açar. Davet, üyelik, silme ve finansal yazma RPC'leri sonraki görevlerin doğrulamasını bekler.
+
+## T04 — Proje sahibinin kimlik doğrulama kapsam kararları
+- **Karar kaynağı:** T04 başlangıcında proje sahibi tarafından doğrudan onaylanmıştır (bağımsız GitHub onayı kaydı değildir).
+- **BR-001 korundu:** Normal e-posta ve şifre + e-posta doğrulama akışı uygulanır; `.edu` alan adı veya öğrenci kimliği kısıtı eklenmez.
+- **Cloud / Google OAuth sınırı:** T04 kapsamında Cloud veya ücretli servis oluşturulmaz. E-posta kayıt/giriş/oturum yenileme/çıkış gerçek yerel GoTrue üzerinde test edilir; Google ile giriş soyutlanmış ID Token akışı, fail-closed yapılandırma kontrolü ve birim/güvenlik testleriyle hazırlanır. Gerçek Google OAuth istemci kimliği (`UNISPLIT_GOOGLE_WEB_CLIENT_ID`) sonradan commit edilmeyen yerel yapılandırma üzerinden bağlanır.

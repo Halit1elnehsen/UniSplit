@@ -1,4 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="auth_email_label">البريد الإلكتروني</string>
+    <string name="auth_password_label">كلمة المرور</string>
+    <string name="auth_sign_in_action">تسجيل الدخول</string>
+    <string name="auth_sign_up_action">إنشاء حساب</string>
+    <string name="auth_google_action">المتابعة عبر Google</string>
+    <string name="auth_switch_to_sign_up">إنشاء حساب جديد</string>
+    <string name="auth_switch_to_sign_in">العودة إلى تسجيل الدخول</string>
+    <string name="auth_verification_required">يرجى تأكيد بريدك الإلكتروني: %1$s</string>
+    <string name="auth_signed_in_as">تم تسجيل الدخول باسم %1$s</string>
+    <string name="auth_refresh_session_action">تحديث الجلسة</string>
+    <string name="auth_sign_out_action">تسجيل الخروج</string>
+    <string name="auth_error_invalid_email">أدخل عنوان بريد إلكتروني صالحاً.</string>
+    <string name="auth_error_weak_password">يجب أن تتكون كلمة المرور من 8 إلى 128 حرفاً.</string>
+    <string name="auth_error_invalid_credentials">البريد الإلكتروني أو كلمة المرور غير صحيحة.</string>
+    <string name="auth_error_email_not_verified">يرجى تأكيد بريدك الإلكتروني قبل تسجيل الدخول.</string>
+    <string name="auth_error_email_already_registered">هذا البريد الإلكتروني مسجل بالفعل.</string>
+    <string name="auth_error_anonymous_rejected">الجلسات المجهولة غير مسموح بها.</string>
+    <string name="auth_error_google_not_configured">تسجيل الدخول عبر Google غير مُعد بعد.</string>
+    <string name="auth_error_google_cancelled">تم إلغاء تسجيل الدخول عبر Google.</string>
+    <string name="auth_error_network">لا يوجد اتصال بالشبكة. حاول مرة أخرى.</string>
+    <string name="auth_error_rate_limited">محاولات كثيرة جداً. يرجى الانتظار والمحاولة مجدداً.</string>
+    <string name="auth_error_session_expired">انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.</string>
+    <string name="auth_error_service_not_configured">خدمة المصادقة غير مُعدة.</string>
+    <string name="auth_error_unknown">فشلت المصادقة. يرجى المحاولة مرة أخرى.</string>
 </resources>

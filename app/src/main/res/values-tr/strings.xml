@@ -1,4 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="auth_email_label">E-posta</string>
+    <string name="auth_password_label">Şifre</string>
+    <string name="auth_sign_in_action">Giriş yap</string>
+    <string name="auth_sign_up_action">Kayıt ol</string>
+    <string name="auth_google_action">Google ile devam et</string>
+    <string name="auth_switch_to_sign_up">Hesap oluştur</string>
+    <string name="auth_switch_to_sign_in">Giriş ekranına dön</string>
+    <string name="auth_verification_required">Lütfen e-posta adresinizi doğrulayın: %1$s</string>
+    <string name="auth_signed_in_as">Oturum açan kullanıcı: %1$s</string>
+    <string name="auth_refresh_session_action">Oturumu yenile</string>
+    <string name="auth_sign_out_action">Çıkış yap</string>
+    <string name="auth_error_invalid_email">Geçerli bir e-posta adresi girin.</string>
+    <string name="auth_error_weak_password">Şifre 8 ile 128 karakter arasında olmalıdır.</string>
+    <string name="auth_error_invalid_credentials">E-posta veya şifre hatalı.</string>
+    <string name="auth_error_email_not_verified">Giriş yapmadan önce e-posta adresinizi doğrulayın.</string>
+    <string name="auth_error_email_already_registered">Bu e-posta adresi zaten kayıtlı.</string>
+    <string name="auth_error_anonymous_rejected">Anonim oturumlara izin verilmez.</string>
+    <string name="auth_error_google_not_configured">Google ile giriş henüz yapılandırılmadı.</string>
+    <string name="auth_error_google_cancelled">Google ile giriş iptal edildi.</string>
+    <string name="auth_error_network">Ağ bağlantısı kurulamadı. Tekrar deneyin.</string>
+    <string name="auth_error_rate_limited">Çok fazla deneme yapıldı. Lütfen bekleyip tekrar deneyin.</string>
+    <string name="auth_error_session_expired">Oturumunuzun süresi doldu. Yeniden giriş yapın.</string>
+    <string name="auth_error_service_not_configured">Kimlik doğrulama servisi yapılandırılmadı.</string>
+    <string name="auth_error_unknown">Kimlik doğrulama başarısız oldu. Tekrar deneyin.</string>
 </resources>

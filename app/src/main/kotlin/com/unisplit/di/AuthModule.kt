@@ -1,0 +1,58 @@
+package com.unisplit.di
+
+import com.unisplit.BuildConfig
+import com.unisplit.data.auth.SupabaseAuthConfig
+import com.unisplit.data.auth.SupabaseAuthRepository
+import com.unisplit.data.auth.SupabaseKtAuthDataSource
+import com.unisplit.data.auth.UnconfiguredAuthRepository
+import com.unisplit.domain.auth.AuthRepository
+import com.unisplit.domain.auth.ObserveAuthStateUseCase
+import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.SignInWithEmailUseCase
+import com.unisplit.domain.auth.SignInWithGoogleUseCase
+import com.unisplit.domain.auth.SignOutUseCase
+import com.unisplit.domain.auth.SignUpWithEmailUseCase
+import com.unisplit.presentation.auth.AuthUseCases
+import com.unisplit.presentation.auth.AuthViewModel
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Named
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AuthModule {
+    @Provides
+    @Singleton
+    fun provideSupabaseAuthConfig(): SupabaseAuthConfig = SupabaseAuthConfig(
+        supabaseUrl = BuildConfig.SUPABASE_URL,
+        supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY,
+        googleWebClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+    )
+
+    @Provides
+    @Named(AuthViewModel.GOOGLE_SIGN_IN_CONFIGURED_QUALIFIER)
+    fun provideGoogleSignInConfigured(config: SupabaseAuthConfig): Boolean =
+        config.isGoogleSignInConfigured
+
+    @Provides
+    @Singleton
+    fun provideAuthRepository(config: SupabaseAuthConfig): AuthRepository =
+        if (config.isConfigured) {
+            SupabaseAuthRepository(config, SupabaseKtAuthDataSource(config))
+        } else {
+            UnconfiguredAuthRepository()
+        }
+
+    @Provides
+    fun provideAuthUseCases(repo: AuthRepository): AuthUseCases = AuthUseCases(
+        observeAuthState = ObserveAuthStateUseCase(repo),
+        signUpWithEmail = SignUpWithEmailUseCase(repo),
+        signInWithEmail = SignInWithEmailUseCase(repo),
+        signInWithGoogle = SignInWithGoogleUseCase(repo),
+        signOut = SignOutUseCase(repo),
+        refreshSession = RefreshSessionUseCase(repo)
+    )
+}
