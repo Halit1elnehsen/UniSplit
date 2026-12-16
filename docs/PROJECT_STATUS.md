@@ -19,6 +19,6 @@ T03: RLS ve açık izin migration'ı, 28 pgTAP kontrolü ve yerel gerçek Auth/P
 
 T04: Supabase Auth (`supabase-kt 3.2.6`), saf Kotlin `:domain` kimlik doğrulama katmanı, `:data` Supabase Auth veri katmanı, Hilt DI + `AuthViewModel` + nötr Compose `AuthScreen` (TR/EN/AR), otomatik güvenli profil oluşturma ve e-posta metadata sızıntı engeli (`T04-R01`/`T04-R02`), 29 Android birim testi, 96 pgTAP kontrolü (57+28+11), 34 T03 Auth/PostgREST testi ve 22 T04 GoTrue/PostgREST profil/çapraz üye gizlilik testi `task/T04` (PR #7) üzerinde tamamlandı. T04 bağımsız review ve merge süreci tamamlandı.
 
-T05: Ev oluşturma, davet, katılma, aktif üyeleri okuma ve yönetici devri
-uygulaması bağımsız review bekliyor. Ayrılma, çıkarma ve arşivleme T07/T08
-sonrasına kapalıdır. T06 başlatılmadı.
+T05: Ev oluşturma, davet, katılma, aktif üyeleri okuma ve yönetici devri uygulaması [PR #8](https://github.com/Halit1elnehsen/UniSplit/pull/8) ile bağımsız review sonrası `main` dalına merge edildi (`401aed2e`). Ayrılma, çıkarma ve arşivleme T07/T08 sonrasına kapalıdır.
+
+T06: Gider ekleme (`equal`/`custom` deterministik kuruş bölüştürme), kategori listeleme, aktif gider & revizyon geçmişi okuma, atomik dönem/audit/bildirim kayıtları, saf Kotlin `:domain` bölüştürme motoru, `:data` Supabase repository ve Hilt `ExpenseModule` `task/T06` üzerinde tamamlandı. `update_expense` ve `cancel_expense` T07/T08 doğrulamasına kadar kapalıdır. Codex bağımsız review bekleniyor. T07 başlatılmadı.

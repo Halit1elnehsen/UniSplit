@@ -1,12 +1,14 @@
 package com.unisplit.data.auth
 
+import com.unisplit.data.expense.ExpenseGateway
+import com.unisplit.data.expense.SupabaseKtExpenseGateway
 import com.unisplit.data.household.HouseholdGateway
 import com.unisplit.data.household.SupabaseKtHouseholdGateway
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 
-// Both features share one client so RPC requests use the current Auth session.
+// All features share one client so RPC requests use the current Auth session.
 class SupabaseServices(config: SupabaseAuthConfig) {
     private val client = if (config.isConfigured) {
         createSupabaseClient(config.supabaseUrl.trim(), config.supabaseAnonKey.trim()) {
@@ -20,4 +22,6 @@ class SupabaseServices(config: SupabaseAuthConfig) {
     fun authDataSource(): SupabaseAuthDataSource? = client?.let(::SupabaseKtAuthDataSource)
 
     fun householdGateway(): HouseholdGateway? = client?.let(::SupabaseKtHouseholdGateway)
+
+    fun expenseGateway(): ExpenseGateway? = client?.let(::SupabaseKtExpenseGateway)
 }

@@ -64,3 +64,9 @@ Proje sahibi başarısız davet denemelerinin kullanıcı bazında kayan 15 daki
 pencerede sayılmasını onayladı. En fazla beş başarısız deneme sınırı korunur.
 Üye çıkarma ve arşivleme finansal kapılar T07/T08 sonrasında doğrulanana kadar
 kapalı kalır. Ayrılma da aynı finansal doğrulamayı bekler.
+
+## T06 — Proje sahibinin gider yönetimi kararları
+- **Karar kaynağı:** T06 başlangıcında proje sahibi tarafından doğrudan onaylanmıştır (bağımsız GitHub onayı kaydı değildir).
+- **Ödeyen (`payer`) seçimi:** Her aktif üye, evdeki herhangi bir aktif üyeyi ödeyen olarak seçebilir; ödeyen katılımcı olmak zorunda değildir.
+- **Geriye tarihli ilk gider politikası (`expense_date`):** Geriye tarihli gider yalnızca kapanmamış (açık) dönemlere eklenebilir; kapanmış aya ilk gider (`PERIOD_CLOSED`) ve gelecek tarih (`Europe/Istanbul` yarın+) reddedilir.
+- **Eşit bölme artığı ve düzenleme yetkisi:** Eşit bölmede kuruş artığı deterministik artan `member_id` (UUID) sırasıyla dağıtılır. Borcu etkileyen `update_expense` ve `cancel_expense` uçları T07/T08 doğrulamasına kadar kapalı tutulur; açıldığında düzenleme/iptal yetkisi yalnız gideri oluşturan aktif üyeye aittir.
