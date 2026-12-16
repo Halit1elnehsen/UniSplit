@@ -13,7 +13,7 @@
 ## Doğrulama Kanıtları
 - **TDD RED aşaması:** `:domain:test` / `:data:test` (exit 1) uygulama kodu öncesinde başarısız doğrulandı.
 - **Veritabanı / Auth / PostgREST / Eşzamanlılık Testleri (tamamı exit 0):**
-  - `supabase/scripts/test-t08-settlements.ps1`: **24/24 pgTAP + 9/9 HTTP RPC & ortak yarış testi PASS** (`T08-R01`: `create_expense` ve `approve_settlement_correction` rezervasyon bütünlüğü regresyon + eşzamanlılık testleri dahil)
+  - `supabase/scripts/test-t08-settlements.ps1`: **25/25 pgTAP + 10/10 HTTP RPC & ortak yarış testi PASS** (`T08-R01`/`T08-R02`: rezervasyon bütünlüğü + reddedilen `create_expense` sonrası sıfır `report_periods`/yan etki regresyon testleri dahil)
   - `supabase/scripts/test-t07-security.ps1`: **29/29 pgTAP + 4/4 yarış testi PASS**
   - `supabase/scripts/test-t06-expenses.ps1`: **20/20 pgTAP + 8/8 HTTP & yarış testi PASS**
   - `supabase/scripts/test-t05-security.ps1`: **49/49 pgTAP + 7/7 yarış testi PASS**

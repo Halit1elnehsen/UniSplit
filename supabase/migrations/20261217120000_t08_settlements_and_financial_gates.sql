@@ -1109,20 +1109,21 @@ BEGIN
     -- Adjustment posts into the current Europe/Istanbul open month (closed periods stay immutable).
     v_year := extract(year FROM v_today_istanbul)::smallint;
     v_month := extract(month FROM v_today_istanbul)::smallint;
-    INSERT INTO public.report_periods (household_id, period_year, period_month, status)
-    VALUES (p_household_id, v_year, v_month, 'open')
-    ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
-
-    SELECT id, status INTO v_period_id, v_period_status
-      FROM public.report_periods
-     WHERE household_id = p_household_id AND period_year = v_year AND period_month = v_month
-       FOR UPDATE;
-
-    IF v_period_status <> 'open' THEN
-        RETURN unisplit_security.household_error('PERIOD_CLOSED');
-    END IF;
 
     BEGIN
+        INSERT INTO public.report_periods (household_id, period_year, period_month, status)
+        VALUES (p_household_id, v_year, v_month, 'open')
+        ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
+
+        SELECT id, status INTO v_period_id, v_period_status
+          FROM public.report_periods
+         WHERE household_id = p_household_id AND period_year = v_year AND period_month = v_month
+           FOR UPDATE;
+
+        IF v_period_status <> 'open' THEN
+            RETURN unisplit_security.household_error('PERIOD_CLOSED');
+        END IF;
+
         INSERT INTO public.expense_revisions (
             household_id, expense_id, version, payer_member_id, amount_minor, category_id,
             expense_date, description, reason, changed_by_member_id, status
@@ -1271,20 +1272,21 @@ BEGIN
 
     v_year := extract(year FROM v_today_istanbul)::smallint;
     v_month := extract(month FROM v_today_istanbul)::smallint;
-    INSERT INTO public.report_periods (household_id, period_year, period_month, status)
-    VALUES (p_household_id, v_year, v_month, 'open')
-    ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
-
-    SELECT id, status INTO v_period_id, v_period_status
-      FROM public.report_periods
-     WHERE household_id = p_household_id AND period_year = v_year AND period_month = v_month
-       FOR UPDATE;
-
-    IF v_period_status <> 'open' THEN
-        RETURN unisplit_security.household_error('PERIOD_CLOSED');
-    END IF;
 
     BEGIN
+        INSERT INTO public.report_periods (household_id, period_year, period_month, status)
+        VALUES (p_household_id, v_year, v_month, 'open')
+        ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
+
+        SELECT id, status INTO v_period_id, v_period_status
+          FROM public.report_periods
+         WHERE household_id = p_household_id AND period_year = v_year AND period_month = v_month
+           FOR UPDATE;
+
+        IF v_period_status <> 'open' THEN
+            RETURN unisplit_security.household_error('PERIOD_CLOSED');
+        END IF;
+
         INSERT INTO public.expense_revisions (
             household_id, expense_id, version, payer_member_id, amount_minor, category_id,
             expense_date, description, reason, changed_by_member_id, status
@@ -1537,23 +1539,23 @@ BEGIN
     v_year := extract(year FROM p_expense_date)::smallint;
     v_month := extract(month FROM p_expense_date)::smallint;
 
-    INSERT INTO public.report_periods (household_id, period_year, period_month, status)
-    VALUES (p_household_id, v_year, v_month, 'open')
-    ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
-
-    SELECT id, status
-      INTO v_period_id, v_period_status
-      FROM public.report_periods
-     WHERE household_id = p_household_id
-       AND period_year = v_year
-       AND period_month = v_month
-       FOR UPDATE;
-
-    IF v_period_status <> 'open' THEN
-        RETURN unisplit_security.household_error('PERIOD_CLOSED');
-    END IF;
-
     BEGIN
+        INSERT INTO public.report_periods (household_id, period_year, period_month, status)
+        VALUES (p_household_id, v_year, v_month, 'open')
+        ON CONFLICT (household_id, period_year, period_month) DO NOTHING;
+
+        SELECT id, status
+          INTO v_period_id, v_period_status
+          FROM public.report_periods
+         WHERE household_id = p_household_id
+           AND period_year = v_year
+           AND period_month = v_month
+           FOR UPDATE;
+
+        IF v_period_status <> 'open' THEN
+            RETURN unisplit_security.household_error('PERIOD_CLOSED');
+        END IF;
+
         INSERT INTO public.expenses (household_id, created_by_member_id)
         VALUES (p_household_id, v_actor_member)
         RETURNING id INTO v_expense_id;

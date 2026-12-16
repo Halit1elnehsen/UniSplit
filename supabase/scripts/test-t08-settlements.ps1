@@ -195,7 +195,7 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
         Invoke-T08Sql (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName) | Out-Null
     }
 
-    Invoke-T08Tap (Join-Path $root 'supabase/tests/007_settlements_and_gates_pgtap.sql') 24
+    Invoke-T08Tap (Join-Path $root 'supabase/tests/007_settlements_and_gates_pgtap.sql') 25
 
     $null = Start-T08Container -Name "unisplit_t08_rest_$nonce" -Options @(
         '--network',"container:$pg",
@@ -261,6 +261,15 @@ GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, authenticator;
         p_reason = 'conflict check'; p_idempotency_key = "t08-can-conf-$nonce"
     } | ConvertTo-Json -Compress)).Json
     Assert-T08 ($canRes.ok -eq $false -and $canRes.code -eq 'PENDING_CONFLICT') 'HTTP cancel_expense blocked by active pending settlement'
+
+    # 2b. T08-R02 HTTP: rejected counter create_expense into brand-new past month (2025-10) leaves 0 report_periods rows
+    $newPerCounter = (Invoke-T08Request "$restBase/rpc/create_expense" $u2.access_token 'POST' (@{
+        p_household_id = $houseId; p_payer_member_id = $m2; p_category_id = $catId
+        p_amount_minor = 200; p_expense_date = '2025-10-15'; p_split_mode = 'equal'
+        p_splits = @($m1, $m2); p_description = 'r02 new period'; p_idempotency_key = "t08-r02-http-$nonce"
+    } | ConvertTo-Json -Compress)).Json
+    $ghostPeriods = [int](Invoke-T08Sql "SELECT count(*) FROM public.report_periods WHERE household_id = '$houseId'::uuid AND period_year = 2025 AND period_month = 10;").Trim()
+    Assert-T08 ($newPerCounter.ok -eq $false -and $newPerCounter.code -eq 'PENDING_CONFLICT' -and $ghostPeriods -eq 0) 'HTTP (T08-R02): rejected create_expense leaves zero report_periods side effects'
 
     # 3. Confirm settlement (60) -> request correction -> concurrent approve race -> exactly 1 reversal created
     $confRes = (Invoke-T08Request "$restBase/rpc/confirm_settlement" $u1.access_token 'POST' (@{

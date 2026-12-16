@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(24);
+SELECT plan(25);
 
 -- Synthetic users: u1 (owner), u2 (member), u3 (member) in House A; u4 (outsider) in House B
 INSERT INTO auth.users (id, instance_id, aud, role, email, encrypted_password, created_at, updated_at)
@@ -286,6 +286,26 @@ SELECT ok(
     AND (SELECT count(*) = 1 FROM public.correction_approvals WHERE correction_id = (:'r_t24f'::jsonb #>> '{data,correction_id}')::uuid)
     AND (SELECT available_minor FROM unisplit_security.payment_capacity(md5('t08-h1')::uuid, '30000000-0000-4000-8000-000000000001'::uuid, '30000000-0000-4000-8000-000000000003'::uuid)) = 40,
     'T24 bilateral reversal invalidating reverse-direction pending reservation returns PENDING_CONFLICT and rolls back'
+);
+
+-- T25 (T08-R02): Rejected create_expense targeting a brand-new past month (2025-10) leaves ZERO
+-- persistent side effects in report_periods, expenses, revisions, postings, audit_logs, or idempotency_keys.
+-- Currently u1 owes u3 100 and u1 has a pending 60 settlement to u3 (r_t24e).
+SELECT count(*)::int AS exp_b25 FROM public.expenses WHERE household_id = md5('t08-h1')::uuid \gset
+SELECT count(*)::int AS rev_b25 FROM public.expense_revisions WHERE household_id = md5('t08-h1')::uuid \gset
+SELECT count(*)::int AS post_b25 FROM public.expense_period_postings WHERE household_id = md5('t08-h1')::uuid \gset
+SELECT count(*)::int AS aud_b25 FROM public.audit_logs WHERE household_id = md5('t08-h1')::uuid \gset
+SELECT count(*)::int AS idem_b25 FROM public.idempotency_keys WHERE user_id = md5('t08-u1')::uuid \gset
+SELECT pg_temp.call_as(1, format($$SELECT public.create_expense(%L::uuid, '30000000-0000-4000-8000-000000000001'::uuid, (SELECT id FROM public.categories WHERE code='groceries'), 200, '2025-10-15'::date, 'equal', '["30000000-0000-4000-8000-000000000001","30000000-0000-4000-8000-000000000003"]'::jsonb, 'NewPeriodCounter', 't08-r02-newperiod')$$, md5('t08-h1')::uuid)) AS r_t25 \gset
+SELECT ok(
+    (:'r_t25'::jsonb ->> 'code') = 'PENDING_CONFLICT'
+    AND NOT EXISTS (SELECT 1 FROM public.report_periods WHERE household_id = md5('t08-h1')::uuid AND period_year = 2025 AND period_month = 10)
+    AND (SELECT count(*)::int FROM public.expenses WHERE household_id = md5('t08-h1')::uuid) = :exp_b25
+    AND (SELECT count(*)::int FROM public.expense_revisions WHERE household_id = md5('t08-h1')::uuid) = :rev_b25
+    AND (SELECT count(*)::int FROM public.expense_period_postings WHERE household_id = md5('t08-h1')::uuid) = :post_b25
+    AND (SELECT count(*)::int FROM public.audit_logs WHERE household_id = md5('t08-h1')::uuid) = :aud_b25
+    AND (SELECT count(*)::int FROM public.idempotency_keys WHERE user_id = md5('t08-u1')::uuid) = :idem_b25,
+    'T25 rejected create_expense with new period leaves zero side effects across all tables'
 );
 
 SELECT * FROM finish();
