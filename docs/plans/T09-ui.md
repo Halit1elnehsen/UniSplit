@@ -82,3 +82,10 @@ Port the owner-approved warm earthy HomeLedger-inspired visual language and supp
 - The UI follows the approved warm palette, with a pulsing envelope, six LTR digit cells, digit pop, invalid-code shake, countdown, resend status, and success check animation. TR/EN/AR copy is added. OTP and password values are not logged.
 - The local GoTrue integration explicitly serves an OTP template containing `{{ .Token }}` to a disposable stack. The Supabase Cloud template was not accessed or changed; the real signup confirmation template must render `{{ .Token }}` (rather than only `{{ .ConfirmationURL }}`) for users to receive the six-digit code. Cloud readiness remains unverified.
 - Test evidence on 2026-12-19: domain+data tests passed; app unit tests and Android test-source compilation passed; assembleDebug and lintDebug passed; the local T04 GoTrue/PostgREST suite passed (11 pgTAP + 22 Auth/security checks); local T09 OTP integration passed 7/7. No local Android device/emulator is connected, so Compose instrumentation execution and screenshot artifact upload await CI.
+
+## T09-R03 — Antigravity review corrections
+
+- OTP title, digits, placeholders, borders, resend links, and success feedback now use the approved light/dark Compose theme tokens. Recovery is labeled “coming soon” in each locale and has no click action.
+- Sign-out and return-to-sign-in clear all OTP state and cancel the resend timer/request. A generation guard prevents a late resend result from restoring cleared UI state.
+- CI now captures six Compose images, including OTP in light and dark modes. A standard-library PNG validator checks the full required image set, PNG signature, chunk CRCs/order, image data decoding, scanline structure, and rejects missing/extra/corrupt outputs; invalid or missing artifact files fail CI.
+- Python validator unit tests and Android unit/build/lint/static checks are being rerun for this revision. The CI emulator run must still confirm real screenshot output and artifact validity before this correction is considered CI verified.

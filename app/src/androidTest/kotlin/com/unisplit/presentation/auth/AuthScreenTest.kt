@@ -1,6 +1,7 @@
 package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,6 +41,23 @@ class AuthScreenTest {
         compose.onNodeWithTag("auth.hero.image").assertIsDisplayed()
         compose.onNodeWithTag("auth.tab.signIn").assertIsDisplayed()
         compose.onNodeWithTag("auth.tab.signUp").assertIsDisplayed()
+    }
+
+    @Test
+    fun unsupportedPasswordRecoveryIsClearlyUnavailableAndNotInteractive() {
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = AuthUiState(authState = AuthState.Unauthenticated),
+                    actions = testActions()
+                )
+            }
+        }
+
+        compose.onNodeWithTag("auth.password.recovery.unavailable")
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
+        compose.onNodeWithText("Forgot password? (coming soon)").assertIsDisplayed()
     }
 
     @Test
@@ -120,6 +138,34 @@ class AuthScreenTest {
         compose.runOnIdle { darkTheme.value = true }
         compose.waitForIdle()
         compose.onRoot().saveCiScreenshot("auth-dark.png")
+    }
+
+    @Test
+    fun ciScreenshotsCaptureOtpScreenInLightAndDarkModes() {
+        val darkTheme = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            UniSplitTheme(darkTheme = darkTheme.value) {
+                AuthScreen(
+                    state = AuthUiState(
+                        authState = AuthState.AwaitingEmailVerification("student@example.invalid"),
+                        verificationCode = "583104",
+                        resendCooldownSeconds = 42
+                    ),
+                    actions = testActions()
+                )
+            }
+        }
+        compose.onNodeWithTag("auth.otp.title").assertIsDisplayed()
+        compose.waitForIdle()
+        compose.onRoot().saveCiScreenshot("auth-otp-light.png")
+        compose.runOnIdle { darkTheme.value = true }
+        compose.waitForIdle()
+        compose.onNodeWithTag("auth.otp.title").assertIsDisplayed()
+        (0..5).forEach {
+            compose.onNodeWithTag("auth.otp.digit.$it", useUnmergedTree = true)
+                .assertIsDisplayed()
+        }
+        compose.onRoot().saveCiScreenshot("auth-otp-dark.png")
     }
 
     private fun testActions(

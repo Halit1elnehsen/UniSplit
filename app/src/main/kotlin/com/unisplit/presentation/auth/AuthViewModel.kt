@@ -70,6 +70,8 @@ class AuthViewModel @Inject constructor(
     )
     val state: StateFlow<AuthUiState> = mutableState.asStateFlow()
     private var resendCountdownJob: Job? = null
+    private var resendRequestJob: Job? = null
+    private var verificationStateGeneration = 0L
     private var verificationInFlight = false
 
     init {
@@ -113,8 +115,7 @@ class AuthViewModel @Inject constructor(
 
     fun onReturnToSignIn() {
         if (mutableState.value.isLoading) return
-        resendCountdownJob?.cancel()
-        verificationInFlight = false
+        clearVerificationState()
         mutableState.update {
             it.copy(
                 mode = AuthFormMode.SIGN_IN,
@@ -124,6 +125,7 @@ class AuthViewModel @Inject constructor(
                 resendCooldownSeconds = 0,
                 isResendingVerification = false,
                 resendConfirmationVisible = false,
+                verificationErrorSequence = 0,
                 verificationSuccess = false,
                 error = null,
                 authState = AuthState.Unauthenticated
@@ -178,9 +180,11 @@ class AuthViewModel @Inject constructor(
         mutableState.update {
             it.copy(isResendingVerification = true, error = null, resendConfirmationVisible = false)
         }
-        viewModelScope.launch {
+        val requestGeneration = verificationStateGeneration
+        resendRequestJob = viewModelScope.launch {
             when (val result = useCases.resendSignupEmailOtp(waiting.email)) {
                 is AuthResult.Success -> {
+                    if (requestGeneration != verificationStateGeneration) return@launch
                     mutableState.update {
                         it.copy(
                             verificationCode = "",
@@ -190,10 +194,32 @@ class AuthViewModel @Inject constructor(
                     }
                     startResendCountdown()
                 }
-                is AuthResult.Failure -> mutableState.update {
-                    it.copy(isResendingVerification = false, error = result.error)
+                is AuthResult.Failure -> {
+                    if (requestGeneration != verificationStateGeneration) return@launch
+                    mutableState.update {
+                        it.copy(isResendingVerification = false, error = result.error)
+                    }
                 }
             }
+        }
+    }
+
+    private fun clearVerificationState() {
+        verificationStateGeneration++
+        resendCountdownJob?.cancel()
+        resendCountdownJob = null
+        resendRequestJob?.cancel()
+        resendRequestJob = null
+        verificationInFlight = false
+        mutableState.update {
+            it.copy(
+                verificationCode = "",
+                resendCooldownSeconds = 0,
+                isResendingVerification = false,
+                resendConfirmationVisible = false,
+                verificationErrorSequence = 0,
+                verificationSuccess = false
+            )
         }
     }
 
@@ -285,6 +311,7 @@ class AuthViewModel @Inject constructor(
     fun signOut() {
         if (mutableState.value.isLoading) return
 
+        clearVerificationState()
         mutableState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             when (val result = useCases.signOut()) {
@@ -295,6 +322,12 @@ class AuthViewModel @Inject constructor(
                         email = "",
                         password = "",
                         passwordConfirmation = "",
+                        verificationCode = "",
+                        resendCooldownSeconds = 0,
+                        isResendingVerification = false,
+                        resendConfirmationVisible = false,
+                        verificationErrorSequence = 0,
+                        verificationSuccess = false,
                         isLoading = false,
                         error = null,
                         authState = AuthState.Unauthenticated

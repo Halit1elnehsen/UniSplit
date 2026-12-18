@@ -269,6 +269,59 @@ class AuthViewModelTest {
         }
 
     @Test
+    fun `signOut clears OTP state and cancels resend countdown`() = runTest(testDispatcher) {
+        val repo = TestAuthRepository(
+            otpResult = AuthResult.Failure(AuthError.InvalidVerificationCode)
+        )
+        val viewModel = createViewModel(repo)
+        runCurrent()
+        startSignUp(viewModel)
+        runCurrent()
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        viewModel.resendVerificationEmail()
+        runCurrent()
+        assertTrue(viewModel.state.value.resendConfirmationVisible)
+        viewModel.onVerificationCodeChanged("123456")
+        viewModel.verifyEmailOtp()
+        runCurrent()
+        assertEquals(1, viewModel.state.value.verificationErrorSequence)
+
+        viewModel.signOut()
+        runCurrent()
+
+        assertOtpStateCleared(viewModel.state.value)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertOtpStateCleared(viewModel.state.value)
+    }
+
+    @Test
+    fun `late resend response cannot restore OTP state after signOut`() = runTest(testDispatcher) {
+        val resendGate = CompletableDeferred<AuthResult<Unit>>()
+        val repo = TestAuthRepository(resendGate = resendGate)
+        val viewModel = createViewModel(repo)
+        runCurrent()
+        startSignUp(viewModel)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        viewModel.resendVerificationEmail()
+        runCurrent()
+        assertTrue(viewModel.state.value.isResendingVerification)
+        viewModel.onVerificationCodeChanged("123456")
+        viewModel.signOut()
+        runCurrent()
+        assertOtpStateCleared(viewModel.state.value)
+
+        resendGate.complete(AuthResult.Success(Unit))
+        advanceUntilIdle()
+        assertOtpStateCleared(viewModel.state.value)
+    }
+
+    @Test
     fun `google sign in surfaces GoogleSignInNotConfigured when disabled`() =
         runTest(testDispatcher) {
             val repo = TestAuthRepository()
@@ -280,6 +333,24 @@ class AuthViewModelTest {
 
             assertEquals(AuthError.GoogleSignInNotConfigured, viewModel.state.value.error)
         }
+
+    private fun startSignUp(viewModel: AuthViewModel) {
+        viewModel.onModeChanged(AuthFormMode.SIGN_UP)
+        viewModel.onDisplayNameChanged("Student Name")
+        viewModel.onEmailChanged("newuser@example.com")
+        viewModel.onPasswordChanged("ValidPass123!")
+        viewModel.onPasswordConfirmationChanged("ValidPass123!")
+        viewModel.submitEmailAuth()
+    }
+
+    private fun assertOtpStateCleared(state: AuthUiState) {
+        assertEquals("", state.verificationCode)
+        assertEquals(0, state.resendCooldownSeconds)
+        assertFalse(state.isResendingVerification)
+        assertFalse(state.resendConfirmationVisible)
+        assertEquals(0, state.verificationErrorSequence)
+        assertFalse(state.verificationSuccess)
+    }
 }
 
 private class TestAuthRepository(
@@ -287,7 +358,8 @@ private class TestAuthRepository(
     private val otpResult: AuthResult<AuthSession> = AuthResult.Success(
         AuthSession(AuthUser("user", "newuser@example.com", true), 1_900_000_000L)
     ),
-    private val resendResult: AuthResult<Unit> = AuthResult.Success(Unit)
+    private val resendResult: AuthResult<Unit> = AuthResult.Success(Unit),
+    private val resendGate: CompletableDeferred<AuthResult<Unit>>? = null
 ) : AuthRepository {
     private val stateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
     override val authState: Flow<AuthState> = stateFlow
@@ -337,6 +409,7 @@ private class TestAuthRepository(
 
     override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> {
         resendCalls++
+        if (resendGate != null) return resendGate.await()
         return resendResult
     }
 

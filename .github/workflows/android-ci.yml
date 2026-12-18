@@ -72,6 +72,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:lintDebug --no-daemon
 
+      - name: Test CI screenshot PNG validator
+        run: python3 .github/scripts/test_validate_ci_png.py
+
       - name: Run Compose instrumentation tests
         if: ${{ success() }}
         run: bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
@@ -85,11 +88,10 @@ jobs:
           test -x "$adb"
           rm -f "$output"/*.png
           mkdir -p "$output"
-          for image in auth-light.png auth-dark.png dashboard-light.png dashboard-dark.png; do
+          for image in auth-light.png auth-dark.png auth-otp-light.png auth-otp-dark.png dashboard-light.png dashboard-dark.png; do
             "$adb" exec-out run-as com.unisplit cat "files/ci-screenshots/$image" > "$output/$image"
-            test -s "$output/$image"
-            file "$output/$image"
           done
+          python3 .github/scripts/validate_ci_png.py "$output"
 
       - name: Upload Compose UI screenshots
         if: ${{ always() }}
@@ -97,7 +99,7 @@ jobs:
         with:
           name: unisplit-ui-screenshots-${{ github.sha }}
           path: ${{ runner.temp }}/unisplit-ui-screenshots/*.png
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Run Detekt
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:detekt :domain:detekt :data:detekt --no-daemon

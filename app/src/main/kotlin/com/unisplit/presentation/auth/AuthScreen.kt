@@ -197,10 +197,11 @@ private fun ColumnScope.EmailVerificationContent(
         }
         Text(
             stringResource(R.string.auth_otp_title),
-            color = Espresso,
+            color = MaterialTheme.colorScheme.onBackground,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("auth.otp.title")
         )
         Text(
             stringResource(R.string.auth_otp_sent_to, email),
@@ -212,13 +213,16 @@ private fun ColumnScope.EmailVerificationContent(
         OtpStatusMessages(state)
         OtpActionButtons(state, actions)
         TextButton(onClick = actions.onReturnToSignIn, enabled = !state.isLoading) {
-            Text(stringResource(R.string.auth_switch_to_sign_in), color = Terracotta)
+            Text(
+                stringResource(R.string.auth_switch_to_sign_in),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
         if (state.verificationSuccess) {
-            Text("✦  ✓  ✦", color = Color(0xFF4B8B5A), fontSize = 28.sp)
+            Text("✦  ✓  ✦", color = MaterialTheme.colorScheme.secondary, fontSize = 28.sp)
             Text(
                 stringResource(R.string.auth_otp_verified),
-                color = Color(0xFF4B8B5A),
+                color = MaterialTheme.colorScheme.secondary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -269,10 +273,10 @@ private fun OtpDigitCell(state: AuthUiState, index: Int) {
         label = "otp-digit-pop-$index"
     )
     val borderColor = when {
-        state.verificationSuccess -> Color(0xFF4B8B5A)
+        state.verificationSuccess -> MaterialTheme.colorScheme.secondary
         state.error != null -> MaterialTheme.colorScheme.error
         index == state.verificationCode.length -> Amber
-        else -> FieldOutline
+        else -> MaterialTheme.colorScheme.outline
     }
     val value = state.verificationCode.getOrNull(index)?.toString().orEmpty()
         .ifEmpty { if (index == state.verificationCode.length) "•" else "" }
@@ -288,7 +292,11 @@ private fun OtpDigitCell(state: AuthUiState, index: Int) {
     ) {
         Text(
             value,
-            color = if (hasDigit) Espresso else FieldOutline,
+            color = if (hasDigit) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             fontWeight = FontWeight.Bold,
             fontSize = 21.sp
         )
@@ -309,7 +317,7 @@ private fun OtpStatusMessages(state: AuthUiState) {
     if (state.resendConfirmationVisible) {
         Text(
             stringResource(R.string.auth_otp_resend_sent),
-            color = Color(0xFF4B8B5A),
+            color = MaterialTheme.colorScheme.secondary,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center
         )
@@ -348,7 +356,7 @@ private fun OtpActionButtons(state: AuthUiState, actions: AuthScreenActions) {
             )
             else -> stringResource(R.string.auth_otp_resend)
         }
-        Text(label, color = Terracotta)
+        Text(label, color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -608,8 +616,9 @@ private fun AuthInputField(
             if (headerAction != null) {
                 Text(
                     headerAction,
-                    color = Terracotta,
-                    style = MaterialTheme.typography.labelMedium
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.testTag("auth.password.recovery.unavailable")
                 )
             }
         }
