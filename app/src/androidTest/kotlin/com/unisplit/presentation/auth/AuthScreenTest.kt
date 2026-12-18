@@ -91,9 +91,9 @@ class AuthScreenTest {
 
         compose.onNodeWithText("Enter the 6-digit code sent to student@example.invalid")
             .assertIsDisplayed()
+        compose.onNodeWithTag("auth.otp.input").performScrollTo().assertIsDisplayed()
         (0..5).forEach {
-            compose.onNodeWithTag("auth.otp.digit.$it")
-                .performScrollTo()
+            compose.onNodeWithTag("auth.otp.digit.$it", useUnmergedTree = true)
                 .assertIsDisplayed()
         }
         compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
