@@ -76,6 +76,25 @@ jobs:
         if: ${{ success() }}
         run: bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
 
+      - name: Collect Compose UI screenshots
+        if: ${{ success() }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/unisplit-ui-screenshots"
+          mkdir -p "$output"
+          for image in auth-light.png auth-dark.png dashboard-light.png dashboard-dark.png; do
+            adb exec-out run-as com.unisplit cat "files/ci-screenshots/$image" > "$output/$image"
+            test -s "$output/$image"
+            file "$output/$image"
+          done
+
+      - name: Upload Compose UI screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unisplit-ui-screenshots-${{ github.sha }}
+          path: ${{ runner.temp }}/unisplit-ui-screenshots/*.png
+          if-no-files-found: warn
       - name: Run Detekt
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:detekt :domain:detekt :data:detekt --no-daemon

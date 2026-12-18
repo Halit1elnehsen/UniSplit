@@ -208,12 +208,14 @@ class DashboardViewModel @Inject constructor(
 
     fun clearFeedback() = mutableState.update { it.copy(feedback = null) }
 
-    fun onHouseholdNameChanged(value: String) = mutableState.update {
-        it.copy(householdName = value)
+    fun onHouseholdNameChanged(value: String) {
+        if (mutableState.value.householdName != value) operationKeys.remove("create-household")
+        mutableState.update { it.copy(householdName = value) }
     }
 
-    fun onInvitationTokenChanged(value: String) = mutableState.update {
-        it.copy(invitationToken = value)
+    fun onInvitationTokenChanged(value: String) {
+        if (mutableState.value.invitationToken != value) operationKeys.remove("join-household")
+        mutableState.update { it.copy(invitationToken = value) }
     }
 
     fun createHousehold() {
@@ -265,26 +267,39 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun onExpenseAmountChanged(value: String) = mutableState.update {
-        it.copy(expenseAmount = value)
+    fun onExpenseAmountChanged(value: String) {
+        if (mutableState.value.expenseAmount != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseAmount = value) }
     }
-    fun onExpenseDescriptionChanged(value: String) =
+    fun onExpenseDescriptionChanged(value: String) {
+        if (mutableState.value.expenseDescription != value) operationKeys.remove("create-expense")
         mutableState.update { it.copy(expenseDescription = value) }
-    fun onExpenseCategoryChanged(value: String) =
-        mutableState.update { it.copy(expenseCategoryId = value) }
-    fun onExpensePayerChanged(value: String) =
-        mutableState.update { it.copy(expensePayerMemberId = value) }
-    fun onExpenseModeChanged(value: ExpenseEntryMode) =
-        mutableState.update { it.copy(expenseMode = value) }
-    fun onParticipantToggled(id: String) = mutableState.update {
-        it.copy(
-            expenseParticipantIds = it.expenseParticipantIds.let { ids ->
-                if (id in ids) ids - id else ids + id
-            }
-        )
     }
-    fun onCustomAmountChanged(id: String, value: String) = mutableState.update {
-        it.copy(customAmounts = it.customAmounts + (id to value))
+    fun onExpenseCategoryChanged(value: String) {
+        if (mutableState.value.expenseCategoryId != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseCategoryId = value) }
+    }
+    fun onExpensePayerChanged(value: String) {
+        if (mutableState.value.expensePayerMemberId != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expensePayerMemberId = value) }
+    }
+    fun onExpenseModeChanged(value: ExpenseEntryMode) {
+        if (mutableState.value.expenseMode != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseMode = value) }
+    }
+    fun onParticipantToggled(id: String) {
+        operationKeys.remove("create-expense")
+        mutableState.update {
+            it.copy(
+                expenseParticipantIds = it.expenseParticipantIds.let { ids ->
+                    if (id in ids) ids - id else ids + id
+                }
+            )
+        }
+    }
+    fun onCustomAmountChanged(id: String, value: String) {
+        if (mutableState.value.customAmounts[id] != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(customAmounts = it.customAmounts + (id to value)) }
     }
 
     @Suppress("LongMethod", "ReturnCount")
@@ -364,11 +379,18 @@ class DashboardViewModel @Inject constructor(
 
     fun preparePayment(creditorMemberId: String) {
         val debt = currentDebtTo(creditorMemberId) ?: 0L
+        val amount = if (debt > 0L) MoneyText.formatInput(debt) else ""
+        val current = mutableState.value
+        if (current.selectedCreditorMemberId != creditorMemberId ||
+            current.paymentAmount != amount || current.paymentReason.isNotEmpty()
+        ) {
+            operationKeys.remove("request-payment-$creditorMemberId")
+        }
         mutableState.update {
             it.copy(
                 route = DashboardRoute.PAYMENT_FORM,
                 selectedCreditorMemberId = creditorMemberId,
-                paymentAmount = if (debt > 0L) MoneyText.formatInput(debt) else "",
+                paymentAmount = amount,
                 availablePaymentMinor = debt,
                 paymentReason = "",
                 feedback = null
@@ -376,11 +398,20 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun onPaymentAmountChanged(value: String) = mutableState.update {
-        it.copy(paymentAmount = value)
+    fun onPaymentAmountChanged(value: String) {
+        val snapshot = mutableState.value
+        if (snapshot.paymentAmount != value) {
+            operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+        }
+        mutableState.update { it.copy(paymentAmount = value) }
     }
-    fun onPaymentReasonChanged(value: String) =
+    fun onPaymentReasonChanged(value: String) {
+        val snapshot = mutableState.value
+        if (snapshot.paymentReason != value) {
+            operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+        }
         mutableState.update { it.copy(paymentReason = value) }
+    }
 
     @Suppress("ReturnCount")
     fun requestPayment() {

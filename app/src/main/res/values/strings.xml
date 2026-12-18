@@ -61,6 +61,8 @@
     <string name="dashboard_net_settled">Your balance is settled</string>
     <string name="dashboard_pending_title">%1$d pending payment requests</string>
     <string name="dashboard_pending_subtitle">Review and respond to a request.</string>
+    <string name="dashboard_payment_history_title">Payments and history</string>
+    <string name="dashboard_payment_history_subtitle">Review pending requests and past payments.</string>
     <string name="dashboard_my_debts">Your balances</string>
     <string name="dashboard_see_all">See all</string>
     <string name="dashboard_no_balances">No current balances.</string>

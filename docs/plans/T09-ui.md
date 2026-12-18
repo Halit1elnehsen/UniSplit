@@ -61,3 +61,13 @@ Port the owner-approved warm earthy HomeLedger-inspired visual language and supp
 - Disabled/unimplemented features do not navigate into a fake working flow.
 - Backend and client regression tests, available Android tests, build, lint, and CI pass.
 - Open a main-targeted PR and request Antigravity review. Codex does not merge its own PR.
+
+## Review düzeltmeleri — R01
+
+- Dashboard ödeme geçmişine bekleyen talep olmasa da ana ekrandaki "Payments and history" kartından erişilir; bekleyen talepler varsa aynı kart mevcut bekleyen talep sayısını gösterir.
+- Success feedback yalnız toast'ın kendi 2,2 saniyelik zamanlayıcısı tarafından temizlenir.
+- Ev oluşturma, davetle katılma, gider oluşturma ve ödeme talebi formlarındaki payload alanı değişince ilgili idempotency anahtarı sıfırlanır; aynı form payload'ı için ağ retry'si aynı anahtarı korur.
+- `DashboardViewModelTest` bu dört işlem için retry anahtarını ve payload değişimini doğrular.
+- Compose UI testleri başarı bildirimi süresini, boş ödeme geçmişine navigasyonu ve onaylı Auth/Dashboard görünümünün açık/koyu PNG görüntülerini doğrular. CI iş akışı dört PNG'yi commit'e özel GitHub Actions artefaktı olarak yükleyecek şekilde yapılandırıldı; gerçek artefakt henüz CI koşusunda doğrulanmadı.
+- Yerel Auth entegrasyon kanıtı `supabase/scripts/test-t04-auth.ps1` ile gerçek GoTrue/PostgREST servislerinde 11/11 pgTAP ve 22/22 Auth/profil/oturum kontrolüdür. Google OAuth bu doğrulamaya dahil değildir; kapalı yapılandırma senaryosu fail-closed kontrolüdür.
+- Doğrulama: `:app:assembleDebug`, `:app:testDebugUnitTest`, `:app:lintDebug`, Detekt, Ktlint ve Android test kaynak derlemesi. Bu çalışma ağacında AVD/bağlı cihaz yok; instrumentation testleri CI Android emülatöründe koşar. Cihaz üzerinde yerel başarılı test sonucu iddia edilmez.

@@ -61,6 +61,8 @@
     <string name="dashboard_net_settled">Bakiyeniz kapalı</string>
     <string name="dashboard_pending_title">%1$d bekleyen ödeme talebi</string>
     <string name="dashboard_pending_subtitle">Talebi inceleyip yanıtlayın.</string>
+    <string name="dashboard_payment_history_title">Ödemeler ve geçmiş</string>
+    <string name="dashboard_payment_history_subtitle">Bekleyen talepleri ve geçmiş ödemeleri görüntüleyin.</string>
     <string name="dashboard_my_debts">Bakiyeleriniz</string>
     <string name="dashboard_see_all">Tümünü gör</string>
     <string name="dashboard_no_balances">Güncel bakiye bulunmuyor.</string>

@@ -60,6 +60,8 @@
     <string name="payment_form_available">الدين المتاح %1$s</string>
     <string name="feedback_payment_cancelled">تم إلغاء طلب الدفع.</string>
     <string name="dashboard_pending_subtitle">راجع الطلب ورد عليه.</string>
+    <string name="dashboard_payment_history_title">المدفوعات والسجل</string>
+    <string name="dashboard_payment_history_subtitle">راجع الطلبات المعلقة والمدفوعات السابقة.</string>
     <string name="dashboard_error_forbidden">هذا المنزل غير متاح لحسابك.</string>
     <string name="expense_untitled">مصروف</string>
     <string name="expense_form_payer">دفع بواسطة</string>

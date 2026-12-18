@@ -149,7 +149,6 @@ fun DashboardScreen(state: DashboardUiState, actions: DashboardActions, onSignOu
                 )
             }
             state.feedback?.let { feedback ->
-                LaunchedEffect(feedback) { actions.onFeedbackShown() }
                 if (feedback != DashboardFeedback.ACTION_FAILED) {
                     SuccessToast(
                         feedback,
@@ -322,38 +321,43 @@ private fun DashboardHome(state: DashboardUiState, actions: DashboardActions) {
                 )
             }
 
-            if (pendingCount > 0) {
-                WarmAction(
-                    onClick = { actions.onNavigate(DashboardRoute.PAYMENTS) },
-                    modifier = Modifier.fillMaxWidth()
+            WarmAction(
+                onClick = { actions.onNavigate(DashboardRoute.PAYMENTS) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    Text(
+                        "↗",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            "↗",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
+                            if (pendingCount > 0) {
+                                stringResource(R.string.dashboard_pending_title, pendingCount)
+                            } else {
+                                stringResource(R.string.dashboard_payment_history_title)
+                            },
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.dashboard_pending_title, pendingCount),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Text(
-                                stringResource(R.string.dashboard_pending_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .85f)
-                            )
-                        }
-                        Text("›", fontSize = 25.sp, color = MaterialTheme.colorScheme.onPrimary)
+                        Text(
+                            if (pendingCount > 0) {
+                                stringResource(R.string.dashboard_pending_subtitle)
+                            } else {
+                                stringResource(R.string.dashboard_payment_history_subtitle)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .85f)
+                        )
                     }
+                    Text("›", fontSize = 25.sp, color = MaterialTheme.colorScheme.onPrimary)
                 }
             }
-
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
