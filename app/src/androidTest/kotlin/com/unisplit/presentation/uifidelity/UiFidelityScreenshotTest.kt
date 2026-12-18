@@ -286,5 +286,21 @@ class UiFidelityScreenshotTest {
         renderBothThemes("skeleton") {
             WarmSkeletonDashboard()
         }
+        composeRule.setContent {
+            UniSplitFidelityTheme(darkTheme = false, isRtl = true) {
+                ProfileFidelityScreen(
+                    displayName = "Member A",
+                    email = "member@example.test",
+                    activeLanguage = FidelityLanguage.AR,
+                    activeTheme = FidelityThemeMode.LIGHT,
+                    onSelectLanguage = {},
+                    onSelectTheme = {},
+                    onSignOut = {},
+                    onNavigateTab = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        saveScreenshot("profile_ar_rtl_light")
     }
 }

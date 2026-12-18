@@ -39,5 +39,6 @@ Implement high-fidelity Jetpack Compose screens, theme tokens, custom SVG-path v
 | I. Profile | `profile` | `ProfileFidelityScreen.kt` (email change & delete honestly disabled) | Completed |
 | States & Motion | Skeleton, Toast, Empty/Offline/Error/Blocked overlays, Spring & Ripple | `UniSplitMotion.kt` | Completed |
 
-## PNG Screenshot Verification Note
-`UiFidelityScreenshotTest.kt` renders and captures Light & Dark PNGs for all 14 screens via `captureToImage()`. Local execution is blocked because no Android AVD system image or physical device is present on the host, and `.github/workflows/android-ci.yml` was not modified per task rules. All instrumentation test sources compile cleanly (`:app:compileDebugAndroidTestKotlin`).
+## PNG Screenshot & Color Verification Note
+- `UniSplitFidelityThemeTest.kt` guards 1:1 Light/Dark color token parity against every CSS variable in `.m3-theme-light` and `.m3-theme-dark` of the approved HTML prototype plus the 6 category colors.
+- `UiFidelityScreenshotTest.kt` renders and captures Light & Dark PNGs for all 14 screens plus Arabic RTL (`profile_ar_rtl_light`) via `captureToImage()`. Local execution is blocked because no Android AVD system image or physical device is present on the host, and `.github/workflows/android-ci.yml` is intentionally untouched so it does not collide with Codex's active CI work. Visual emulator/CI screenshot runs will be completed in the integration stage before merge. All instrumentation test sources compile cleanly (`:app:compileDebugAndroidTestKotlin`).
