@@ -91,7 +91,11 @@ class AuthScreenTest {
 
         compose.onNodeWithText("Enter the 6-digit code sent to student@example.invalid")
             .assertIsDisplayed()
-        (0..5).forEach { compose.onNodeWithTag("auth.otp.digit.$it").assertIsDisplayed() }
+        (0..5).forEach {
+            compose.onNodeWithTag("auth.otp.digit.$it")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
         compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
         compose.onNodeWithText("Resend code in 42 s").assertIsDisplayed()
         compose.onNodeWithText("Verify email").assertIsNotEnabled()
