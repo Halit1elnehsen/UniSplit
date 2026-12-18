@@ -35,6 +35,8 @@ jobs:
 
       - name: Start Android emulator
         run: |
+          sudo chmod 666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name unisplit-ci --device pixel_2 --package "system-images;android-35;google_apis;x86_64"
