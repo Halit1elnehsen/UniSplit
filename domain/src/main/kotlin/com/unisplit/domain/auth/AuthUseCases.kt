@@ -50,6 +50,28 @@ class SignInWithGoogleUseCase(private val authRepository: AuthRepository) {
     }
 }
 
+class VerifyEmailOtpUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String, token: String): AuthResult<AuthSession> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Failure -> emailResult
+            is AuthResult.Success -> when (val otpResult = AuthValidator.validateEmailOtp(token)) {
+                is AuthResult.Failure -> otpResult
+                is AuthResult.Success -> authRepository.verifyEmailOtp(
+                    emailResult.value,
+                    otpResult.value
+                )
+            }
+        }
+}
+
+class ResendSignupEmailOtpUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String): AuthResult<Unit> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Success -> authRepository.resendSignupEmailOtp(emailResult.value)
+            is AuthResult.Failure -> emailResult
+        }
+}
+
 class SignOutUseCase(private val authRepository: AuthRepository) {
     suspend operator fun invoke(): AuthResult<Unit> = authRepository.signOut()
 }

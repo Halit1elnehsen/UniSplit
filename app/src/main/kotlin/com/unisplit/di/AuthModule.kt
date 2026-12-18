@@ -8,10 +8,12 @@ import com.unisplit.data.auth.UnconfiguredAuthRepository
 import com.unisplit.domain.auth.AuthRepository
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.ResendSignupEmailOtpUseCase
 import com.unisplit.domain.auth.SignInWithEmailUseCase
 import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
+import com.unisplit.domain.auth.VerifyEmailOtpUseCase
 import com.unisplit.presentation.auth.AuthUseCases
 import com.unisplit.presentation.auth.AuthViewModel
 import dagger.Module
@@ -57,6 +59,8 @@ object AuthModule {
         signInWithEmail = SignInWithEmailUseCase(repo),
         signInWithGoogle = SignInWithGoogleUseCase(repo),
         signOut = SignOutUseCase(repo),
-        refreshSession = RefreshSessionUseCase(repo)
+        refreshSession = RefreshSessionUseCase(repo),
+        verifyEmailOtp = VerifyEmailOtpUseCase(repo),
+        resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo)
     )
 }

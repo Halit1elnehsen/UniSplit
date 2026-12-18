@@ -29,6 +29,11 @@ class SupabaseAuthErrorMapperTest {
             AuthError.InvalidCredentials,
             SupabaseAuthErrorMapper.map(mockAuthRest(400, AuthErrorCode.InvalidCredentials))
         )
+        val invalidOtp = mockk<AuthRestException>(relaxed = true)
+        every { invalidOtp.statusCode } returns 400
+        every { invalidOtp.errorCode } returns null
+        every { invalidOtp.errorDescription } returns "Invalid token"
+        assertEquals(AuthError.InvalidVerificationCode, SupabaseAuthErrorMapper.map(invalidOtp))
         assertEquals(
             AuthError.AnonymousSessionRejected,
             SupabaseAuthErrorMapper.map(mockAuthRest(422, AuthErrorCode.AnonymousProviderDisabled))

@@ -22,27 +22,38 @@ object SupabaseAuthErrorMapper {
     private fun mapAuthRestException(error: AuthRestException): AuthError {
         val code = error.errorCode?.value?.lowercase().orEmpty()
         val message = error.errorDescription.lowercase()
-        return when {
-            error.statusCode == HTTP_TOO_MANY_REQUESTS || code.contains("rate_limit") -> {
-                AuthError.RateLimited
-            }
-            code == "email_not_confirmed" || message.contains("email not confirmed") -> {
-                AuthError.EmailNotVerified
-            }
-            code == "user_already_exists" || message.contains("already registered") -> {
-                AuthError.EmailAlreadyRegistered
-            }
-            code == "weak_password" || message.contains("weak password") -> {
-                AuthError.WeakPassword
-            }
-            code == "invalid_credentials" || message.contains("invalid login credentials") -> {
-                AuthError.InvalidCredentials
-            }
-            code == "anonymous_provider_disabled" -> AuthError.AnonymousSessionRejected
-            error.statusCode == HTTP_UNAUTHORIZED -> AuthError.SessionExpired
-            else -> AuthError.Unknown
+        if (error.statusCode == HTTP_TOO_MANY_REQUESTS || code.contains("rate_limit")) {
+            return AuthError.RateLimited
         }
+        return mapAuthCode(code, message)
+            ?: if (error.statusCode ==
+                HTTP_UNAUTHORIZED
+            ) {
+                AuthError.SessionExpired
+            } else {
+                AuthError.Unknown
+            }
     }
+
+    private fun mapAuthCode(code: String, message: String): AuthError? = when {
+        code == "email_not_confirmed" || message.contains("email not confirmed") -> {
+            AuthError.EmailNotVerified
+        }
+        code == "user_already_exists" || message.contains("already registered") -> {
+            AuthError.EmailAlreadyRegistered
+        }
+        code == "weak_password" || message.contains("weak password") -> AuthError.WeakPassword
+        code == "invalid_credentials" || message.contains("invalid login credentials") -> {
+            AuthError.InvalidCredentials
+        }
+        code == "anonymous_provider_disabled" -> AuthError.AnonymousSessionRejected
+        isInvalidVerificationCode(code, message) -> AuthError.InvalidVerificationCode
+        else -> null
+    }
+
+    private fun isInvalidVerificationCode(code: String, message: String): Boolean =
+        code.contains("otp") || message.contains("token has expired") ||
+            message.contains("invalid token")
 
     private fun mapRestStatus(statusCode: Int): AuthError = when (statusCode) {
         HTTP_TOO_MANY_REQUESTS -> AuthError.RateLimited

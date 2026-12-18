@@ -36,6 +36,10 @@ interface SupabaseAuthDataSource {
 
     suspend fun signInWithEmail(email: String, password: String): RemoteAuthSession
 
+    suspend fun verifyEmailOtp(email: String, token: String): RemoteAuthSession
+
+    suspend fun resendSignupEmailOtp(email: String)
+
     suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): RemoteAuthSession
 
     suspend fun refreshSession(): RemoteAuthSession

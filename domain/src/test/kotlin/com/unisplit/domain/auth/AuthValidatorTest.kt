@@ -77,6 +77,18 @@ class AuthValidatorTest {
     }
 
     @Test
+    fun `email OTP accepts only six ASCII digits`() {
+        assertEquals(AuthResult.Success("012345"), AuthValidator.validateEmailOtp("012345"))
+        listOf("12345", "1234567", "12a456", "１２３４５６", " 12345", "").forEach { otp ->
+            assertEquals(
+                "Expected invalid verification code for $otp",
+                AuthResult.Failure(AuthError.InvalidVerificationCode),
+                AuthValidator.validateEmailOtp(otp)
+            )
+        }
+    }
+
+    @Test
     fun `rejects blank Google ID token`() {
         assertEquals(
             AuthResult.Failure(AuthError.InvalidCredentials),

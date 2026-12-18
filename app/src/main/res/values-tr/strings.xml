@@ -28,6 +28,16 @@
     <string name="auth_switch_to_sign_up">Hesap oluştur</string>
     <string name="auth_switch_to_sign_in">Giriş ekranına dön</string>
     <string name="auth_verification_required">Lütfen e-posta adresinizi doğrulayın: %1$s</string>
+    <string name="auth_otp_title">E-postanızı kontrol edin</string>
+    <string name="auth_otp_sent_to">%1$s adresine gönderilen 6 haneli kodu girin</string>
+    <string name="auth_otp_code_label">6 haneli e-posta doğrulama kodu</string>
+    <string name="auth_otp_verify">E-postayı doğrula</string>
+    <string name="auth_otp_resend">Kodu yeniden gönder</string>
+    <string name="auth_otp_resend_countdown">Kodu %1$d sn sonra yeniden gönder</string>
+    <string name="auth_otp_resending">Yeni kod gönderiliyor…</string>
+    <string name="auth_otp_resend_sent">Yeni doğrulama kodu gönderildi.</string>
+    <string name="auth_otp_verified">E-posta doğrulandı</string>
+    <string name="auth_error_invalid_verification_code">Doğrulama kodu geçersiz veya süresi dolmuş. Tekrar deneyin.</string>
     <string name="auth_signed_in_as">Oturum açan kullanıcı: %1$s</string>
     <string name="auth_refresh_session_action">Oturumu yenile</string>
     <string name="auth_sign_out_action">Çıkış yap</string>

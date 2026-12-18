@@ -49,6 +49,10 @@ class MainActivity : ComponentActivity() {
                 onPasswordChanged = authViewModel::onPasswordChanged,
                 onPasswordConfirmationChanged = authViewModel::onPasswordConfirmationChanged,
                 onSubmitEmailAuth = authViewModel::submitEmailAuth,
+                onVerificationCodeChanged = authViewModel::onVerificationCodeChanged,
+                onVerifyEmailOtp = authViewModel::verifyEmailOtp,
+                onResendVerification = authViewModel::resendVerificationEmail,
+                onReturnToSignIn = authViewModel::onReturnToSignIn,
                 onGoogleSignInRequested = { authViewModel.onGoogleIdTokenReceived("") },
                 onRefreshSession = authViewModel::refreshSession,
                 onSignOut = authViewModel::signOut

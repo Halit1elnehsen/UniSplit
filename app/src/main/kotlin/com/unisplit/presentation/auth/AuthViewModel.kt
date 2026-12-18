@@ -7,13 +7,17 @@ import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.ResendSignupEmailOtpUseCase
 import com.unisplit.domain.auth.SignInWithEmailUseCase
 import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
+import com.unisplit.domain.auth.VerifyEmailOtpUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import javax.inject.Named
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +38,12 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val authState: AuthState = AuthState.Loading,
     val error: AuthError? = null,
+    val verificationCode: String = "",
+    val resendCooldownSeconds: Int = 0,
+    val isResendingVerification: Boolean = false,
+    val resendConfirmationVisible: Boolean = false,
+    val verificationErrorSequence: Int = 0,
+    val verificationSuccess: Boolean = false,
     val isGoogleSignInConfigured: Boolean = false
 )
 
@@ -43,7 +53,9 @@ data class AuthUseCases(
     val signInWithEmail: SignInWithEmailUseCase,
     val signInWithGoogle: SignInWithGoogleUseCase,
     val signOut: SignOutUseCase,
-    val refreshSession: RefreshSessionUseCase
+    val refreshSession: RefreshSessionUseCase,
+    val verifyEmailOtp: VerifyEmailOtpUseCase,
+    val resendSignupEmailOtp: ResendSignupEmailOtpUseCase
 )
 
 @HiltViewModel
@@ -57,12 +69,14 @@ class AuthViewModel @Inject constructor(
         AuthUiState(isGoogleSignInConfigured = isGoogleSignInConfigured)
     )
     val state: StateFlow<AuthUiState> = mutableState.asStateFlow()
+    private var resendCountdownJob: Job? = null
+    private var verificationInFlight = false
 
     init {
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
-                mutableState.update { current ->
-                    current.copy(authState = nextAuthState)
+                if (!(verificationInFlight && nextAuthState is AuthState.Authenticated)) {
+                    mutableState.update { current -> current.copy(authState = nextAuthState) }
                 }
             }
         }
@@ -88,6 +102,112 @@ class AuthViewModel @Inject constructor(
 
     fun onPasswordConfirmationChanged(password: String) {
         mutableState.update { it.copy(passwordConfirmation = password, error = null) }
+    }
+
+    fun onVerificationCodeChanged(code: String) {
+        val digits = code.filter { it in '0'..'9' }.take(EMAIL_OTP_LENGTH)
+        mutableState.update {
+            it.copy(verificationCode = digits, error = null, verificationSuccess = false)
+        }
+    }
+
+    fun onReturnToSignIn() {
+        if (mutableState.value.isLoading) return
+        resendCountdownJob?.cancel()
+        verificationInFlight = false
+        mutableState.update {
+            it.copy(
+                mode = AuthFormMode.SIGN_IN,
+                password = "",
+                passwordConfirmation = "",
+                verificationCode = "",
+                resendCooldownSeconds = 0,
+                isResendingVerification = false,
+                resendConfirmationVisible = false,
+                verificationSuccess = false,
+                error = null,
+                authState = AuthState.Unauthenticated
+            )
+        }
+    }
+
+    fun verifyEmailOtp() {
+        val snapshot = mutableState.value
+        val waiting = snapshot.authState as? AuthState.AwaitingEmailVerification ?: return
+        if (snapshot.isLoading || snapshot.verificationCode.length != EMAIL_OTP_LENGTH) return
+        verificationInFlight = true
+        mutableState.update { it.copy(isLoading = true, error = null, verificationSuccess = false) }
+        viewModelScope.launch {
+            when (val result = useCases.verifyEmailOtp(waiting.email, snapshot.verificationCode)) {
+                is AuthResult.Success -> {
+                    mutableState.update {
+                        it.copy(verificationCode = "", error = null, verificationSuccess = true)
+                    }
+                    delay(VERIFICATION_SUCCESS_ANIMATION_MS)
+                    verificationInFlight = false
+                    mutableState.update {
+                        it.copy(
+                            isLoading = false,
+                            verificationSuccess = false,
+                            authState = AuthState.Authenticated(result.value)
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    verificationInFlight = false
+                    mutableState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = result.error,
+                            verificationErrorSequence = it.verificationErrorSequence + 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun resendVerificationEmail() {
+        val snapshot = mutableState.value
+        val waiting = snapshot.authState as? AuthState.AwaitingEmailVerification ?: return
+        if (snapshot.isLoading || snapshot.isResendingVerification ||
+            snapshot.resendCooldownSeconds > 0
+        ) {
+            return
+        }
+        mutableState.update {
+            it.copy(isResendingVerification = true, error = null, resendConfirmationVisible = false)
+        }
+        viewModelScope.launch {
+            when (val result = useCases.resendSignupEmailOtp(waiting.email)) {
+                is AuthResult.Success -> {
+                    mutableState.update {
+                        it.copy(
+                            verificationCode = "",
+                            isResendingVerification = false,
+                            resendConfirmationVisible = true
+                        )
+                    }
+                    startResendCountdown()
+                }
+                is AuthResult.Failure -> mutableState.update {
+                    it.copy(isResendingVerification = false, error = result.error)
+                }
+            }
+        }
+    }
+
+    private fun startResendCountdown() {
+        resendCountdownJob?.cancel()
+        mutableState.update { it.copy(resendCooldownSeconds = RESEND_COOLDOWN_SECONDS) }
+        resendCountdownJob = viewModelScope.launch {
+            while (mutableState.value.resendCooldownSeconds > 0) {
+                delay(ONE_SECOND_MS)
+                mutableState.update {
+                    it.copy(resendCooldownSeconds = (it.resendCooldownSeconds - 1).coerceAtLeast(0))
+                }
+            }
+        }
     }
 
     fun clearError() {
@@ -205,15 +325,21 @@ class AuthViewModel @Inject constructor(
 
     private suspend fun handleSignUp(displayName: String, email: String, password: String) {
         when (val result = useCases.signUpWithEmail(displayName, email, password)) {
-            is AuthResult.Success -> mutableState.update {
-                it.copy(
-                    isLoading = false,
-                    password = "",
-                    passwordConfirmation = "",
-                    displayName = "",
-                    error = null,
-                    authState = result.value
-                )
+            is AuthResult.Success -> {
+                mutableState.update {
+                    it.copy(
+                        isLoading = false,
+                        password = "",
+                        passwordConfirmation = "",
+                        displayName = "",
+                        verificationCode = "",
+                        error = null,
+                        authState = result.value
+                    )
+                }
+                if (result.value is AuthState.AwaitingEmailVerification) {
+                    startResendCountdown()
+                }
             }
             is AuthResult.Failure -> mutableState.update {
                 it.copy(isLoading = false, error = result.error)
@@ -223,5 +349,9 @@ class AuthViewModel @Inject constructor(
 
     companion object {
         const val GOOGLE_SIGN_IN_CONFIGURED_QUALIFIER = "googleSignInConfigured"
+        private const val EMAIL_OTP_LENGTH = 6
+        private const val RESEND_COOLDOWN_SECONDS = 60
+        private const val ONE_SECOND_MS = 1_000L
+        private const val VERIFICATION_SUCCESS_ANIMATION_MS = 850L
     }
 }

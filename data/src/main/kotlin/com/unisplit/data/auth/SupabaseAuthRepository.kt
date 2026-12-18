@@ -12,6 +12,7 @@ import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+@Suppress("TooManyFunctions")
 class SupabaseAuthRepository(
     private val config: SupabaseAuthConfig,
     private val dataSource: SupabaseAuthDataSource
@@ -56,6 +57,25 @@ class SupabaseAuthRepository(
             val remote = dataSource.signInWithEmail(email, password)
             validatePermanentSession(remote)
         }
+
+    override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> =
+        executeGuarded {
+            val remote = dataSource.verifyEmailOtp(email, token)
+            when (val result = validatePermanentSession(remote)) {
+                is AuthResult.Failure -> result
+                is AuthResult.Success -> if (result.value.user.emailVerified) {
+                    result
+                } else {
+                    safeSignOut()
+                    AuthResult.Failure(AuthError.EmailNotVerified)
+                }
+            }
+        }
+
+    override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> = executeGuarded {
+        dataSource.resendSignupEmailOtp(email)
+        AuthResult.Success(Unit)
+    }
 
     override suspend fun signInWithGoogleIdToken(
         idToken: String,

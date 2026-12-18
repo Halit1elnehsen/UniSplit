@@ -20,6 +20,12 @@ class UnconfiguredAuthRepository : AuthRepository {
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> =
         AuthResult.Failure(AuthError.ServiceNotConfigured)
 
+    override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> =
+        AuthResult.Failure(AuthError.ServiceNotConfigured)
+
+    override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> =
+        AuthResult.Failure(AuthError.ServiceNotConfigured)
+
     override suspend fun signInWithGoogleIdToken(
         idToken: String,
         rawNonce: String?

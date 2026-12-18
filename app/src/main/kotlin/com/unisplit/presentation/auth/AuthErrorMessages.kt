@@ -13,6 +13,7 @@ fun authErrorMessageRes(error: AuthError): Int = when (error) {
     AuthError.WeakPassword -> R.string.auth_error_weak_password
     AuthError.InvalidCredentials -> R.string.auth_error_invalid_credentials
     AuthError.EmailNotVerified -> R.string.auth_error_email_not_verified
+    AuthError.InvalidVerificationCode -> R.string.auth_error_invalid_verification_code
     AuthError.EmailAlreadyRegistered -> R.string.auth_error_email_already_registered
     AuthError.AnonymousSessionRejected -> R.string.auth_error_anonymous_rejected
     AuthError.GoogleSignInNotConfigured -> R.string.auth_error_google_not_configured

@@ -1,6 +1,7 @@
 package com.unisplit.domain.auth
 
 object AuthValidator {
+    private const val EMAIL_OTP_LENGTH = 6
     private const val MAX_EMAIL_LENGTH = 254
     private const val MIN_PASSWORD_LENGTH = 8
     private const val MAX_PASSWORD_LENGTH = 128
@@ -39,6 +40,13 @@ object AuthValidator {
         }
         else -> AuthResult.Success(password)
     }
+
+    fun validateEmailOtp(rawOtp: String): AuthResult<String> =
+        if (rawOtp.length == EMAIL_OTP_LENGTH && rawOtp.all { it in '0'..'9' }) {
+            AuthResult.Success(rawOtp)
+        } else {
+            AuthResult.Failure(AuthError.InvalidVerificationCode)
+        }
 
     fun validateGoogleIdToken(rawIdToken: String): AuthResult<String> {
         val normalized = rawIdToken.trim()

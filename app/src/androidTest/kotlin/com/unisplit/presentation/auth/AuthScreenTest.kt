@@ -2,12 +2,16 @@ package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.designsystem.UniSplitTheme
 import com.unisplit.saveCiScreenshot
@@ -43,7 +47,13 @@ class AuthScreenTest {
         val state = mutableStateOf(AuthUiState(authState = AuthState.Unauthenticated))
         compose.setContent {
             UniSplitTheme {
-                AuthScreen(state = state.value, actions = testActions { state.value = it })
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(onModeChanged = {
+                        state.value =
+                            it
+                    })
+                )
             }
         }
 
@@ -52,6 +62,42 @@ class AuthScreenTest {
 
         compose.onNodeWithTag("auth.name").assertIsDisplayed()
         compose.onNodeWithTag("auth.password.confirm").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun verificationShowsSixDigitEntryAndResendCountdown() {
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.AwaitingEmailVerification("student@example.invalid"),
+                resendCooldownSeconds = 42,
+                error = AuthError.InvalidVerificationCode
+            )
+        )
+        var verified = false
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(
+                        onOtpChanged = { code ->
+                            state.value =
+                                state.value.copy(verificationCode = code)
+                        },
+                        onVerify = { verified = true }
+                    )
+                )
+            }
+        }
+
+        compose.onNodeWithText("Enter the 6-digit code sent to student@example.invalid")
+            .assertIsDisplayed()
+        (0..5).forEach { compose.onNodeWithTag("auth.otp.digit.$it").assertIsDisplayed() }
+        compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
+        compose.onNodeWithText("Resend code in 42 s").assertIsDisplayed()
+        compose.onNodeWithText("Verify email").assertIsNotEnabled()
+        compose.onNodeWithTag("auth.otp.input").performTextInput("123456")
+        compose.onNodeWithText("Verify email").performClick()
+        compose.runOnIdle { assert(verified) }
     }
 
     @Test
@@ -72,7 +118,11 @@ class AuthScreenTest {
         compose.onRoot().saveCiScreenshot("auth-dark.png")
     }
 
-    private fun testActions(onModeChanged: (AuthUiState) -> Unit = {}) = AuthScreenActions(
+    private fun testActions(
+        onModeChanged: (AuthUiState) -> Unit = {},
+        onOtpChanged: (String) -> Unit = {},
+        onVerify: () -> Unit = {}
+    ) = AuthScreenActions(
         onModeChanged = { mode ->
             onModeChanged(AuthUiState(mode = mode, authState = AuthState.Unauthenticated))
         },
@@ -81,6 +131,10 @@ class AuthScreenTest {
         onPasswordChanged = {},
         onPasswordConfirmationChanged = {},
         onSubmitEmailAuth = {},
+        onVerificationCodeChanged = onOtpChanged,
+        onVerifyEmailOtp = onVerify,
+        onResendVerification = {},
+        onReturnToSignIn = {},
         onGoogleSignInRequested = {},
         onRefreshSession = {},
         onSignOut = {}

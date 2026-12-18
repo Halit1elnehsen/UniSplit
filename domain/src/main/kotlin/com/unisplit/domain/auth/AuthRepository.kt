@@ -13,6 +13,10 @@ interface AuthRepository {
 
     suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession>
 
+    suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession>
+
+    suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit>
+
     suspend fun signInWithGoogleIdToken(
         idToken: String,
         rawNonce: String? = null

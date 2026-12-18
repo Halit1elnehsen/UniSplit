@@ -57,6 +57,31 @@ class AuthUseCasesTest {
         }
 
     @Test
+    fun `verifyEmailOtp validates code and normalized email before delegating`() = runTest {
+        val fakeRepo = FakeAuthRepository()
+        val useCase = VerifyEmailOtpUseCase(fakeRepo)
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidVerificationCode),
+            useCase("student@example.com", "12345")
+        )
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidEmail),
+            useCase("invalid-email", "123456")
+        )
+        assertTrue(useCase("Student@Example.com", "012345") is AuthResult.Success)
+        assertEquals("student@example.com", fakeRepo.lastEmail)
+    }
+
+    @Test
+    fun `resendSignupEmailOtp validates email before delegating`() = runTest {
+        val fakeRepo = FakeAuthRepository()
+        val useCase = ResendSignupEmailOtpUseCase(fakeRepo)
+        assertEquals(AuthResult.Failure(AuthError.InvalidEmail), useCase("bad"))
+        assertEquals(AuthResult.Success(Unit), useCase("Student@Example.com"))
+        assertEquals("student@example.com", fakeRepo.lastEmail)
+    }
+
+    @Test
     fun `signInWithGoogle rejects blank token and delegates valid token`() = runTest {
         val fakeRepo = FakeAuthRepository()
         val useCase = SignInWithGoogleUseCase(fakeRepo)
@@ -127,6 +152,16 @@ private class FakeAuthRepository : AuthRepository {
         val next = AuthState.AwaitingEmailVerification(email)
         mutableState.value = next
         return AuthResult.Success(next)
+    }
+
+    override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> {
+        lastEmail = email
+        return AuthResult.Success(sampleSession(email))
+    }
+
+    override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> {
+        lastEmail = email
+        return AuthResult.Success(Unit)
     }
 
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> {

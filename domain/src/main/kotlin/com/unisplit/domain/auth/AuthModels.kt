@@ -32,6 +32,8 @@ sealed interface AuthError {
 
     data object EmailNotVerified : AuthError
 
+    data object InvalidVerificationCode : AuthError
+
     data object EmailAlreadyRegistered : AuthError
 
     data object AnonymousSessionRejected : AuthError

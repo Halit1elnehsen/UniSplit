@@ -81,9 +81,12 @@ jobs:
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/unisplit-ui-screenshots"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          test -x "$adb"
+          rm -f "$output"/*.png
           mkdir -p "$output"
           for image in auth-light.png auth-dark.png dashboard-light.png dashboard-dark.png; do
-            adb exec-out run-as com.unisplit cat "files/ci-screenshots/$image" > "$output/$image"
+            "$adb" exec-out run-as com.unisplit cat "files/ci-screenshots/$image" > "$output/$image"
             test -s "$output/$image"
             file "$output/$image"
           done

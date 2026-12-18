@@ -2,6 +2,7 @@ package com.unisplit.data.auth
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.Google
@@ -55,6 +56,19 @@ class SupabaseKtAuthDataSource(private val client: SupabaseClient) : SupabaseAut
             this.password = password
         }
         return requireCurrentSession()
+    }
+
+    override suspend fun verifyEmailOtp(email: String, token: String): RemoteAuthSession {
+        client.auth.verifyEmailOtp(
+            type = OtpType.Email.EMAIL,
+            email = email,
+            token = token
+        )
+        return requireCurrentSession()
+    }
+
+    override suspend fun resendSignupEmailOtp(email: String) {
+        client.auth.resendEmail(OtpType.Email.SIGNUP, email)
     }
 
     override suspend fun signInWithGoogleIdToken(

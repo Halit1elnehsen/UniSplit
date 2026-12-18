@@ -111,6 +111,72 @@ class SupabaseAuthRepositoryTest {
         }
 
     @Test
+    fun `verifyEmailOtp delegates and returns verified permanent session`() = runTest {
+        val dataSource = mockk<SupabaseAuthDataSource>(relaxed = true)
+        every { dataSource.sessionStatus } returns
+            MutableStateFlow(RemoteSessionStatus.Unauthenticated)
+        coEvery { dataSource.verifyEmailOtp("student@example.com", "012345") } returns
+            sampleRemoteSession()
+
+        val result = SupabaseAuthRepository(validConfig, dataSource)
+            .verifyEmailOtp("student@example.com", "012345")
+
+        assertTrue(result is AuthResult.Success)
+        assertTrue((result as AuthResult.Success).value.user.emailVerified)
+        coVerify(exactly = 1) { dataSource.verifyEmailOtp("student@example.com", "012345") }
+    }
+
+    @Test
+    fun `verifyEmailOtp rejects anonymous session and signs it out`() = runTest {
+        val dataSource = mockk<SupabaseAuthDataSource>(relaxed = true)
+        every { dataSource.sessionStatus } returns
+            MutableStateFlow(RemoteSessionStatus.Unauthenticated)
+        coEvery { dataSource.verifyEmailOtp(any(), any()) } returns
+            sampleRemoteSession(isAnonymous = true)
+
+        val result = SupabaseAuthRepository(validConfig, dataSource)
+            .verifyEmailOtp("student@example.com", "012345")
+
+        assertEquals(AuthResult.Failure(AuthError.AnonymousSessionRejected), result)
+        coVerify(exactly = 1) { dataSource.signOut() }
+    }
+
+    @Test
+    fun `verifyEmailOtp rejects a session without server-confirmed email`() = runTest {
+        val dataSource = mockk<SupabaseAuthDataSource>(relaxed = true)
+        every { dataSource.sessionStatus } returns
+            MutableStateFlow(RemoteSessionStatus.Unauthenticated)
+        coEvery { dataSource.verifyEmailOtp(any(), any()) } returns
+            sampleRemoteSession().copy(emailVerified = false)
+
+        val result = SupabaseAuthRepository(validConfig, dataSource)
+            .verifyEmailOtp("student@example.com", "012345")
+
+        assertEquals(AuthResult.Failure(AuthError.EmailNotVerified), result)
+        coVerify(exactly = 1) { dataSource.signOut() }
+    }
+
+    @Test
+    fun `resend signup OTP delegates and maps service failures`() = runTest {
+        val dataSource = mockk<SupabaseAuthDataSource>(relaxed = true)
+        every { dataSource.sessionStatus } returns
+            MutableStateFlow(RemoteSessionStatus.Unauthenticated)
+        val repository = SupabaseAuthRepository(validConfig, dataSource)
+        assertEquals(
+            AuthResult.Success(Unit),
+            repository.resendSignupEmailOtp("student@example.com")
+        )
+        coVerify(exactly = 1) { dataSource.resendSignupEmailOtp("student@example.com") }
+
+        coEvery { dataSource.resendSignupEmailOtp(any()) } throws
+            IOException("internal endpoint detail")
+        assertEquals(
+            AuthResult.Failure(AuthError.NetworkUnavailable),
+            repository.resendSignupEmailOtp("student@example.com")
+        )
+    }
+
+    @Test
     fun `signInWithGoogleIdToken fails closed when Google client ID is not configured`() = runTest {
         val dataSource = mockk<SupabaseAuthDataSource>(relaxed = true)
         every { dataSource.sessionStatus } returns

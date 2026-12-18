@@ -7,6 +7,10 @@ data class AuthScreenActions(
     val onPasswordChanged: (String) -> Unit,
     val onPasswordConfirmationChanged: (String) -> Unit,
     val onSubmitEmailAuth: () -> Unit,
+    val onVerificationCodeChanged: (String) -> Unit,
+    val onVerifyEmailOtp: () -> Unit,
+    val onResendVerification: () -> Unit,
+    val onReturnToSignIn: () -> Unit,
     val onGoogleSignInRequested: () -> Unit,
     val onRefreshSession: () -> Unit,
     val onSignOut: () -> Unit
