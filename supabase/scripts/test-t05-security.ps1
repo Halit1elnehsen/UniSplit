@@ -169,7 +169,7 @@ ALTER ROLE postgres IN DATABASE postgres SET search_path=auth,public,extensions;
     foreach($file in (Get-ChildItem -LiteralPath (Join-Path $root 'supabase/migrations') -Filter '*.sql' | Sort-Object Name)) {
         Invoke-T05Sql (Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName) | Out-Null
     }
-    Invoke-T05Tap (Join-Path $root 'supabase/tests/004_household_management_pgtap.sql') 49
+    Invoke-T05Tap (Join-Path $root 'supabase/tests/004_household_management_pgtap.sql') 50
     . (Join-Path $root 'supabase/scripts/test-t05-races.ps1')
 } finally {
     for ($index = $containers.Count - 1; $index -ge 0; $index--) {

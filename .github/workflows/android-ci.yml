@@ -31,7 +31,20 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
+
+      - name: Start Android emulator
+        run: |
+          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name unisplit-ci --device pixel_2 --package "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -avd unisplit-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel off &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for attempt in $(seq 1 90); do
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1"
 
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --no-daemon
@@ -43,6 +56,10 @@ jobs:
       - name: Run Android Lint
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:lintDebug --no-daemon
+
+      - name: Run Compose instrumentation tests
+        if: ${{ !cancelled() }}
+        run: bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
 
       - name: Run Detekt
         if: ${{ !cancelled() }}

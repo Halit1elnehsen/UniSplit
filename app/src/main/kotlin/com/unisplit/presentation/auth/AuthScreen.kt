@@ -1,12 +1,17 @@
-@file:Suppress("FunctionNaming", "ktlint:standard:function-naming")
+@file:Suppress("FunctionNaming", "LongMethod", "MaxLineLength", "ktlint:standard:function-naming")
 
 package com.unisplit.presentation.auth
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -16,8 +21,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
@@ -25,38 +32,70 @@ import com.unisplit.domain.auth.AuthState
 
 @Composable
 fun AuthScreen(state: AuthUiState, actions: AuthScreenActions) {
-    Surface(modifier = Modifier.fillMaxSize()) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 22.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineSmall
-            )
-
-            when (val authState = state.authState) {
-                AuthState.Loading -> CircularProgressIndicator()
-                AuthState.Unauthenticated -> AuthFormContent(state = state, actions = actions)
-                is AuthState.AwaitingEmailVerification -> AuthVerificationContent(
-                    email = authState.email,
-                    onBackToSignIn = { actions.onModeChanged(AuthFormMode.SIGN_IN) }
-                )
-                is AuthState.Authenticated -> AuthAuthenticatedContent(
-                    email = authState.session.user.email,
-                    isLoading = state.isLoading,
-                    onRefreshSession = actions.onRefreshSession,
-                    onSignOut = actions.onSignOut
-                )
+            Surface(
+                modifier = Modifier.size(54.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primary
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "U",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
-
-            state.error?.let { error ->
-                Text(
-                    text = stringResource(authErrorMessageRes(error)),
-                    color = MaterialTheme.colorScheme.error
-                )
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+            Text(
+                stringResource(R.string.auth_welcome),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(22.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (val authState = state.authState) {
+                        AuthState.Loading -> CircularProgressIndicator(
+                            Modifier.align(Alignment.CenterHorizontally)
+                        )
+                        AuthState.Unauthenticated -> AuthFormContent(
+                            state = state,
+                            actions = actions
+                        )
+                        is AuthState.AwaitingEmailVerification -> AuthVerificationContent(
+                            email = authState.email,
+                            onBackToSignIn = { actions.onModeChanged(AuthFormMode.SIGN_IN) }
+                        )
+                        is AuthState.Authenticated -> AuthAuthenticatedContent(
+                            email = authState.session.user.email,
+                            isLoading = state.isLoading,
+                            onRefreshSession = actions.onRefreshSession,
+                            onSignOut = actions.onSignOut
+                        )
+                    }
+                    state.error?.let { error ->
+                        Text(
+                            text = stringResource(authErrorMessageRes(error)),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
         }
     }
@@ -94,8 +133,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions) {
         Text(stringResource(labelRes))
     }
     OutlinedButton(
-        onClick = actions.onGoogleSignInRequested,
-        enabled = !state.isLoading && state.isGoogleSignInConfigured,
+        onClick = {},
+        enabled = false,
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(stringResource(R.string.auth_google_action))

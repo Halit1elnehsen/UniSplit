@@ -37,7 +37,7 @@ p_idempotency_key (1–128 karakter) alır ve JSONB ok/data veya ok/code döndü
 
 | RPC | Parametreler | Sonuç |
 |---|---|---|
-| get_my_household | yok | household_id, name, aktif members (member_id, display_name, role) |
+| get_my_household | yok | household_id, current_member_id (yalnız çağıranın aktif üyeliği), name, aktif members (member_id, display_name, role) |
 | create_household | p_name, p_idempotency_key | household_id, member_id, role |
 | create_invitation | p_household_id, p_token_hash, p_idempotency_key | invitation_id, expires_at |
 | join_household | p_token, p_idempotency_key | household_id, member_id, role |
