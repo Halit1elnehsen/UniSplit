@@ -36,15 +36,24 @@ jobs:
       - name: Start Android emulator
         run: |
           echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name unisplit-ci --device pixel_2 --package "system-images;android-35;google_apis;x86_64"
-          "$ANDROID_HOME/emulator/emulator" -avd unisplit-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel off &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          "$ANDROID_HOME/emulator/emulator" -avd unisplit-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto > /tmp/unisplit-emulator.log 2>&1 &
+          emulator_pid=$!
+          booted=false
           for attempt in $(seq 1 90); do
             if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=true
               break
+            fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              cat /tmp/unisplit-emulator.log
+              exit 1
             fi
             sleep 2
           done
-          test "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          if [ "$booted" != "true" ]; then
+            cat /tmp/unisplit-emulator.log
+            exit 1
+          fi
 
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --no-daemon
