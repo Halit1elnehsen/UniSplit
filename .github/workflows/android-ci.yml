@@ -35,7 +35,10 @@ jobs:
 
       - name: Start Android emulator
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name unisplit-ci --device pixel_2 --package "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx unisplit-ci
           "$ANDROID_HOME/emulator/emulator" -avd unisplit-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto > /tmp/unisplit-emulator.log 2>&1 &
           emulator_pid=$!
           booted=false
@@ -56,6 +59,7 @@ jobs:
           fi
 
       - name: Build debug APK
+        if: ${{ !cancelled() }}
         run: bash ./gradlew :app:assembleDebug --no-daemon
 
       - name: Run unit tests
@@ -67,7 +71,7 @@ jobs:
         run: bash ./gradlew :app:lintDebug --no-daemon
 
       - name: Run Compose instrumentation tests
-        if: ${{ !cancelled() }}
+        if: ${{ success() }}
         run: bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
 
       - name: Run Detekt
