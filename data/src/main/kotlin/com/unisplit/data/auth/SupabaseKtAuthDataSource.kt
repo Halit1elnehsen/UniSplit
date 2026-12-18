@@ -13,8 +13,10 @@ import io.github.jan.supabase.createSupabaseClient
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 class SupabaseKtAuthDataSource(private val client: SupabaseClient) : SupabaseAuthDataSource {
     constructor(config: SupabaseAuthConfig) : this(
@@ -29,10 +31,15 @@ class SupabaseKtAuthDataSource(private val client: SupabaseClient) : SupabaseAut
     override val sessionStatus: Flow<RemoteSessionStatus>
         get() = client.auth.sessionStatus.map(::mapSessionStatus)
 
-    override suspend fun signUpWithEmail(email: String, password: String): RemoteAuthSignUpOutcome {
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): RemoteAuthSignUpOutcome {
         client.auth.signUpWith(Email) {
             this.email = email
             this.password = password
+            data = buildJsonObject { put("display_name", displayName) }
         }
         val activeSession = client.auth.currentSessionOrNull()?.toRemoteSessionOrNull()
         return if (activeSession != null) {

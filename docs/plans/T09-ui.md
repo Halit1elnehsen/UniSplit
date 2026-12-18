@@ -7,6 +7,9 @@ Port the owner-approved warm earthy HomeLedger-inspired visual language and supp
 ## Scope
 
 - Restyle the existing authentication form to match the approved palette and Fraunces / Plus Jakarta Sans typography.
+- Preserve the approved authentication reference structure: dark rounded brand header, two-line headline, original hero photograph, pill segmented sign-in/sign-up tabs, labeled rounded fields, password visibility control, warm action button, and privacy footer. The registration form includes full name, email, password, and password confirmation and remains scrollable on short screens.
+- Keep unsupported recovery, verification resend, and Google actions visibly unavailable; do not present them as working interactions.
+- Preserve the HTML sample's actual JPEG hero asset without importing its demo behavior or financial JavaScript.
 - Implement dashboard, household empty/create/join, expenses list/create, pairwise debts, settlement list/request/confirm/reject/cancel, and a basic profile/sign-out view.
 - Preserve the reference palette, type hierarchy, rounded cards, bottom navigation, FAB, screen entrance and press animations.
 - Add `current_member_id` to the caller-only `get_my_household` response. The authenticated client needs its membership ID to identify its own server-calculated balance pairs and settlement actions. Keep existing fields and access grants unchanged.
@@ -45,6 +48,7 @@ Port the owner-approved warm earthy HomeLedger-inspired visual language and supp
 ## Validation
 
 - `MoneyTextTest` covers exact kuruş parse/format and invalid inputs; Compose UI tests cover empty-household and dashboard/backend-model states plus real navigation callback behavior.
+- `AuthScreenTest` covers the hero image, headline, segmented tabs, and registration fields. Domain and data tests cover sanitized display-name forwarding and password mismatch rejection before any repository call.
 - Android test sources compile locally; actual device execution is delegated to the PR CI emulator because no local AVD/device is installed or connected.
 - Local isolated PostgreSQL/Auth/PostgREST tests verify the membership-context response and rerun T03–T08 security regressions.
 - `:app:assembleDebug`, unit tests, `:app:lintDebug`, Detekt, Ktlint, connected UI tests where an Android device is available, and GitHub Actions CI.

@@ -4,6 +4,8 @@ object AuthValidator {
     private const val MAX_EMAIL_LENGTH = 254
     private const val MIN_PASSWORD_LENGTH = 8
     private const val MAX_PASSWORD_LENGTH = 128
+    private const val MIN_DISPLAY_NAME_LENGTH = 2
+    private const val MAX_DISPLAY_NAME_LENGTH = 80
     private val EMAIL_REGEX = Regex(
         pattern = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
     )
@@ -16,6 +18,17 @@ object AuthValidator {
             }
             !EMAIL_REGEX.matches(normalized) -> AuthResult.Failure(AuthError.InvalidEmail)
             else -> AuthResult.Success(normalized)
+        }
+    }
+
+    fun validateDisplayName(rawName: String): AuthResult<String> {
+        val normalized = rawName.trim().replace(Regex("\\s+"), " ")
+        return if (normalized.length !in MIN_DISPLAY_NAME_LENGTH..MAX_DISPLAY_NAME_LENGTH ||
+            '@' in normalized
+        ) {
+            AuthResult.Failure(AuthError.InvalidDisplayName)
+        } else {
+            AuthResult.Success(normalized)
         }
     }
 

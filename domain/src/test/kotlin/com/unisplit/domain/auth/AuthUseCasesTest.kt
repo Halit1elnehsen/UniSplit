@@ -15,18 +15,23 @@ class AuthUseCasesTest {
         val fakeRepo = FakeAuthRepository()
         val useCase = SignUpWithEmailUseCase(fakeRepo)
 
-        val invalidResult = useCase("bad-email", "ValidPass123!")
+        val invalidResult = useCase("Student Name", "bad-email", "ValidPass123!")
         assertEquals(AuthResult.Failure(AuthError.InvalidEmail), invalidResult)
         assertFalse(fakeRepo.signUpCalled)
 
-        val weakResult = useCase("user@example.com", "1234")
+        val weakResult = useCase("Student Name", "user@example.com", "1234")
         assertEquals(AuthResult.Failure(AuthError.WeakPassword), weakResult)
         assertFalse(fakeRepo.signUpCalled)
 
-        val validResult = useCase("  User@Example.COM ", "ValidPass123!")
+        val invalidName = useCase("student@example.com", "user@example.com", "ValidPass123!")
+        assertEquals(AuthResult.Failure(AuthError.InvalidDisplayName), invalidName)
+        assertFalse(fakeRepo.signUpCalled)
+
+        val validResult = useCase("  Student   Name ", "  User@Example.COM ", "ValidPass123!")
         assertTrue(validResult is AuthResult.Success)
         assertTrue(fakeRepo.signUpCalled)
         assertEquals("user@example.com", fakeRepo.lastEmail)
+        assertEquals("Student Name", fakeRepo.lastDisplayName)
     }
 
     @Test
@@ -97,6 +102,7 @@ private class FakeAuthRepository : AuthRepository {
     var signInCalled = false
     var googleSignInCalled = false
     var lastEmail: String? = null
+    var lastDisplayName: String? = null
     var lastGoogleToken: String? = null
     var lastGoogleNonce: String? = null
 
@@ -110,9 +116,14 @@ private class FakeAuthRepository : AuthRepository {
         expiresAtEpochSeconds = 1_900_000_000L
     )
 
-    override suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState> {
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState> {
         signUpCalled = true
         lastEmail = email
+        lastDisplayName = displayName
         val next = AuthState.AwaitingEmailVerification(email)
         mutableState.value = next
         return AuthResult.Success(next)

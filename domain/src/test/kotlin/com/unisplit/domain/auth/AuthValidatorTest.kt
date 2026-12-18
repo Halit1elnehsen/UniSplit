@@ -6,6 +6,22 @@ import org.junit.Test
 
 class AuthValidatorTest {
     @Test
+    fun `display name is trimmed collapsed and rejects email addresses`() {
+        assertEquals(
+            AuthResult.Success("Student Name"),
+            AuthValidator.validateDisplayName(" Student   Name ")
+        )
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidDisplayName),
+            AuthValidator.validateDisplayName("student@example.com")
+        )
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidDisplayName),
+            AuthValidator.validateDisplayName("A")
+        )
+    }
+
+    @Test
     fun `normalizes and accepts standard email per BR-001 without edu restriction`() {
         val result = AuthValidator.validateEmail("  Student.User+1@Gmail.COM  ")
 

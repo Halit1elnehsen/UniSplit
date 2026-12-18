@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="auth_headline_first">Aynı ev. Daha az hesap.</string>
+    <string name="auth_headline_second">Daha çok hayat.</string>
+    <string name="auth_name_label">Ad Soyad</string>
+    <string name="auth_name_placeholder">Adınızı ve soyadınızı girin</string>
+    <string name="auth_email_placeholder">ornek@universite.edu.tr</string>
+    <string name="auth_password_placeholder">Şifrenizi girin</string>
+    <string name="auth_password_confirm_label">Şifreyi tekrar girin</string>
+    <string name="auth_password_confirm_placeholder">Şifrenizi doğrulayın</string>
+    <string name="auth_switch_to_sign_in_tab">Giriş yap</string>
+    <string name="auth_switch_to_sign_up_tab">Hesap oluştur</string>
+    <string name="auth_password_visibility">Şifreyi göster veya gizle</string>
+    <string name="auth_forgot_password">Şifremi unuttum (yakında)</string>
+    <string name="auth_resend_verification_unavailable">Doğrulama e-postasını yeniden gönder (yakında)</string>
+    <string name="auth_theme_toggle">Tema</string>
+    <string name="auth_theme_light">Açık</string>
+    <string name="auth_theme_dark">Koyu</string>
+    <string name="auth_privacy_footer">E-posta adresiniz diğer ev üyelerine gösterilmez.</string>
+    <string name="auth_error_invalid_name">2–80 karakterlik bir ad girin. E-posta adresi ad olarak kullanılamaz.</string>
+    <string name="auth_error_password_mismatch">Şifreler eşleşmiyor.</string>
     <string name="auth_email_label">E-posta</string>
     <string name="auth_password_label">Şifre</string>
     <string name="auth_sign_in_action">Giriş yap</string>
     <string name="auth_sign_up_action">Kayıt ol</string>
-    <string name="auth_google_action">Google ile giriş henüz kullanılamıyor</string>
+    <string name="auth_google_action">Google ile devam et (yakında)</string>
     <string name="auth_switch_to_sign_up">Hesap oluştur</string>
     <string name="auth_switch_to_sign_in">Giriş ekranına dön</string>
     <string name="auth_verification_required">Lütfen e-posta adresinizi doğrulayın: %1$s</string>

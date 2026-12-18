@@ -151,10 +151,9 @@ private val WarmTypography = androidx.compose.material3.Typography().let { base 
 }
 
 @Composable
-fun UniSplitTheme(content: @Composable () -> Unit) {
-    val isDark = isSystemInDarkTheme()
+fun UniSplitTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isDark) WarmDarkScheme else WarmLightScheme,
+        colorScheme = if (darkTheme) WarmDarkScheme else WarmLightScheme,
         typography = WarmTypography,
         content = content
     )

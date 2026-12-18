@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="auth_headline_first">Same home. Fewer calculations.</string>
+    <string name="auth_headline_second">More life.</string>
+    <string name="auth_name_label">Full name</string>
+    <string name="auth_name_placeholder">Enter your full name</string>
+    <string name="auth_email_placeholder">name@university.edu</string>
+    <string name="auth_password_placeholder">Enter your password</string>
+    <string name="auth_password_confirm_label">Confirm password</string>
+    <string name="auth_password_confirm_placeholder">Re-enter your password</string>
+    <string name="auth_switch_to_sign_in_tab">Sign in</string>
+    <string name="auth_switch_to_sign_up_tab">Create account</string>
+    <string name="auth_password_visibility">Show or hide password</string>
+    <string name="auth_forgot_password">Forgot password? (coming soon)</string>
+    <string name="auth_resend_verification_unavailable">Resend verification email (coming soon)</string>
+    <string name="auth_theme_toggle">Theme</string>
+    <string name="auth_theme_light">Light</string>
+    <string name="auth_theme_dark">Dark</string>
+    <string name="auth_privacy_footer">Your email address is never shown to other household members.</string>
+    <string name="auth_error_invalid_name">Enter a 2–80 character name. An email address cannot be used as a name.</string>
+    <string name="auth_error_password_mismatch">The passwords do not match.</string>
     <string name="auth_email_label">Email</string>
     <string name="auth_password_label">Password</string>
     <string name="auth_sign_in_action">Sign in</string>
     <string name="auth_sign_up_action">Sign up</string>
-    <string name="auth_google_action">Google sign-in is not available yet</string>
+    <string name="auth_google_action">Continue with Google (coming soon)</string>
     <string name="auth_switch_to_sign_up">Create an account</string>
     <string name="auth_switch_to_sign_in">Back to sign in</string>
     <string name="auth_verification_required">Please verify your email address: %1$s</string>

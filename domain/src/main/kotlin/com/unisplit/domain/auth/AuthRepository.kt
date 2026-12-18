@@ -5,7 +5,11 @@ import kotlinx.coroutines.flow.Flow
 interface AuthRepository {
     val authState: Flow<AuthState>
 
-    suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState>
+    suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState>
 
     suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession>
 

@@ -3,15 +3,25 @@ package com.unisplit.domain.auth
 import kotlinx.coroutines.flow.Flow
 
 class SignUpWithEmailUseCase(private val authRepository: AuthRepository) {
-    suspend operator fun invoke(email: String, password: String): AuthResult<AuthState> =
-        when (val emailResult = AuthValidator.validateEmail(email)) {
-            is AuthResult.Failure -> emailResult
-            is AuthResult.Success -> {
-                when (val passwordResult = AuthValidator.validatePassword(password)) {
+    suspend operator fun invoke(
+        displayName: String,
+        email: String,
+        password: String
+    ): AuthResult<AuthState> =
+        when (val nameResult = AuthValidator.validateDisplayName(displayName)) {
+            is AuthResult.Failure -> nameResult
+            is AuthResult.Success -> when (val emailResult = AuthValidator.validateEmail(email)) {
+                is AuthResult.Failure -> emailResult
+                is AuthResult.Success -> when (
+                    val passwordResult = AuthValidator.validatePassword(
+                        password
+                    )
+                ) {
                     is AuthResult.Failure -> passwordResult
                     is AuthResult.Success -> authRepository.signUpWithEmail(
                         email = emailResult.value,
-                        password = passwordResult.value
+                        password = passwordResult.value,
+                        displayName = nameResult.value
                     )
                 }
             }

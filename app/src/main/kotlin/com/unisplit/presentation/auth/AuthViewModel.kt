@@ -27,8 +27,10 @@ enum class AuthFormMode {
 
 data class AuthUiState(
     val mode: AuthFormMode = AuthFormMode.SIGN_IN,
+    val displayName: String = "",
     val email: String = "",
     val password: String = "",
+    val passwordConfirmation: String = "",
     val isLoading: Boolean = false,
     val authState: AuthState = AuthState.Loading,
     val error: AuthError? = null,
@@ -45,6 +47,7 @@ data class AuthUseCases(
 )
 
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class AuthViewModel @Inject constructor(
     private val useCases: AuthUseCases,
     @Named(GOOGLE_SIGN_IN_CONFIGURED_QUALIFIER)
@@ -66,15 +69,25 @@ class AuthViewModel @Inject constructor(
     }
 
     fun onModeChanged(mode: AuthFormMode) {
-        mutableState.update { it.copy(mode = mode, error = null) }
+        mutableState.update {
+            it.copy(mode = mode, passwordConfirmation = "", error = null)
+        }
     }
 
     fun onEmailChanged(email: String) {
         mutableState.update { it.copy(email = email, error = null) }
     }
 
+    fun onDisplayNameChanged(displayName: String) {
+        mutableState.update { it.copy(displayName = displayName, error = null) }
+    }
+
     fun onPasswordChanged(password: String) {
         mutableState.update { it.copy(password = password, error = null) }
+    }
+
+    fun onPasswordConfirmationChanged(password: String) {
+        mutableState.update { it.copy(passwordConfirmation = password, error = null) }
     }
 
     fun clearError() {
@@ -84,12 +97,22 @@ class AuthViewModel @Inject constructor(
     fun submitEmailAuth() {
         val snapshot = mutableState.value
         if (snapshot.isLoading) return
+        if (snapshot.mode == AuthFormMode.SIGN_UP &&
+            snapshot.password != snapshot.passwordConfirmation
+        ) {
+            mutableState.update { it.copy(error = AuthError.PasswordConfirmationMismatch) }
+            return
+        }
 
         mutableState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             when (snapshot.mode) {
                 AuthFormMode.SIGN_IN -> handleSignIn(snapshot.email, snapshot.password)
-                AuthFormMode.SIGN_UP -> handleSignUp(snapshot.email, snapshot.password)
+                AuthFormMode.SIGN_UP -> handleSignUp(
+                    snapshot.displayName,
+                    snapshot.email,
+                    snapshot.password
+                )
             }
         }
     }
@@ -148,8 +171,10 @@ class AuthViewModel @Inject constructor(
                 is AuthResult.Success -> mutableState.update {
                     it.copy(
                         mode = AuthFormMode.SIGN_IN,
+                        displayName = "",
                         email = "",
                         password = "",
+                        passwordConfirmation = "",
                         isLoading = false,
                         error = null,
                         authState = AuthState.Unauthenticated
@@ -178,12 +203,14 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    private suspend fun handleSignUp(email: String, password: String) {
-        when (val result = useCases.signUpWithEmail(email, password)) {
+    private suspend fun handleSignUp(displayName: String, email: String, password: String) {
+        when (val result = useCases.signUpWithEmail(displayName, email, password)) {
             is AuthResult.Success -> mutableState.update {
                 it.copy(
                     isLoading = false,
                     password = "",
+                    passwordConfirmation = "",
+                    displayName = "",
                     error = null,
                     authState = result.value
                 )

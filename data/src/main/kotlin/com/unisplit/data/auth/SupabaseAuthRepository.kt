@@ -31,22 +31,25 @@ class SupabaseAuthRepository(
         }
     }
 
-    override suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState> =
-        executeGuarded {
-            when (val outcome = dataSource.signUpWithEmail(email, password)) {
-                is RemoteAuthSignUpOutcome.ConfirmationRequired -> {
-                    AuthResult.Success(AuthState.AwaitingEmailVerification(outcome.email))
-                }
-                is RemoteAuthSignUpOutcome.Authenticated -> {
-                    if (outcome.session.isAnonymous) {
-                        safeSignOut()
-                        AuthResult.Failure(AuthError.AnonymousSessionRejected)
-                    } else {
-                        AuthResult.Success(AuthState.Authenticated(outcome.session.toDomain()))
-                    }
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState> = executeGuarded {
+        when (val outcome = dataSource.signUpWithEmail(email, password, displayName)) {
+            is RemoteAuthSignUpOutcome.ConfirmationRequired -> {
+                AuthResult.Success(AuthState.AwaitingEmailVerification(outcome.email))
+            }
+            is RemoteAuthSignUpOutcome.Authenticated -> {
+                if (outcome.session.isAnonymous) {
+                    safeSignOut()
+                    AuthResult.Failure(AuthError.AnonymousSessionRejected)
+                } else {
+                    AuthResult.Success(AuthState.Authenticated(outcome.session.toDomain()))
                 }
             }
         }
+    }
 
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> =
         executeGuarded {

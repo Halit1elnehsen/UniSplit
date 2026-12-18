@@ -108,17 +108,40 @@ class AuthViewModelTest {
             advanceUntilIdle()
 
             viewModel.onModeChanged(AuthFormMode.SIGN_UP)
+            viewModel.onDisplayNameChanged("Student Name")
             viewModel.onEmailChanged("newuser@example.com")
             viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.onPasswordConfirmationChanged("ValidPass123!")
             viewModel.submitEmailAuth()
             advanceUntilIdle()
 
             val state = viewModel.state.value
             assertEquals("", state.password)
+            assertEquals("", state.passwordConfirmation)
+            assertEquals("", state.displayName)
             assertEquals(
                 AuthState.AwaitingEmailVerification("newuser@example.com"),
                 state.authState
             )
+        }
+
+    @Test
+    fun `signUp rejects mismatched passwords without calling repository`() =
+        runTest(testDispatcher) {
+            val repo = TestAuthRepository()
+            val viewModel = createViewModel(repo)
+            advanceUntilIdle()
+
+            viewModel.onModeChanged(AuthFormMode.SIGN_UP)
+            viewModel.onDisplayNameChanged("Student Name")
+            viewModel.onEmailChanged("newuser@example.com")
+            viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.onPasswordConfirmationChanged("DifferentPass123!")
+            viewModel.submitEmailAuth()
+            advanceUntilIdle()
+
+            assertEquals(0, repo.signUpCalls)
+            assertEquals(AuthError.PasswordConfirmationMismatch, viewModel.state.value.error)
         }
 
     @Test
@@ -163,6 +186,7 @@ private class TestAuthRepository(
     private val stateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
     override val authState: Flow<AuthState> = stateFlow
     var signInCalls = 0
+    var signUpCalls = 0
 
     private fun sampleSession(email: String) = AuthSession(
         user = AuthUser(
@@ -173,7 +197,12 @@ private class TestAuthRepository(
         expiresAtEpochSeconds = 1_900_000_000L
     )
 
-    override suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState> {
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState> {
+        signUpCalls++
         val next = AuthState.AwaitingEmailVerification(email)
         stateFlow.value = next
         return AuthResult.Success(next)

@@ -95,16 +95,19 @@ class SupabaseAuthRepositoryTest {
             every { dataSource.sessionStatus } returns
                 MutableStateFlow(RemoteSessionStatus.Unauthenticated)
             coEvery {
-                dataSource.signUpWithEmail("student@example.com", "ValidPass123!")
+                dataSource.signUpWithEmail("student@example.com", "ValidPass123!", "Student")
             } returns RemoteAuthSignUpOutcome.ConfirmationRequired("student@example.com")
 
             val repo = SupabaseAuthRepository(validConfig, dataSource)
-            val result = repo.signUpWithEmail("student@example.com", "ValidPass123!")
+            val result = repo.signUpWithEmail("student@example.com", "ValidPass123!", "Student")
 
             assertEquals(
                 AuthResult.Success(AuthState.AwaitingEmailVerification("student@example.com")),
                 result
             )
+            coVerify(exactly = 1) {
+                dataSource.signUpWithEmail("student@example.com", "ValidPass123!", "Student")
+            }
         }
 
     @Test
