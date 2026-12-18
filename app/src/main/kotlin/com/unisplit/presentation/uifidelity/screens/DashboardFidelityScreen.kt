@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,7 +210,9 @@ fun DashboardFidelityScreen(
                                 text = FidelityMoneyFormatter.formatSignedTry(
                                     summary.netBalanceMinor
                                 ),
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    textDirection = TextDirection.Ltr
+                                ),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(14.dp))
@@ -266,7 +269,9 @@ fun DashboardFidelityScreen(
                                     text = summary.monthlyHouseTotalMinor?.let(
                                         FidelityMoneyFormatter::formatTry
                                     ) ?: "—",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        textDirection = TextDirection.Ltr
+                                    ),
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -288,7 +293,9 @@ fun DashboardFidelityScreen(
                                     text = summary.myShareMinor?.let(
                                         FidelityMoneyFormatter::formatTry
                                     ) ?: "—",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        textDirection = TextDirection.Ltr
+                                    ),
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -480,7 +487,9 @@ private fun RecentExpenseRow(expense: FidelityExpenseItemUi, onClick: () -> Unit
         Spacer(Modifier.width(8.dp))
         Text(
             text = FidelityMoneyFormatter.formatTry(expense.amountMinor),
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(
+                textDirection = TextDirection.Ltr
+            ),
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -527,7 +536,9 @@ private fun BalanceMiniCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = amountText,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    textDirection = TextDirection.Ltr
+                ),
                 fontWeight = FontWeight.ExtraBold,
                 color = contentColor
             )

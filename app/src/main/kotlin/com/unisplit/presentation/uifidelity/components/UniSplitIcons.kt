@@ -19,13 +19,15 @@ object UniSplitIcons {
     private fun strokeIcon(
         name: String,
         strokeWidth: Float = 1.9f,
+        autoMirror: Boolean = false,
         block: PathBuilder.() -> Unit
     ): ImageVector = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
-        viewportHeight = 24f
+        viewportHeight = 24f,
+        autoMirror = autoMirror
     ).apply {
         path(
             fill = null,
@@ -171,7 +173,7 @@ object UniSplitIcons {
     }
 
     val ArrowLeft: ImageVector by lazy {
-        strokeIcon("ArrowLeft") {
+        strokeIcon("ArrowLeft", autoMirror = true) {
             moveTo(19f, 12f)
             horizontalLineTo(5f)
             moveTo(12f, 19f)
@@ -181,7 +183,7 @@ object UniSplitIcons {
     }
 
     val ArrowRight: ImageVector by lazy {
-        strokeIcon("ArrowRight") {
+        strokeIcon("ArrowRight", autoMirror = true) {
             moveTo(5f, 12f)
             horizontalLineTo(19f)
             moveTo(12f, 5f)
@@ -191,7 +193,7 @@ object UniSplitIcons {
     }
 
     val ChevronRight: ImageVector by lazy {
-        strokeIcon("ChevronRight") {
+        strokeIcon("ChevronRight", autoMirror = true) {
             moveTo(9f, 18f)
             lineTo(15f, 12f)
             lineTo(9f, 6f)
