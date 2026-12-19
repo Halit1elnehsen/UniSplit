@@ -26,6 +26,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -261,7 +262,8 @@ class UiMotionRegressionTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(cancelLabel))
+        composeRule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText(cancelLabel))
         composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("warm-confirm-dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("warm-confirm-dismiss").performClick()
