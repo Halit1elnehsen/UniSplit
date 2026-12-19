@@ -54,7 +54,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -496,52 +498,57 @@ fun WarmSkeletonDashboard(modifier: Modifier = Modifier) {
 @Composable
 fun WarmToastBanner(toast: FidelityToast?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val ext = LocalUniSplitColors.current
+    var renderedToast by remember { mutableStateOf(toast) }
+    if (toast != null) {
+        renderedToast = toast
+    }
+    LaunchedEffect(toast?.id) {
+        if (toast != null) {
+            delay(TOAST_DURATION_MS)
+            onDismiss()
+        }
+    }
     AnimatedVisibility(
         visible = toast != null,
         enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
         exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 2 },
         modifier = modifier.padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        if (toast != null) {
-            LaunchedEffect(toast.id) {
-                delay(TOAST_DURATION_MS)
-                onDismiss()
-            }
-            val (bg, fg) = when (toast.type) {
-                FidelityToastType.SUCCESS -> ext.success to Color.White
-                FidelityToastType.ERROR -> MaterialTheme.colorScheme.error to Color.White
-                FidelityToastType.WARNING -> ext.warning to Color.White
-                FidelityToastType.INFO -> ext.espressoHero to ext.espressoText
-            }
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = bg,
-                shadowElevation = 6.dp
+        val activeToast = renderedToast ?: return@AnimatedVisibility
+        val (bg, fg) = when (activeToast.type) {
+            FidelityToastType.SUCCESS -> ext.success to Color.White
+            FidelityToastType.ERROR -> MaterialTheme.colorScheme.error to Color.White
+            FidelityToastType.WARNING -> ext.warning to Color.White
+            FidelityToastType.INFO -> ext.espressoHero to ext.espressoText
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = bg,
+            shadowElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
+                Text(
+                    text = activeToast.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = UniSplitIcons.Close,
+                    contentDescription = stringResource(R.string.ui_common_close),
+                    tint = fg.copy(alpha = 0.85f),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = toast.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = fg,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        imageVector = UniSplitIcons.Close,
-                        contentDescription = stringResource(R.string.ui_common_close),
-                        tint = fg.copy(alpha = 0.85f),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .warmSpringClickable(onClick = onDismiss)
-                    )
-                }
+                        .size(16.dp)
+                        .warmSpringClickable(onClick = onDismiss)
+                )
             }
         }
     }

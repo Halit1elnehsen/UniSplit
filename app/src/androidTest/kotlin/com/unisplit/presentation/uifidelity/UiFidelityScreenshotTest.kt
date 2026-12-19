@@ -579,9 +579,9 @@ class UiFidelityScreenshotTest {
         composeRule.onNodeWithText("Saved successfully").assertIsDisplayed()
         saveMediaStorePng("anim-toast-end.png")
 
-        // Toast auto-dismiss exit animation: 3200ms timer triggers exit -> mid (80ms) -> end (dismissed)
+        // Toast auto-dismiss exit animation: 3200ms timer triggers exit -> mid (~80ms) -> end (dismissed)
         saveMediaStorePng("anim-toast-exit-start.png")
-        composeRule.mainClock.advanceTimeBy(2_930L)
+        composeRule.mainClock.advanceTimeBy(2_912L)
         saveMediaStorePng("anim-toast-exit-mid.png")
 
         composeRule.mainClock.advanceTimeBy(250L)
