@@ -5,20 +5,26 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
+import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
@@ -34,6 +40,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+            val brandMotionEnabled = remember {
+                Settings.Global.getFloat(
+                    contentResolver,
+                    Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) > 0f
+            }
+            var showBrandSplash by rememberSaveable {
+                mutableStateOf(brandMotionEnabled)
+            }
             val isDarkTheme = darkThemeOverride ?: isSystemInDarkTheme()
             val authState by authViewModel.state.collectAsState()
             val dashboardState by dashboardViewModel.state.collectAsState()
@@ -104,23 +120,28 @@ class MainActivity : ComponentActivity() {
                 },
                 onLocaleChanged = dashboardViewModel::setLocale
             )
-            when (authState.authState) {
-                is AuthState.Authenticated -> FidelityApplication(
-                    state = dashboardState,
-                    actions = dashboardActions,
-                    isDarkTheme = isDarkTheme,
-                    onToggleTheme = { darkThemeOverride = !isDarkTheme },
-                    onSignOut = authViewModel::signOut
-                )
-                else -> com.unisplit.presentation.designsystem.UniSplitTheme(
-                    darkTheme = isDarkTheme
-                ) {
-                    AuthScreen(
-                        state = authState,
-                        actions = authActions,
+            Box(Modifier.fillMaxSize()) {
+                when (authState.authState) {
+                    is AuthState.Authenticated -> FidelityApplication(
+                        state = dashboardState,
+                        actions = dashboardActions,
                         isDarkTheme = isDarkTheme,
-                        onToggleTheme = { darkThemeOverride = !isDarkTheme }
+                        onToggleTheme = { darkThemeOverride = !isDarkTheme },
+                        onSignOut = authViewModel::signOut
                     )
+                    else -> com.unisplit.presentation.designsystem.UniSplitTheme(
+                        darkTheme = isDarkTheme
+                    ) {
+                        AuthScreen(
+                            state = authState,
+                            actions = authActions,
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = { darkThemeOverride = !isDarkTheme }
+                        )
+                    }
+                }
+                if (showBrandSplash && brandMotionEnabled) {
+                    BrandSplashOverlay(onFinished = { showBrandSplash = false })
                 }
             }
         }

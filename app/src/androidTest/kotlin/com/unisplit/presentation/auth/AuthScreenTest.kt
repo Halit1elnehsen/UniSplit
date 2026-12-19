@@ -2,6 +2,7 @@ package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -54,6 +55,39 @@ class AuthScreenTest {
         compose.onNodeWithTag("auth.hero.image").assertIsDisplayed()
         compose.onNodeWithTag("auth.tab.signIn").assertIsDisplayed()
         compose.onNodeWithTag("auth.tab.signUp").assertIsDisplayed()
+        compose.onNodeWithTag("auth.brand.logo").assertIsDisplayed()
+    }
+
+    @Test
+    fun approvedLogoRemainsVisibleInBothThemesAndRtlSignUp() {
+        val darkTheme = mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                UniSplitTheme(darkTheme = darkTheme.value) {
+                    AuthScreen(
+                        state = AuthUiState(
+                            mode = AuthFormMode.SIGN_UP,
+                            authState = AuthState.Unauthenticated
+                        ),
+                        actions = testActions()
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithTag("auth.brand.logo").assertIsDisplayed()
+        val lightLogo = compose.onNodeWithTag("auth.brand.logo").captureToImage().toPixelMap()
+        assertTrue(lightLogo.containsAmber())
+        assertTrue(lightLogo.containsCream())
+        assertTrue(lightLogo.hasAmberOnRightSide())
+
+        compose.runOnIdle { darkTheme.value = true }
+        compose.waitForIdle()
+        compose.onNodeWithTag("auth.brand.logo").assertIsDisplayed()
+        val darkLogo = compose.onNodeWithTag("auth.brand.logo").captureToImage().toPixelMap()
+        assertTrue(darkLogo.containsAmber())
+        assertTrue(darkLogo.containsCream())
+        assertTrue(darkLogo.hasAmberOnRightSide())
     }
 
     @Test
@@ -421,4 +455,34 @@ class AuthScreenTest {
         onRefreshSession = {},
         onSignOut = {}
     )
+
+    private fun PixelMap.containsAmber(): Boolean = (0 until height).any { y ->
+        (0 until width).any { x ->
+            val pixel = this[x, y]
+            pixel.red > 0.85f && pixel.green in 0.55f..0.75f && pixel.blue < 0.4f
+        }
+    }
+
+    private fun PixelMap.containsCream(): Boolean = (0 until height).any { y ->
+        (0 until width).any { x ->
+            val pixel = this[x, y]
+            pixel.red > 0.9f && pixel.green > 0.9f && pixel.blue > 0.8f
+        }
+    }
+
+    private fun PixelMap.hasAmberOnRightSide(): Boolean {
+        val rightPixels = (width / 2 until width).sumOf { x ->
+            (0 until height).count { y ->
+                val pixel = this[x, y]
+                pixel.red > 0.85f && pixel.green in 0.55f..0.75f && pixel.blue < 0.4f
+            }
+        }
+        val leftPixels = (0 until width / 2).sumOf { x ->
+            (0 until height).count { y ->
+                val pixel = this[x, y]
+                pixel.red > 0.85f && pixel.green in 0.55f..0.75f && pixel.blue < 0.4f
+            }
+        }
+        return rightPixels > leftPixels
+    }
 }
