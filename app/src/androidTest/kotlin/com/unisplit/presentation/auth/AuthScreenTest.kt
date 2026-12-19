@@ -263,6 +263,8 @@ class AuthScreenTest {
         assertTrue(movingBounds.top > initialBounds.top)
 
         compose.mainClock.advanceTimeBy(220L)
+        // Allow the visibility control's own exit fade to finish after the text fade callback.
+        compose.mainClock.advanceTimeBy(180L)
         compose.waitForIdle()
         compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
@@ -271,23 +273,23 @@ class AuthScreenTest {
     @Test
     fun passwordBallsConvergeTowardCenterInRtl() {
         compose.mainClock.autoAdvance = false
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.Unauthenticated,
+                password = "secret"
+            )
+        )
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 UniSplitTheme {
                     AuthScreen(
-                        state = AuthUiState(
-                            authState = AuthState.Unauthenticated,
-                            password = "secret",
-                            isLoading = true,
-                            passwordSuccess = true
-                        ),
+                        state = state.value,
                         actions = testActions()
                     )
                 }
             }
         }
 
-        compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithTag("auth.password", useUnmergedTree = true).performScrollTo()
         val fieldBounds = compose.onNodeWithTag(
             "auth.password.balls",
@@ -300,6 +302,7 @@ class AuthScreenTest {
             ).getBoundsInRoot()
             (bounds.left.value + bounds.right.value) / 2f
         }
+        compose.runOnIdle { state.value = state.value.copy(passwordSuccess = true) }
         compose.mainClock.advanceTimeBy(180L)
         val animatedCenters = (0 until 6).map { index ->
             val bounds = compose.onNodeWithTag(
