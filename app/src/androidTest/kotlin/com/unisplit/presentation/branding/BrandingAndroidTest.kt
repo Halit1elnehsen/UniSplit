@@ -84,8 +84,15 @@ class BrandingAndroidTest {
         }
         compose.mainClock.advanceTimeBy(16)
         compose.onNodeWithTag("branding.splash").assertIsDisplayed()
-        val leftStartBounds = compose.onNodeWithTag("branding.splash.left").getBoundsInRoot()
-        val rightStartBounds = compose.onNodeWithTag("branding.splash.right").getBoundsInRoot()
+        // The clickable splash container merges child semantics; inspect the unmerged tree.
+        val leftStartBounds = compose.onNodeWithTag(
+            "branding.splash.left",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+        val rightStartBounds = compose.onNodeWithTag(
+            "branding.splash.right",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
         val leftStart = leftStartBounds.left +
             (leftStartBounds.right - leftStartBounds.left) / 2f
         val rightStart = rightStartBounds.left +
@@ -93,8 +100,14 @@ class BrandingAndroidTest {
         assertTrue(leftStart < rightStart)
 
         compose.mainClock.advanceTimeBy(400)
-        val leftJoinedBounds = compose.onNodeWithTag("branding.splash.left").getBoundsInRoot()
-        val rightJoinedBounds = compose.onNodeWithTag("branding.splash.right").getBoundsInRoot()
+        val leftJoinedBounds = compose.onNodeWithTag(
+            "branding.splash.left",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+        val rightJoinedBounds = compose.onNodeWithTag(
+            "branding.splash.right",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
         val leftJoined = leftJoinedBounds.left +
             (leftJoinedBounds.right - leftJoinedBounds.left) / 2f
         val rightJoined = rightJoinedBounds.left +
