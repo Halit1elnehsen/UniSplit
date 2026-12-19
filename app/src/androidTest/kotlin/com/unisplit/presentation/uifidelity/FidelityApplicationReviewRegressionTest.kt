@@ -8,8 +8,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -178,9 +180,8 @@ class FidelityApplicationReviewRegressionTest {
         composeRule.onNodeWithText(
             composeRule.activity.getString(R.string.ui_house_join_placeholder)
         ).performTextInput("invalid-token")
-        composeRule.onAllNodesWithText(
-            composeRule.activity.getString(R.string.ui_house_join_submit)
-        )[1].performClick()
+        val joinSubmit = composeRule.activity.getString(R.string.ui_house_join_submit)
+        composeRule.onNode(hasText(joinSubmit) and hasClickAction()).performClick()
 
         composeRule.onNodeWithText(
             composeRule.activity.getString(R.string.ui_house_join_title)
