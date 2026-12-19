@@ -183,9 +183,7 @@ class FidelityApplicationReviewRegressionTest {
         val joinSubmit = composeRule.activity.getString(R.string.ui_house_join_submit)
         composeRule.onAllNodesWithText(joinSubmit).filterToOne(hasClickAction()).performClick()
 
-        composeRule.onNodeWithText(
-            composeRule.activity.getString(R.string.ui_house_join_title)
-        ).assertIsDisplayed()
+        composeRule.onNodeWithText("invalid-token").assertIsDisplayed()
         composeRule.onNodeWithText(
             composeRule.activity.getString(R.string.dashboard_error_network)
         ).assertIsDisplayed()
