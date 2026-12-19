@@ -41,6 +41,7 @@ import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
+import com.unisplit.presentation.uifidelity.model.FidelityCategoryUi
 import com.unisplit.presentation.uifidelity.model.FidelityDashboardSummaryUi
 import com.unisplit.presentation.uifidelity.model.FidelityHouseholdUi
 import com.unisplit.presentation.uifidelity.model.FidelityLanguage
@@ -48,6 +49,8 @@ import com.unisplit.presentation.uifidelity.model.FidelityMemberItem
 import com.unisplit.presentation.uifidelity.model.FidelityMoneyFormatter
 import com.unisplit.presentation.uifidelity.model.FidelityThemeMode
 import com.unisplit.presentation.uifidelity.screens.DashboardFidelityScreen
+import com.unisplit.presentation.uifidelity.screens.ExpenseFormFidelityScreen
+import com.unisplit.presentation.uifidelity.screens.ExpenseFormUiState
 import com.unisplit.presentation.uifidelity.screens.HouseholdManageFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
@@ -197,6 +200,77 @@ class UiMotionRegressionTest {
         composeRule.onNodeWithTag("warm-confirm-dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("warm-confirm-accept").performClick()
         assertTrue(signedOut)
+    }
+
+    @Test
+    fun expenseCancelWarmConfirmDialogWorksInLightTurkish() {
+        verifyExpenseCancelConfirmDialog(
+            languageTag = "tr",
+            darkTheme = false,
+            cancelLabel = "Gideri İptal Et"
+        )
+    }
+
+    @Test
+    fun expenseCancelWarmConfirmDialogWorksInDarkArabicRtl() {
+        verifyExpenseCancelConfirmDialog(
+            languageTag = "ar",
+            darkTheme = true,
+            cancelLabel = "إلغاء المصروف"
+        )
+    }
+
+    private fun verifyExpenseCancelConfirmDialog(
+        languageTag: String,
+        darkTheme: Boolean,
+        cancelLabel: String
+    ) {
+        var cancelled = false
+        val isRtl = languageTag == "ar"
+        composeRule.setContent {
+            WithMotionLocale(languageTag) {
+                UniSplitFidelityTheme(darkTheme = darkTheme, isRtl = isRtl) {
+                    ExpenseFormFidelityScreen(
+                        form = ExpenseFormUiState(
+                            title = if (isRtl) "مشتريات" else "Market",
+                            amountInput = "120.00",
+                            dateIso = "2026-12-19",
+                            payerMemberId = "m1",
+                            categoryId = "c1",
+                            selectedParticipantIds = setOf("m1", "m2"),
+                            isEditing = true
+                        ),
+                        categories = listOf(FidelityCategoryUi("c1", "market", "Market")),
+                        members = listOf(
+                            FidelityMemberItem("m1", "A", true),
+                            FidelityMemberItem("m2", "B", false)
+                        ),
+                        onBack = {},
+                        onTitleChanged = {},
+                        onAmountChanged = {},
+                        onPayerChanged = {},
+                        onCategoryChanged = {},
+                        onSplitModeChanged = {},
+                        onParticipantToggled = {},
+                        onCustomAmountChanged = { _, _ -> },
+                        onEditReasonChanged = {},
+                        onSave = {},
+                        onCancelExpense = { cancelled = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(cancelLabel))
+        composeRule.onNodeWithText(cancelLabel).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("warm-confirm-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("warm-confirm-dismiss").performClick()
+        composeRule.onNodeWithTag("warm-confirm-dialog").assertDoesNotExist()
+        assertEquals(false, cancelled)
+
+        composeRule.onNodeWithText(cancelLabel).performClick()
+        composeRule.onNodeWithTag("warm-confirm-accept").performClick()
+        assertTrue(cancelled)
     }
 
     @Test
