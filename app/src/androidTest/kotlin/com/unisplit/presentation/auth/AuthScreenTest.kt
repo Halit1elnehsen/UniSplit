@@ -1,8 +1,10 @@
 package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -116,10 +118,91 @@ class AuthScreenTest {
         }
         compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
         compose.onNodeWithText("Resend code in 42 s").assertIsDisplayed()
-        compose.onNodeWithText("Verify email").assertIsNotEnabled()
+        compose.onNodeWithText("Verify email").assertIsEnabled()
         compose.onNodeWithTag("auth.otp.input").performTextInput("123456")
         compose.onNodeWithText("Verify email").performClick()
         compose.runOnIdle { assert(verified) }
+    }
+
+    @Test
+    fun passwordEyeIsHiddenUntilInputAndCharactersRenderAsBalls() {
+        val state = mutableStateOf(AuthUiState(authState = AuthState.Unauthenticated))
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(
+                        onPasswordChanged = { password ->
+                            state.value = state.value.copy(password = password, error = null)
+                        }
+                    )
+                )
+            }
+        }
+
+        compose.onNodeWithTag("auth.password.visibility").assertDoesNotExist()
+        compose.onNodeWithTag("auth.password").performTextInput("secret")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("auth.password.visibility").assertIsDisplayed()
+        (0 until 6).forEach { index ->
+            compose.onNodeWithTag("auth.password.ball.$index", useUnmergedTree = true)
+                .assertIsDisplayed()
+        }
+        compose.onNodeWithTag("auth.password.visibility").performClick()
+        compose.onNodeWithText("secret").assertIsDisplayed()
+    }
+
+    @Test
+    fun invalidPasswordDropsBallsThenClearsFieldWhileKeepingErrorMessage() {
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.Unauthenticated,
+                password = "wrong-pass",
+                error = AuthError.InvalidCredentials,
+                passwordErrorSequence = 1
+            )
+        )
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(
+                        onPasswordErrorAnimationComplete = {
+                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
+                        }
+                    )
+                )
+            }
+        }
+
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("auth.password").assertIsDisplayed()
+        compose.onNodeWithTag("auth.password.ball.0", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("auth.password.visibility").assertDoesNotExist()
+        compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+    }
+
+    @Test
+    fun confirmedSignInCanRenderGreenPasswordCheckmark() {
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = AuthUiState(
+                        authState = AuthState.Unauthenticated,
+                        password = "secret",
+                        isLoading = true,
+                        passwordSuccess = true
+                    ),
+                    actions = testActions()
+                )
+            }
+        }
+
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("auth.password.success", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -170,6 +253,8 @@ class AuthScreenTest {
 
     private fun testActions(
         onModeChanged: (AuthUiState) -> Unit = {},
+        onPasswordChanged: (String) -> Unit = {},
+        onPasswordErrorAnimationComplete: () -> Unit = {},
         onOtpChanged: (String) -> Unit = {},
         onVerify: () -> Unit = {}
     ) = AuthScreenActions(
@@ -178,7 +263,8 @@ class AuthScreenTest {
         },
         onDisplayNameChanged = {},
         onEmailChanged = {},
-        onPasswordChanged = {},
+        onPasswordChanged = onPasswordChanged,
+        onPasswordErrorAnimationComplete = onPasswordErrorAnimationComplete,
         onPasswordConfirmationChanged = {},
         onSubmitEmailAuth = {},
         onVerificationCodeChanged = onOtpChanged,
