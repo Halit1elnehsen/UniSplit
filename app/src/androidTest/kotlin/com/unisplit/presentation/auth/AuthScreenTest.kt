@@ -1,24 +1,33 @@
 package com.unisplit.presentation.auth
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.designsystem.UniSplitTheme
 import com.unisplit.saveCiScreenshot
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,6 +161,8 @@ class AuthScreenTest {
         }
         compose.onNodeWithTag("auth.password.visibility").performClick()
         compose.onNodeWithText("secret").assertIsDisplayed()
+        compose.onAllNodesWithText("◎", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("◉", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
@@ -207,6 +218,122 @@ class AuthScreenTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("auth.password.success", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun visiblePasswordFailureMovesTextDownBeforeClearingIt() {
+        compose.mainClock.autoAdvance = false
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.Unauthenticated,
+                password = "wrong-pass"
+            )
+        )
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(
+                        onPasswordErrorAnimationComplete = {
+                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
+                        }
+                    )
+                )
+            }
+        }
+
+        compose.onNodeWithTag("auth.password.visibility").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(16L)
+        val initialBounds = compose.onNodeWithTag("auth.password.visible.text").getBoundsInRoot()
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                error = AuthError.InvalidCredentials,
+                passwordErrorSequence = 1
+            )
+        }
+        compose.mainClock.advanceTimeBy(200L)
+        val movingBounds = compose.onNodeWithTag("auth.password.visible.text").getBoundsInRoot()
+
+        assertTrue(movingBounds.top > initialBounds.top)
+
+        compose.mainClock.advanceTimeBy(220L)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
+        compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+    }
+
+    @Test
+    fun passwordBallsConvergeTowardCenterInRtl() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                UniSplitTheme {
+                    AuthScreen(
+                        state = AuthUiState(
+                            authState = AuthState.Unauthenticated,
+                            password = "secret",
+                            isLoading = true,
+                            passwordSuccess = true
+                        ),
+                        actions = testActions()
+                    )
+                }
+            }
+        }
+
+        compose.mainClock.advanceTimeBy(16L)
+        compose.onNodeWithTag("auth.password.balls").performScrollTo()
+        val fieldBounds = compose.onNodeWithTag("auth.password.balls").getBoundsInRoot()
+        val initialCenters = (0 until 6).map { index ->
+            val bounds = compose.onNodeWithTag(
+                "auth.password.ball.$index",
+                useUnmergedTree = true
+            ).getBoundsInRoot()
+            (bounds.left.value + bounds.right.value) / 2f
+        }
+        compose.mainClock.advanceTimeBy(180L)
+        val animatedCenters = (0 until 6).map { index ->
+            val bounds = compose.onNodeWithTag(
+                "auth.password.ball.$index",
+                useUnmergedTree = true
+            ).getBoundsInRoot()
+            (bounds.left.value + bounds.right.value) / 2f
+        }
+        val fieldCenter = (fieldBounds.left.value + fieldBounds.right.value) / 2f
+
+        assertTrue(
+            initialCenters.indices.all { index ->
+                kotlin.math.abs(animatedCenters[index] - fieldCenter) <
+                    kotlin.math.abs(initialCenters[index] - fieldCenter)
+            }
+        )
+    }
+
+    @Test
+    fun darkThemePasswordBallsHaveReadableContrast() {
+        compose.setContent {
+            UniSplitTheme(darkTheme = true) {
+                AuthScreen(
+                    state = AuthUiState(
+                        authState = AuthState.Unauthenticated,
+                        password = "secret"
+                    ),
+                    actions = testActions()
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val ball = compose.onNodeWithTag(
+            "auth.password.ball.0",
+            useUnmergedTree = true
+        ).captureToImage()
+        val centerPixel = ball.toPixelMap()[ball.width / 2, ball.height / 2]
+        val eye = compose.onNodeWithTag("auth.password.visibility").captureToImage()
+        val eyeCenterPixel = eye.toPixelMap()[eye.width / 2, eye.height / 2]
+
+        assertTrue(centerPixel.luminance() >= 0.3f)
+        assertTrue(eyeCenterPixel.luminance() >= 0.3f)
     }
 
     @Test

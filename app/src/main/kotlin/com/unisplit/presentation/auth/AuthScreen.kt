@@ -22,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,10 +67,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -96,6 +102,20 @@ private val Cream = Color(0xFFFDF7EE)
 private val Amber = Color(0xFFE89B4F)
 private val Terracotta = Color(0xFFB84B1E)
 private val FieldOutline = Color(0xFFDFCBB2)
+
+internal fun authCursorBrush(
+    isPassword: Boolean,
+    hasText: Boolean,
+    passwordVisible: Boolean,
+    passwordSuccess: Boolean,
+    cursorColor: Color
+): Brush {
+    val usesCustomMask = isPassword && hasText && !passwordVisible
+    val isAnimatingSuccess = isPassword && passwordSuccess
+    return SolidColor(
+        if (usesCustomMask || isAnimatingSuccess) Color.Transparent else cursorColor
+    )
+}
 
 @Composable
 fun AuthScreen(
@@ -636,6 +656,7 @@ private fun AuthInputField(
     )
     val showPasswordVisibility =
         isPassword && trailingText != null && value.isNotEmpty() && !state.passwordSuccess
+    val showPlainPassword = isPassword && passwordVisible && !state.passwordSuccess
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -673,14 +694,20 @@ private fun AuthInputField(
                 enabled = enabled,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                visualTransformation = if (isPassword && !passwordVisible) {
+                visualTransformation = if (isPassword && !showPlainPassword) {
                     PasswordVisualTransformation()
                 } else {
                     VisualTransformation.None
                 },
-                cursorBrush = SolidColor(Color.Transparent),
+                cursorBrush = authCursorBrush(
+                    isPassword = isPassword,
+                    hasText = value.isNotEmpty(),
+                    passwordVisible = showPlainPassword,
+                    passwordSuccess = state.passwordSuccess,
+                    cursorColor = MaterialTheme.colorScheme.onSurface
+                ),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = if (isPassword) {
+                    color = if (isPassword && !showPlainPassword) {
                         Color.Transparent
                     } else {
                         MaterialTheme.colorScheme.onSurface
@@ -694,7 +721,7 @@ private fun AuthInputField(
                         PasswordFieldDecoration(
                             field = PasswordFieldData(
                                 value = value,
-                                passwordVisible = passwordVisible && !state.passwordSuccess,
+                                passwordVisible = showPlainPassword,
                                 state = state,
                                 tagPrefix = testTag ?: "auth.password",
                                 placeholder = placeholder
@@ -703,7 +730,7 @@ private fun AuthInputField(
                             onFailureAnimationComplete = actions.onPasswordErrorAnimationComplete
                         )
                     } else {
-                        Box {
+                        Box(Modifier.fillMaxSize()) {
                             if (value.isEmpty()) {
                                 Text(
                                     placeholder,
@@ -722,17 +749,70 @@ private fun AuthInputField(
                     enter = fadeIn(tween(140)) + scaleIn(tween(140)),
                     modifier = Modifier.padding(start = 8.dp)
                 ) {
-                    Text(
-                        text = if (passwordVisible) "◉" else "◎",
-                        color = Color(0xFF806B5B),
+                    Box(
                         modifier = Modifier
+                            .size(28.dp)
                             .testTag("${testTag ?: "auth.password"}.visibility")
                             .clickable { passwordVisible = !passwordVisible }
                             .semantics { contentDescription = trailingText.orEmpty() },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PasswordVisibilityIcon(
+                            isVisible = passwordVisible,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PasswordVisibilityIcon(isVisible: Boolean, tint: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val scale = size.minDimension / 24f
+        val eye = Path().apply {
+            moveTo(2.5f * scale, 12f * scale)
+            cubicTo(5f * scale, 7.5f * scale, 8.3f * scale, 5f * scale, 12f * scale, 5f * scale)
+            cubicTo(
+                15.7f * scale,
+                5f * scale,
+                19f * scale,
+                7.5f * scale,
+                21.5f * scale,
+                12f * scale
+            )
+            cubicTo(
+                19f * scale,
+                16.5f * scale,
+                15.7f * scale,
+                19f * scale,
+                12f * scale,
+                19f * scale
+            )
+            cubicTo(8.3f * scale, 19f * scale, 5f * scale, 16.5f * scale, 2.5f * scale, 12f * scale)
+            close()
+        }
+        drawPath(
+            path = eye,
+            color = tint,
+            style = Stroke(width = 1.8f * scale, cap = StrokeCap.Round)
+        )
+        if (isVisible) {
+            drawCircle(
+                color = tint,
+                radius = 2.3f * scale,
+                center = Offset(12f * scale, 12f * scale)
+            )
+        } else {
+            drawLine(
+                color = tint,
+                start = Offset(4f * scale, 4f * scale),
+                end = Offset(20f * scale, 20f * scale),
+                strokeWidth = 1.8f * scale,
+                cap = StrokeCap.Round
+            )
         }
     }
 }
@@ -774,67 +854,84 @@ private fun PasswordFieldDecoration(
         animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "password-balls-merge"
     )
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val ballColors = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        listOf(
+            MaterialTheme.colorScheme.onSurface,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+    } else {
+        listOf(Color(0xFF6D4C38), Espresso, Color(0xFF1A0F0A))
+    }
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().height(28.dp).testTag("$tagPrefix.balls"),
         contentAlignment = Alignment.CenterStart
     ) {
-        if (value.isEmpty()) {
-            Text(
-                placeholder,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
-            )
-        } else if (passwordVisible && !state.passwordSuccess) {
-            Text(
-                value,
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium
-            )
-        } else {
-            val dotSize = 8.dp
-            val dotGap = 4.dp
-            val fieldWidthPx = constraints.maxWidth.toFloat()
-            val density = LocalDensity.current
-            Row(
-                modifier = Modifier.padding(start = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(dotGap),
-                verticalAlignment = Alignment.CenterVertically
+        if (passwordVisible && !state.passwordSuccess) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = failureProgress.value * 18.dp.toPx()
+                        alpha = 1f - failureProgress.value
+                    }
+                    .testTag("$tagPrefix.visible.text"),
+                contentAlignment = Alignment.CenterStart
             ) {
-                value.forEachIndexed { index, _ ->
-                    val initialCenter = with(density) {
-                        (4.dp + (dotSize + dotGap) * index + dotSize / 2).toPx()
+                innerTextField()
+            }
+        } else {
+            if (value.isEmpty()) {
+                Text(
+                    placeholder,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (value.isNotEmpty()) {
+                val dotSize = 8.dp
+                val dotGap = 4.dp
+                val fieldWidthPx = constraints.maxWidth.toFloat()
+                val density = LocalDensity.current
+                Row(
+                    modifier = Modifier.padding(start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(dotGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    value.forEachIndexed { index, _ ->
+                        val initialCenter = with(density) {
+                            (4.dp + (dotSize + dotGap) * index + dotSize / 2).toPx()
+                        }
+                        val targetX = fieldWidthPx / 2f - initialCenter
+                        val successFade = if (mergeProgress > 0.82f) {
+                            ((1f - mergeProgress) / 0.18f).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                        val pulse = 1f + 0.28f * kotlin.math.sin(mergeProgress * Math.PI).toFloat()
+                        Box(
+                            modifier = Modifier
+                                .size(dotSize)
+                                .graphicsLayer {
+                                    translationX = targetX * mergeProgress * if (isRtl) -1f else 1f
+                                    translationY = failureProgress.value * 18.dp.toPx()
+                                    scaleX = pulse
+                                    scaleY = pulse
+                                    alpha = (1f - failureProgress.value) * successFade
+                                }
+                                .background(
+                                    brush = Brush.radialGradient(
+                                        colors = ballColors
+                                    ),
+                                    shape = CircleShape
+                                )
+                                .testTag("$tagPrefix.ball.$index")
+                        )
                     }
-                    val targetX = fieldWidthPx / 2f - initialCenter
-                    val successFade = if (mergeProgress > 0.82f) {
-                        ((1f - mergeProgress) / 0.18f).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
-                    val pulse = 1f + 0.28f * kotlin.math.sin(mergeProgress * Math.PI).toFloat()
-                    Box(
-                        modifier = Modifier
-                            .size(dotSize)
-                            .graphicsLayer {
-                                translationX = targetX * mergeProgress
-                                translationY = failureProgress.value * 18.dp.toPx()
-                                scaleX = pulse
-                                scaleY = pulse
-                                alpha = (1f - failureProgress.value) * successFade
-                            }
-                            .background(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFF6D4C38),
-                                        Espresso,
-                                        Color(0xFF1A0F0A)
-                                    )
-                                ),
-                                shape = CircleShape
-                            )
-                            .testTag("$tagPrefix.ball.$index")
-                    )
                 }
             }
+            Box(Modifier.fillMaxSize()) { innerTextField() }
         }
         if (state.passwordSuccess) {
             AnimatedVisibility(
@@ -852,7 +949,6 @@ private fun PasswordFieldDecoration(
                 }
             }
         }
-        Box(Modifier.size(1.dp)) { innerTextField() }
     }
 }
 
