@@ -405,16 +405,11 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Amber, shape = CircleShape, modifier = Modifier.size(34.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "US",
-                            color = Espresso,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
+                Image(
+                    painter = painterResource(R.drawable.unisplit_mark_dark),
+                    contentDescription = null,
+                    modifier = Modifier.size(42.dp).testTag("auth.brand.logo")
+                )
                 Spacer(Modifier.width(9.dp))
                 Text(
                     stringResource(R.string.app_name),
