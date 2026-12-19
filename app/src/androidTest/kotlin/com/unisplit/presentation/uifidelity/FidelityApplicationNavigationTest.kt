@@ -54,7 +54,7 @@ class FidelityApplicationNavigationTest {
             composeRule.activity.getString(R.string.ui_house_join_cta)
         ).assertIsDisplayed().performClick()
         composeRule.onNodeWithText(
-            composeRule.activity.getString(R.string.ui_house_join_title)
+            composeRule.activity.getString(R.string.ui_house_join_placeholder)
         ).assertIsDisplayed()
     }
 
