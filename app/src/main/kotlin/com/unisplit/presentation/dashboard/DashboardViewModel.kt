@@ -349,7 +349,7 @@ class DashboardViewModel @Inject constructor(
         }
         mutate {
             when (
-                householdRepository.transferOwnership(
+                val result = householdRepository.transferOwnership(
                     household.householdId,
                     targetMemberId,
                     keyFor("transfer-ownership")
