@@ -219,6 +219,8 @@ fun DashboardFidelityScreen(
                                 amountMinor = summary.netBalanceMinor,
                                 formatter = FidelityMoneyFormatter::formatSignedTry,
                                 style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 30.sp,
+                                    lineHeight = 36.sp,
                                     textDirection = TextDirection.Ltr
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -463,14 +465,22 @@ private fun RecentExpenseRow(expense: FidelityExpenseItemUi, onClick: () -> Unit
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(UniSplitCategoryColors.forCode(expense.categoryCode)),
                 contentAlignment = Alignment.Center
             ) {
+                val badgeLabel = expense.categoryLabel.trim().take(2).let { raw ->
+                    if (raw.length >= 2) {
+                        raw.substring(0, 1).uppercase() + raw.substring(1).lowercase()
+                    } else {
+                        raw.uppercase()
+                    }
+                }
                 Text(
-                    text = expense.categoryLabel.take(2).uppercase(),
+                    text = badgeLabel,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
             }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
@@ -28,6 +31,8 @@ import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
+import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
+import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -51,6 +56,20 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(brandMotionEnabled)
             }
             val isDarkTheme = darkThemeOverride ?: isSystemInDarkTheme()
+            SideEffect {
+                val barColor = if (isDarkTheme) {
+                    DarkWarmScheme.background.toArgb()
+                } else {
+                    LightWarmScheme.background.toArgb()
+                }
+                @Suppress("DEPRECATION")
+                window.statusBarColor = barColor
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = barColor
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDarkTheme
+                controller.isAppearanceLightNavigationBars = !isDarkTheme
+            }
             val authState by authViewModel.state.collectAsState()
             val dashboardState by dashboardViewModel.state.collectAsState()
             LaunchedEffect(authState.authState) {

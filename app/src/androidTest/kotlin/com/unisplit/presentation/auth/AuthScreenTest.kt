@@ -386,6 +386,37 @@ class AuthScreenTest {
     }
 
     @Test
+    fun heroHeaderBackgroundAdaptsBetweenLightAndDarkThemes() {
+        val darkTheme = mutableStateOf(false)
+        compose.setContent {
+            UniSplitTheme(darkTheme = darkTheme.value) {
+                AuthScreen(
+                    state = AuthUiState(authState = AuthState.Unauthenticated),
+                    actions = testActions(),
+                    isDarkTheme = darkTheme.value
+                )
+            }
+        }
+        compose.waitForIdle()
+        val lightHeader = compose.onNodeWithTag("auth.hero.header").captureToImage().toPixelMap()
+        val lightCornerLuma = lightHeader[4, 4].luminance()
+
+        compose.runOnIdle { darkTheme.value = true }
+        compose.waitForIdle()
+        val darkHeader = compose.onNodeWithTag("auth.hero.header").captureToImage().toPixelMap()
+        val darkCornerLuma = darkHeader[4, 4].luminance()
+
+        assertTrue(
+            "Expected light hero header to be bright, was $lightCornerLuma",
+            lightCornerLuma > 0.7f
+        )
+        assertTrue(
+            "Expected dark hero header to be dark, was $darkCornerLuma",
+            darkCornerLuma < 0.15f
+        )
+    }
+
+    @Test
     fun ciScreenshotsCaptureApprovedAuthScreenInLightAndDarkModes() {
         val darkTheme = androidx.compose.runtime.mutableStateOf(false)
         compose.setContent {

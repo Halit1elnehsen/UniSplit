@@ -13,9 +13,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
@@ -137,17 +139,52 @@ val DarkWarmScheme = darkColorScheme(
     scrim = Color(0xBF0F0906)
 )
 
+@OptIn(ExperimentalTextApi::class)
 val FrauncesFontFamily = FontFamily(
-    Font(R.font.fraunces_variable, FontWeight.SemiBold),
-    Font(R.font.fraunces_variable, FontWeight.Bold)
+    Font(
+        R.font.fraunces_variable,
+        FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        R.font.fraunces_variable,
+        FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
+    ),
+    Font(
+        R.font.fraunces_variable,
+        FontWeight.ExtraBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(800))
+    )
 )
 
+@OptIn(ExperimentalTextApi::class)
 val PlusJakartaFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans_variable, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans_variable, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans_variable, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans_variable, FontWeight.Bold),
-    Font(R.font.plus_jakarta_sans_variable, FontWeight.ExtraBold)
+    Font(
+        R.font.plus_jakarta_sans_variable,
+        FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400))
+    ),
+    Font(
+        R.font.plus_jakarta_sans_variable,
+        FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500))
+    ),
+    Font(
+        R.font.plus_jakarta_sans_variable,
+        FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        R.font.plus_jakarta_sans_variable,
+        FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
+    ),
+    Font(
+        R.font.plus_jakarta_sans_variable,
+        FontWeight.ExtraBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(800))
+    )
 )
 
 val UniSplitFidelityTypography = Typography(
