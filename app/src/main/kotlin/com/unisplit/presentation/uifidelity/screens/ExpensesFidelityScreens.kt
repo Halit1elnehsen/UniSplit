@@ -32,14 +32,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +62,7 @@ import com.unisplit.domain.model.MinorAmount
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
+import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
@@ -885,21 +884,17 @@ fun ExpenseFormFidelityScreen(
     }
 
     if (showCancelConfirm && onCancelExpense != null) {
-        AlertDialog(
-            onDismissRequest = { showCancelConfirm = false },
-            title = { Text(stringResource(R.string.ui_exp_cancel_confirm_title)) },
-            text = { Text(stringResource(R.string.ui_exp_cancel_confirm_desc)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showCancelConfirm = false
-                    onCancelExpense()
-                }) { Text(stringResource(R.string.ui_common_confirm)) }
+        WarmConfirmDialog(
+            title = stringResource(R.string.ui_exp_cancel_confirm_title),
+            description = stringResource(R.string.ui_exp_cancel_confirm_desc),
+            confirmLabel = stringResource(R.string.ui_common_confirm),
+            dismissLabel = stringResource(R.string.ui_common_cancel),
+            onConfirm = {
+                showCancelConfirm = false
+                onCancelExpense()
             },
-            dismissButton = {
-                TextButton(onClick = { showCancelConfirm = false }) {
-                    Text(stringResource(R.string.ui_common_cancel))
-                }
-            }
+            onDismiss = { showCancelConfirm = false },
+            isDestructive = true
         )
     }
 }

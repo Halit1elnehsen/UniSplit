@@ -12,9 +12,12 @@ package com.unisplit.presentation.uifidelity.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -54,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,14 +72,18 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.unisplit.R
 import com.unisplit.presentation.uifidelity.model.FidelityRoute
 import com.unisplit.presentation.uifidelity.model.FidelityToast
@@ -84,7 +92,7 @@ import com.unisplit.presentation.uifidelity.model.UiOverlayState
 import com.unisplit.presentation.uifidelity.theme.LocalUniSplitColors
 import kotlinx.coroutines.delay
 
-private const val SPRING_PRESS_SCALE = 0.96f
+private val WarmEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private const val SCREEN_ENTER_MS = 220
 private const val SCREEN_EXIT_MS = 180
 private const val TOAST_DURATION_MS = 3200L
@@ -92,12 +100,13 @@ private const val TOAST_DURATION_MS = 3200L
 fun Modifier.warmSpringClickable(
     enabled: Boolean = true,
     role: Role? = Role.Button,
+    interactionSource: MutableInteractionSource? = null,
     onClick: () -> Unit
 ): Modifier = composed {
-    val interaction = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) SPRING_PRESS_SCALE else 1f,
+        targetValue = if (pressed && enabled) FidelityMotionMath.SPRING_PRESS_SCALE else 1f,
         animationSpec = spring(
             dampingRatio = 0.55f,
             stiffness = Spring.StiffnessMedium
@@ -124,15 +133,30 @@ fun WarmPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    trailingIcon: ImageVector? = null
+    trailingIcon: ImageVector? = null,
+    containerColorOverride: Color? = null,
+    contentColorOverride: Color? = null
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val arrowShift by animateDpAsState(
+        targetValue = if (pressed && enabled) FidelityMotionMath.ARROW_SHIFT_DP.dp else 0.dp,
+        animationSpec = tween(
+            durationMillis = FidelityMotionMath.ARROW_SHIFT_DURATION_MS,
+            easing = WarmEaseOutCubic
+        ),
+        label = "warm-button-arrow-shift"
+    )
+    val arrowShiftPx = with(LocalDensity.current) { arrowShift.toPx() } *
+        FidelityMotionMath.arrowShiftDirectionSign(isRtl)
     val containerColor = if (enabled) {
-        MaterialTheme.colorScheme.primary
+        containerColorOverride ?: MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.surfaceVariant
     }
     val contentColor = if (enabled) {
-        MaterialTheme.colorScheme.onPrimary
+        contentColorOverride ?: MaterialTheme.colorScheme.onPrimary
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -140,7 +164,11 @@ fun WarmPrimaryButton(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
-            .warmSpringClickable(enabled = enabled, onClick = onClick),
+            .warmSpringClickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(16.dp),
         color = containerColor
     ) {
@@ -164,7 +192,10 @@ fun WarmPrimaryButton(
                     imageVector = trailingIcon,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { translationX = arrowShiftPx }
+                        .testTag("warm-button-trailing-arrow")
                 )
             }
         }
@@ -180,13 +211,31 @@ fun WarmOutlinedButton(
     borderColor: Color = MaterialTheme.colorScheme.outline,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     containerColor: Color = LocalUniSplitColors.current.surfaceFlat,
-    leadingIcon: ImageVector? = null
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val arrowShift by animateDpAsState(
+        targetValue = if (pressed && enabled) FidelityMotionMath.ARROW_SHIFT_DP.dp else 0.dp,
+        animationSpec = tween(
+            durationMillis = FidelityMotionMath.ARROW_SHIFT_DURATION_MS,
+            easing = WarmEaseOutCubic
+        ),
+        label = "warm-outlined-arrow-shift"
+    )
+    val arrowShiftPx = with(LocalDensity.current) { arrowShift.toPx() } *
+        FidelityMotionMath.arrowShiftDirectionSign(isRtl)
     Surface(
         modifier = modifier
             .height(46.dp)
             .clip(RoundedCornerShape(14.dp))
-            .warmSpringClickable(enabled = enabled, onClick = onClick),
+            .warmSpringClickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(14.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor)
@@ -214,6 +263,159 @@ fun WarmOutlinedButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (trailingIcon != null) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .graphicsLayer { translationX = arrowShiftPx }
+                        .testTag("warm-button-trailing-arrow")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WarmAnimatedMinorAmountText(
+    amountMinor: Long?,
+    formatter: (Long) -> String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null
+) {
+    if (amountMinor == null) {
+        Text(
+            text = "—",
+            style = style,
+            fontWeight = fontWeight,
+            color = color,
+            modifier = modifier
+        )
+        return
+    }
+    var previousMinor by remember { mutableLongStateOf(0L) }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(amountMinor) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = FidelityMotionMath.COUNTER_DURATION_MS,
+                easing = WarmEaseOutCubic
+            )
+        )
+        previousMinor = amountMinor
+    }
+    val displayedMinor = FidelityMotionMath.interpolateMinorAmount(
+        startMinor = previousMinor,
+        targetMinor = amountMinor,
+        progress = progress.value
+    )
+    Text(
+        text = formatter(displayedMinor),
+        style = style,
+        fontWeight = fontWeight,
+        color = color,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun WarmConfirmDialog(
+    title: String,
+    description: String,
+    confirmLabel: String,
+    dismissLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    icon: ImageVector = UniSplitIcons.Alert,
+    isDestructive: Boolean = true
+) {
+    val ext = LocalUniSplitColors.current
+    val badgeBg = if (isDestructive) ext.errorBg else ext.warningBg
+    val badgeTint = if (isDestructive) MaterialTheme.colorScheme.error else ext.warning
+    val confirmBg = if (isDestructive) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val confirmFg = if (isDestructive) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("warm-confirm-dialog"),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(badgeBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = badgeTint,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    WarmOutlinedButton(
+                        text = dismissLabel,
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("warm-confirm-dismiss")
+                    )
+                    WarmPrimaryButton(
+                        text = confirmLabel,
+                        onClick = onConfirm,
+                        containerColorOverride = confirmBg,
+                        contentColorOverride = confirmFg,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("warm-confirm-accept")
+                    )
+                }
+            }
         }
     }
 }
