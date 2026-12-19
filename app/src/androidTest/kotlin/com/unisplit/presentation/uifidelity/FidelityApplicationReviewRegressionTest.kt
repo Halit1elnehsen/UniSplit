@@ -1,5 +1,6 @@
 package com.unisplit.presentation.uifidelity
 
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
@@ -8,6 +9,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -113,6 +115,9 @@ class FidelityApplicationReviewRegressionTest {
             FidelityApplication(
                 state = state.value,
                 actions = dashboardActions(
+                    onHouseholdNameChanged = { name ->
+                        state.value = state.value.copy(householdName = name)
+                    },
                     onCreateHousehold = {
                         state.value = state.value.copy(
                             actionError = DashboardLoadError.FORBIDDEN,
@@ -151,6 +156,9 @@ class FidelityApplicationReviewRegressionTest {
             FidelityApplication(
                 state = state.value,
                 actions = dashboardActions(
+                    onInvitationTokenChanged = { token ->
+                        state.value = state.value.copy(invitationToken = token)
+                    },
                     onJoinHousehold = {
                         state.value = state.value.copy(
                             actionError = DashboardLoadError.NETWORK,
@@ -170,9 +178,9 @@ class FidelityApplicationReviewRegressionTest {
         composeRule.onNodeWithText(
             composeRule.activity.getString(R.string.ui_house_join_placeholder)
         ).performTextInput("invalid-token")
-        composeRule.onNodeWithText(
+        composeRule.onAllNodesWithText(
             composeRule.activity.getString(R.string.ui_house_join_submit)
-        ).performClick()
+        )[1].performClick()
 
         composeRule.onNodeWithText(
             composeRule.activity.getString(R.string.ui_house_join_title)
@@ -210,11 +218,11 @@ class FidelityApplicationReviewRegressionTest {
             }
 
             composeRule.onNodeWithText(
-                composeRule.activity.getString(R.string.ui_dash_record_payment)
-            ).performClick()
+                localizedString(R.string.ui_dash_record_payment, "ar")
+            ).performScrollTo().performClick()
             composeRule.onNodeWithText(
-                composeRule.activity.getString(R.string.ui_pay_full)
-            ).performClick()
+                localizedString(R.string.ui_pay_full, "ar")
+            ).performScrollTo().performClick()
 
             composeRule.onNodeWithText("50.00").assertIsDisplayed()
         } finally {
@@ -245,11 +253,12 @@ class FidelityApplicationReviewRegressionTest {
 
     @Test
     fun authenticatedFidelityFlowRendersApprovedLightAndDarkPalette() {
+        val darkTheme = mutableStateOf(false)
         composeRule.setContent {
             FidelityApplication(
                 state = DashboardUiState(userId = "test-user"),
                 actions = dashboardActions(),
-                isDarkTheme = false,
+                isDarkTheme = darkTheme.value,
                 onToggleTheme = {},
                 onSignOut = {}
             )
@@ -258,15 +267,7 @@ class FidelityApplicationReviewRegressionTest {
         val lightPixel = composeRule.onRoot().captureToImage().asAndroidBitmap().getPixel(0, 0)
         assertEquals(Color(0xFFFDF7EE).toArgb(), lightPixel)
 
-        composeRule.setContent {
-            FidelityApplication(
-                state = DashboardUiState(userId = "test-user"),
-                actions = dashboardActions(),
-                isDarkTheme = true,
-                onToggleTheme = {},
-                onSignOut = {}
-            )
-        }
+        composeRule.runOnIdle { darkTheme.value = true }
         composeRule.waitForIdle()
         val darkPixel = composeRule.onRoot().captureToImage().asAndroidBitmap().getPixel(0, 0)
         assertEquals(Color(0xFF231711).toArgb(), darkPixel)
@@ -301,6 +302,8 @@ class FidelityApplicationReviewRegressionTest {
     )
 
     private fun dashboardActions(
+        onHouseholdNameChanged: (String) -> Unit = {},
+        onInvitationTokenChanged: (String) -> Unit = {},
         onCreateHousehold: () -> Unit = {},
         onJoinHousehold: () -> Unit = {},
         onCreateExpense: () -> Unit = {},
@@ -311,8 +314,8 @@ class FidelityApplicationReviewRegressionTest {
         onNavigate = {},
         onRefresh = {},
         onFeedbackShown = {},
-        onHouseholdNameChanged = {},
-        onInvitationTokenChanged = {},
+        onHouseholdNameChanged = onHouseholdNameChanged,
+        onInvitationTokenChanged = onInvitationTokenChanged,
         onCreateHousehold = onCreateHousehold,
         onJoinHousehold = onJoinHousehold,
         onExpenseAmountChanged = {},
@@ -331,4 +334,11 @@ class FidelityApplicationReviewRegressionTest {
         onRejectPayment = {},
         onCancelPayment = {}
     )
+
+    private fun localizedString(resourceId: Int, languageCode: String): String {
+        val configuration = Configuration(composeRule.activity.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(languageCode))
+        }
+        return composeRule.activity.createConfigurationContext(configuration).getString(resourceId)
+    }
 }
