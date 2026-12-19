@@ -23,10 +23,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -189,6 +192,7 @@ class UiMotionRegressionTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Çıkış Yap"))
         composeRule.onNodeWithText("Çıkış Yap").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("warm-confirm-dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("warm-confirm-accept").performClick()
