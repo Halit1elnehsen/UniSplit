@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
                 onDisplayNameChanged = authViewModel::onDisplayNameChanged,
                 onEmailChanged = authViewModel::onEmailChanged,
                 onPasswordChanged = authViewModel::onPasswordChanged,
+                onPasswordErrorAnimationComplete = authViewModel::onPasswordErrorAnimationComplete,
                 onPasswordConfirmationChanged = authViewModel::onPasswordConfirmationChanged,
                 onSubmitEmailAuth = authViewModel::submitEmailAuth,
                 onVerificationCodeChanged = authViewModel::onVerificationCodeChanged,
