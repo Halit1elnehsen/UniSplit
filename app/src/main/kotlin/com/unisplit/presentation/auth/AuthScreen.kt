@@ -162,18 +162,10 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
-                        .padding(top = 18.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(top = 14.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AuthFormContent(state, actions, resolvedDarkTheme)
-                    state.error?.let { error ->
-                        Text(
-                            text = stringResource(authErrorMessageRes(error)),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                     PrivacyFooter()
                 }
                 is AuthState.AwaitingEmailVerification -> EmailVerificationContent(
@@ -602,14 +594,14 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 stringResource(R.string.auth_headline_first),
                 color = headlinePrimary,
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 25.sp,
-                lineHeight = 30.sp,
+                fontSize = 24.sp,
+                lineHeight = 29.sp,
                 modifier = Modifier.testTag("auth.headline.first")
             )
             Text(
@@ -617,15 +609,15 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                 color = headlineAccent,
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 25.sp,
-                lineHeight = 30.sp,
+                fontSize = 24.sp,
+                lineHeight = 29.sp,
                 modifier = Modifier.testTag("auth.headline.second")
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp)
+                    .height(140.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .border(1.dp, heroBorder, RoundedCornerShape(18.dp))
             ) {
@@ -651,7 +643,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
 
 @Composable
 private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDarkTheme: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AuthModeTabs(state.mode, actions.onModeChanged, !state.isLoading)
         if (state.mode == AuthFormMode.SIGN_UP) {
             AuthInputField(
@@ -713,7 +705,14 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
                 testTag = "auth.password.confirm"
             )
         }
-        Spacer(Modifier.height(2.dp))
+        state.error?.let { error ->
+            Text(
+                text = stringResource(authErrorMessageRes(error)),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         Button(
             onClick = actions.onSubmitEmailAuth,
             enabled = !state.isLoading,
