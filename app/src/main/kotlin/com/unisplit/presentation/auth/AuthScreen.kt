@@ -743,9 +743,9 @@ private fun AuthInputField(
                     }
                 }
             )
-            if (isPassword && trailingText != null) {
+            if (showPasswordVisibility) {
                 AnimatedVisibility(
-                    visible = showPasswordVisibility,
+                    visible = true,
                     enter = fadeIn(tween(140)) + scaleIn(tween(140)),
                     modifier = Modifier.padding(start = 8.dp)
                 ) {
