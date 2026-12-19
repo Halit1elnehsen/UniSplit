@@ -17,7 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -27,15 +27,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -80,6 +86,7 @@ import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ReportsFidelityScreen
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
 import java.util.Locale
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -94,7 +101,10 @@ class UiFidelityScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun saveMediaStorePng(fileName: String) {
+    private fun saveMediaStorePng(
+        fileName: String,
+        node: SemanticsNodeInteraction = composeRule.onRoot()
+    ): Pair<Int, Int> {
         require(fileName.matches(Regex("[a-z0-9-]+\\.png")))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = context.contentResolver
@@ -110,7 +120,8 @@ class UiFidelityScreenshotTest {
         val uri = checkNotNull(
             resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         )
-        val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        val dimensions = bitmap.width to bitmap.height
         try {
             checkNotNull(resolver.openOutputStream(uri)).use { output ->
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
@@ -123,6 +134,7 @@ class UiFidelityScreenshotTest {
         } finally {
             bitmap.recycle()
         }
+        return dimensions
     }
 
     @Composable
@@ -282,31 +294,61 @@ class UiFidelityScreenshotTest {
             pendingPaymentsCount = 1,
             unreadNotificationsCount = 2
         )
+        var measuredWidthPx = 0
+        var measuredHeightPx = 0
+        var measuredDensity = 0f
         composeRule.setContent {
             WithRealLocale("en") {
-                UniSplitFidelityTheme(darkTheme = false, isRtl = false) {
-                    Box(modifier = Modifier.size(width = 393.dp, height = 852.dp)) {
-                        DashboardFidelityScreen(
-                            householdName = "House 1",
-                            summary = summary,
-                            recentExpenses = listOf(sampleExpense(isArabic = false)),
-                            onOpenHouseholdManage = {},
-                            onOpenNotifications = {},
-                            onOpenDebtsOwe = {},
-                            onOpenDebtsOwed = {},
-                            onOpenRecordPayment = {},
-                            onOpenPayments = {},
-                            onOpenAllExpenses = {},
-                            onOpenExpenseDetail = {},
-                            onOpenAddExpense = {},
-                            onNavigateTab = {}
-                        )
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density = 2f, fontScale = 1f)
+                ) {
+                    UniSplitFidelityTheme(darkTheme = false, isRtl = false) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            val activeDensity = LocalDensity.current.density
+                            Box(
+                                modifier = Modifier
+                                    .requiredSize(width = 393.dp, height = 852.dp)
+                                    .testTag("ref.viewport.393x852")
+                                    .onGloballyPositioned { coords ->
+                                        measuredWidthPx = coords.size.width
+                                        measuredHeightPx = coords.size.height
+                                        measuredDensity = activeDensity
+                                    }
+                            ) {
+                                DashboardFidelityScreen(
+                                    householdName = "House 1",
+                                    summary = summary,
+                                    recentExpenses = listOf(sampleExpense(isArabic = false)),
+                                    onOpenHouseholdManage = {},
+                                    onOpenNotifications = {},
+                                    onOpenDebtsOwe = {},
+                                    onOpenDebtsOwed = {},
+                                    onOpenRecordPayment = {},
+                                    onOpenPayments = {},
+                                    onOpenAllExpenses = {},
+                                    onOpenExpenseDetail = {},
+                                    onOpenAddExpense = {},
+                                    onNavigateTab = {}
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         composeRule.waitForIdle()
-        saveMediaStorePng("dashboard-ref-393x852-light.png")
+        assertEquals(2f, measuredDensity)
+        assertEquals(786, measuredWidthPx)
+        assertEquals(1704, measuredHeightPx)
+        val (pngW, pngH) = saveMediaStorePng(
+            "dashboard-ref-393x852-light.png",
+            composeRule.onNodeWithTag("ref.viewport.393x852")
+        )
+        assertEquals(786, pngW)
+        assertEquals(1704, pngH)
     }
 
     @Test
@@ -537,8 +579,14 @@ class UiFidelityScreenshotTest {
         composeRule.onNodeWithText("Saved successfully").assertIsDisplayed()
         saveMediaStorePng("anim-toast-end.png")
 
-        composeRule.mainClock.advanceTimeBy(3_500L)
+        // Toast auto-dismiss exit animation: 3200ms timer triggers exit -> mid (80ms) -> end (dismissed)
+        saveMediaStorePng("anim-toast-exit-start.png")
+        composeRule.mainClock.advanceTimeBy(2_930L)
+        saveMediaStorePng("anim-toast-exit-mid.png")
+
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.onNodeWithText("Saved successfully").assertDoesNotExist()
+        saveMediaStorePng("anim-toast-exit-end.png")
     }
 
     @Test

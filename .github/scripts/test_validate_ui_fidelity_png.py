@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression unit tests for validate_ui_fidelity_png.py (CRC32, zlib, scanlines, motion)."""
+"""Regression unit tests for validate_ui_fidelity_png.py (CRC32, zlib, unfiltering, motion)."""
 
 from __future__ import annotations
 
@@ -31,9 +31,26 @@ def make_valid_png(
     filter_byte: int = 0,
 ) -> bytes:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    row = bytes([filter_byte]) + bytes([fill_byte]) * (width * 4)
-    raw = row * height
-    compressed = zlib.compress(raw)
+    bpp = 4
+    row_bytes = width * bpp
+    plain_row = bytes([fill_byte]) * row_bytes
+    rows_out = bytearray()
+    prev_row = bytes(row_bytes)
+    for _ in range(height):
+        rows_out.append(filter_byte)
+        if filter_byte == 0:
+            rows_out.extend(plain_row)
+        elif filter_byte == 1:
+            for i in range(row_bytes):
+                left = plain_row[i - bpp] if i >= bpp else 0
+                rows_out.append((plain_row[i] - left) & 0xFF)
+        elif filter_byte == 2:
+            for i in range(row_bytes):
+                rows_out.append((plain_row[i] - prev_row[i]) & 0xFF)
+        else:
+            rows_out.extend(plain_row)
+        prev_row = plain_row
+    compressed = zlib.compress(bytes(rows_out))
     return PNG_SIGNATURE + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", compressed) + _chunk(b"IEND", b"")
 
 
@@ -95,24 +112,54 @@ class ValidateUiFidelityPngTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid screenshot set"):
                 validate_directory(tmp_path, expected=["dashboard-light.png"], check_animations=False)
 
-    def test_animation_sequence_requires_visual_motion(self) -> None:
+    def test_same_image_with_different_png_filters_is_not_motion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            filter_none = tmp_path / "f0.png"
+            filter_sub = tmp_path / "f1.png"
+            filter_up = tmp_path / "f2.png"
+            raw_f0 = make_valid_png(fill_byte=0x55, filter_byte=0)
+            raw_f1 = make_valid_png(fill_byte=0x55, filter_byte=1)
+            raw_f2 = make_valid_png(fill_byte=0x55, filter_byte=2)
+            self.assertNotEqual(raw_f0, raw_f1)
+            self.assertNotEqual(raw_f0, raw_f2)
+            filter_none.write_bytes(raw_f0)
+            filter_sub.write_bytes(raw_f1)
+            filter_up.write_bytes(raw_f2)
+
+            _, _, pix0 = decode_and_validate_png(filter_none)
+            _, _, pix1 = decode_and_validate_png(filter_sub)
+            _, _, pix2 = decode_and_validate_png(filter_up)
+            self.assertEqual(pix0, pix1)
+            self.assertEqual(pix0, pix2)
+            with self.assertRaisesRegex(ValueError, "visually identical"):
+                validate_animation_sequences(
+                    {"f0.png": pix0, "f1.png": pix1, "f2.png": pix2},
+                    (("f0.png", "f1.png", "f2.png"),),
+                )
+
+    def test_animation_sequence_requires_every_keyframe_distinct(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             a = tmp_path / "a.png"
             b = tmp_path / "b.png"
             c = tmp_path / "c.png"
             a.write_bytes(make_valid_png(fill_byte=10))
-            b.write_bytes(make_valid_png(fill_byte=10))
+            b.write_bytes(make_valid_png(fill_byte=50))
             c.write_bytes(make_valid_png(fill_byte=90))
             _, _, dec_a = decode_and_validate_png(a)
             _, _, dec_b = decode_and_validate_png(b)
             _, _, dec_c = decode_and_validate_png(c)
-            with self.assertRaisesRegex(ValueError, "visually identical"):
-                validate_animation_sequences({"a.png": dec_a, "b.png": dec_b}, (("a.png", "b.png"),))
             notes = validate_animation_sequences(
-                {"a.png": dec_a, "c.png": dec_c}, (("a.png", "c.png"),)
+                {"a.png": dec_a, "b.png": dec_b, "c.png": dec_c},
+                (("a.png", "b.png", "c.png"),),
             )
             self.assertEqual(1, len(notes))
+            with self.assertRaisesRegex(ValueError, "visually identical"):
+                validate_animation_sequences(
+                    {"a.png": dec_a, "b.png": dec_a, "c.png": dec_c},
+                    (("a.png", "b.png", "c.png"),),
+                )
 
 
 if __name__ == "__main__":

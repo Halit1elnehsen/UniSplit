@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validates UI Fidelity Compose screenshots with full CRC32, chunk, and zlib pixel decoding."""
+"""Validates UI Fidelity Compose screenshots with full CRC32, zlib decode, and PNG unfiltering."""
 
 from __future__ import annotations
 
@@ -30,6 +30,11 @@ ADAM7_PASSES = (
     (1, 0, 2, 2),
     (0, 1, 1, 2),
 )
+
+# 393x852 dp rendered at explicit Density(2.0f) -> exact 786x1704 px
+EXACT_DIMENSIONS = {
+    "dashboard-ref-393x852-light.png": (786, 1704),
+}
 
 EXPECTED_SCREENSHOTS = (
     "house-none-light.png",
@@ -76,6 +81,9 @@ EXPECTED_SCREENSHOTS = (
     "anim-toast-start.png",
     "anim-toast-mid.png",
     "anim-toast-end.png",
+    "anim-toast-exit-start.png",
+    "anim-toast-exit-mid.png",
+    "anim-toast-exit-end.png",
     "anim-transition-start.png",
     "anim-transition-mid.png",
     "anim-transition-end.png",
@@ -86,6 +94,7 @@ EXPECTED_SCREENSHOTS = (
 ANIMATION_SEQUENCES = (
     ("skeleton-start.png", "skeleton-mid.png", "skeleton-end.png"),
     ("anim-toast-start.png", "anim-toast-mid.png", "anim-toast-end.png"),
+    ("anim-toast-exit-start.png", "anim-toast-exit-mid.png", "anim-toast-exit-end.png"),
     ("anim-transition-start.png", "anim-transition-mid.png", "anim-transition-end.png"),
     ("anim-spring-idle.png", "anim-spring-pressed.png"),
 )
@@ -97,16 +106,80 @@ def _pass_size(full_size: int, start: int, step: int) -> int:
     return (full_size - start + step - 1) // step
 
 
-def _scanline_sizes(width: int, height: int, bits_per_pixel: int, interlace: int) -> list[int]:
+def _pass_layout(width: int, height: int, bits_per_pixel: int, interlace: int) -> list[tuple[int, int]]:
     passes = ((0, 0, 1, 1),) if interlace == 0 else ADAM7_PASSES
-    sizes = []
+    layout: list[tuple[int, int]] = []
     for x_start, y_start, x_step, y_step in passes:
         pass_width = _pass_size(width, x_start, x_step)
         pass_height = _pass_size(height, y_start, y_step)
         if pass_width and pass_height:
             row_bytes = (pass_width * bits_per_pixel + 7) // 8
-            sizes.extend([row_bytes + 1] * pass_height)
-    return sizes
+            layout.append((pass_height, row_bytes))
+    return layout
+
+
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _unfilter_pixels(
+    filtered: bytes,
+    width: int,
+    height: int,
+    bits_per_pixel: int,
+    interlace: int,
+    filename: str,
+) -> bytes:
+    """Reconstructs true unfiltered PNG pixel bytes per RFC 2083 filters 0..4."""
+    bpp = max(1, (bits_per_pixel + 7) // 8)
+    layout = _pass_layout(width, height, bits_per_pixel, interlace)
+    expected_filtered = sum(rows * (row_bytes + 1) for rows, row_bytes in layout)
+    if len(filtered) != expected_filtered:
+        raise ValueError(f"{filename}: invalid PNG image data length")
+
+    reconstructed = bytearray()
+    cursor = 0
+    for rows, row_bytes in layout:
+        prev_row = bytearray(row_bytes)
+        for _ in range(rows):
+            filter_type = filtered[cursor]
+            cursor += 1
+            if filter_type > 4:
+                raise ValueError(f"{filename}: invalid PNG scanline filter")
+            raw_slice = filtered[cursor : cursor + row_bytes]
+            cursor += row_bytes
+            cur_row = bytearray(row_bytes)
+            if filter_type == 0:
+                cur_row[:] = raw_slice
+            elif filter_type == 1:
+                for i in range(row_bytes):
+                    left = cur_row[i - bpp] if i >= bpp else 0
+                    cur_row[i] = (raw_slice[i] + left) & 0xFF
+            elif filter_type == 2:
+                for i in range(row_bytes):
+                    cur_row[i] = (raw_slice[i] + prev_row[i]) & 0xFF
+            elif filter_type == 3:
+                for i in range(row_bytes):
+                    left = cur_row[i - bpp] if i >= bpp else 0
+                    up = prev_row[i]
+                    cur_row[i] = (raw_slice[i] + ((left + up) >> 1)) & 0xFF
+            else:  # filter_type == 4 (Paeth)
+                for i in range(row_bytes):
+                    left = cur_row[i - bpp] if i >= bpp else 0
+                    up = prev_row[i]
+                    up_left = prev_row[i - bpp] if i >= bpp else 0
+                    cur_row[i] = (raw_slice[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+            reconstructed.extend(cur_row)
+            prev_row = cur_row
+    return bytes(reconstructed)
 
 
 def decode_and_validate_png(path: Path) -> tuple[int, int, bytes]:
@@ -202,35 +275,25 @@ def decode_and_validate_png(path: Path) -> tuple[int, int, bytes]:
     assert width is not None and height is not None
     assert bit_depth is not None and color_type is not None and interlace is not None
 
-    scanline_sizes = _scanline_sizes(
-        width,
-        height,
-        CHANNELS_BY_COLOR_TYPE[color_type] * bit_depth,
-        interlace,
-    )
-    expected_decoded_size = sum(scanline_sizes)
+    bits_per_pixel = CHANNELS_BY_COLOR_TYPE[color_type] * bit_depth
+    layout = _pass_layout(width, height, bits_per_pixel, interlace)
+    expected_decoded_size = sum(rows * (row_bytes + 1) for rows, row_bytes in layout)
     if expected_decoded_size > MAX_DECODED_BYTES:
         raise ValueError(f"{path.name}: decoded image exceeds size limit")
 
     try:
         inflater = zlib.decompressobj()
-        decoded = inflater.decompress(b"".join(idat_chunks), MAX_DECODED_BYTES + 1)
-        if len(decoded) > MAX_DECODED_BYTES or inflater.unconsumed_tail:
+        filtered = inflater.decompress(b"".join(idat_chunks), MAX_DECODED_BYTES + 1)
+        if len(filtered) > MAX_DECODED_BYTES or inflater.unconsumed_tail:
             raise ValueError(f"{path.name}: decoded image exceeds size limit")
-        decoded += inflater.flush()
+        filtered += inflater.flush()
     except zlib.error as error:
         raise ValueError(f"{path.name}: invalid PNG image data") from error
     if not inflater.eof or inflater.unused_data or inflater.unconsumed_tail:
         raise ValueError(f"{path.name}: incomplete or trailing PNG image data")
-    if len(decoded) != expected_decoded_size:
-        raise ValueError(f"{path.name}: invalid PNG image data length")
 
-    cursor = 0
-    for row_size in scanline_sizes:
-        if decoded[cursor] > 4:
-            raise ValueError(f"{path.name}: invalid PNG scanline filter")
-        cursor += row_size
-    return width, height, decoded
+    pixels = _unfilter_pixels(filtered, width, height, bits_per_pixel, interlace, path.name)
+    return width, height, pixels
 
 
 def validate_png(path: Path) -> tuple[int, int]:
@@ -239,17 +302,21 @@ def validate_png(path: Path) -> tuple[int, int]:
 
 
 def validate_animation_sequences(
-    decoded_by_name: dict[str, bytes],
+    pixels_by_name: dict[str, bytes],
     sequences: tuple[tuple[str, ...], ...] = ANIMATION_SEQUENCES,
 ) -> list[str]:
     notes: list[str] = []
     for seq in sequences:
-        if not all(name in decoded_by_name for name in seq):
+        if not all(name in pixels_by_name for name in seq):
             continue
-        unique_frames = {decoded_by_name[name] for name in seq}
-        if len(unique_frames) < 2:
-            raise ValueError(f"animation frames are visually identical: {', '.join(seq)}")
-        notes.append(f"verified motion across {' -> '.join(seq)} ({len(unique_frames)}/{len(seq)} distinct frames)")
+        unique_frames = {pixels_by_name[name] for name in seq}
+        if len(unique_frames) < len(seq):
+            raise ValueError(
+                f"animation frames are visually identical ({len(unique_frames)}/{len(seq)} distinct): {', '.join(seq)}"
+            )
+        notes.append(
+            f"verified pixel motion across {' -> '.join(seq)} ({len(unique_frames)}/{len(seq)} distinct frames)"
+        )
     return notes
 
 
@@ -273,14 +340,19 @@ def validate_directory(
         raise ValueError("invalid screenshot set: " + "; ".join(details))
 
     results: list[str] = []
-    decoded_by_name: dict[str, bytes] = {}
+    pixels_by_name: dict[str, bytes] = {}
     for name in expected:
-        width, height, decoded = decode_and_validate_png(directory / name)
-        decoded_by_name[name] = decoded
+        width, height, pixels = decode_and_validate_png(directory / name)
+        if name in EXACT_DIMENSIONS and (width, height) != EXACT_DIMENSIONS[name]:
+            exp_w, exp_h = EXACT_DIMENSIONS[name]
+            raise ValueError(
+                f"{name}: expected exact dimensions {exp_w}x{exp_h}, got {width}x{height}"
+            )
+        pixels_by_name[name] = pixels
         results.append(f"valid PNG: {name} ({width}x{height})")
 
     if check_animations:
-        results.extend(validate_animation_sequences(decoded_by_name))
+        results.extend(validate_animation_sequences(pixels_by_name))
     return results
 
 
