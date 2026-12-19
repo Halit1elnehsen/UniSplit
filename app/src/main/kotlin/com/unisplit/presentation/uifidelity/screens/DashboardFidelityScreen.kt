@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.unisplit.R
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
+import com.unisplit.presentation.uifidelity.components.WarmAnimatedMinorAmountText
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
@@ -213,16 +215,14 @@ fun DashboardFidelityScreen(
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text =
-                                summary.netBalanceMinor?.let(
-                                    FidelityMoneyFormatter::formatSignedTry
-                                )
-                                    ?: "—",
+                            WarmAnimatedMinorAmountText(
+                                amountMinor = summary.netBalanceMinor,
+                                formatter = FidelityMoneyFormatter::formatSignedTry,
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     textDirection = TextDirection.Ltr
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("dashboard-net-balance-amount")
                             )
                             Spacer(Modifier.height(14.dp))
                             Row(
@@ -231,11 +231,8 @@ fun DashboardFidelityScreen(
                             ) {
                                 BalanceMiniCard(
                                     label = stringResource(R.string.ui_dash_total_debt),
-                                    amountText =
-                                    summary.totalDebtMinor?.let(
-                                        FidelityMoneyFormatter::formatTry
-                                    )
-                                        ?: "—",
+                                    amountMinor = summary.totalDebtMinor,
+                                    amountTestTag = "dashboard-total-debt-amount",
                                     arrow = "↗",
                                     backgroundColor = ext.errorBg,
                                     contentColor = MaterialTheme.colorScheme.error,
@@ -244,11 +241,8 @@ fun DashboardFidelityScreen(
                                 )
                                 BalanceMiniCard(
                                     label = stringResource(R.string.ui_dash_total_receivable),
-                                    amountText =
-                                    summary.totalReceivableMinor?.let(
-                                        FidelityMoneyFormatter::formatTry
-                                    )
-                                        ?: "—",
+                                    amountMinor = summary.totalReceivableMinor,
+                                    amountTestTag = "dashboard-total-receivable-amount",
                                     arrow = "↙",
                                     backgroundColor = ext.successBg,
                                     contentColor = ext.success,
@@ -278,15 +272,15 @@ fun DashboardFidelityScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = summary.monthlyHouseTotalMinor?.let(
-                                        FidelityMoneyFormatter::formatTry
-                                    ) ?: "—",
+                                WarmAnimatedMinorAmountText(
+                                    amountMinor = summary.monthlyHouseTotalMinor,
+                                    formatter = FidelityMoneyFormatter::formatTry,
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         textDirection = TextDirection.Ltr
                                     ),
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("dashboard-monthly-total-amount")
                                 )
                             }
                         }
@@ -302,15 +296,15 @@ fun DashboardFidelityScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = summary.myShareMinor?.let(
-                                        FidelityMoneyFormatter::formatTry
-                                    ) ?: "—",
+                                WarmAnimatedMinorAmountText(
+                                    amountMinor = summary.myShareMinor,
+                                    formatter = FidelityMoneyFormatter::formatTry,
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         textDirection = TextDirection.Ltr
                                     ),
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("dashboard-my-share-amount")
                                 )
                             }
                         }
@@ -512,7 +506,8 @@ private fun RecentExpenseRow(expense: FidelityExpenseItemUi, onClick: () -> Unit
 @Composable
 private fun BalanceMiniCard(
     label: String,
-    amountText: String,
+    amountMinor: Long?,
+    amountTestTag: String,
     arrow: String,
     backgroundColor: Color,
     contentColor: Color,
@@ -547,13 +542,15 @@ private fun BalanceMiniCard(
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = amountText,
+            WarmAnimatedMinorAmountText(
+                amountMinor = amountMinor,
+                formatter = FidelityMoneyFormatter::formatTry,
                 style = MaterialTheme.typography.titleMedium.copy(
                     textDirection = TextDirection.Ltr
                 ),
                 fontWeight = FontWeight.ExtraBold,
-                color = contentColor
+                color = contentColor,
+                modifier = Modifier.testTag(amountTestTag)
             )
         }
     }
