@@ -27,6 +27,7 @@ import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.designsystem.UniSplitTheme
 import com.unisplit.saveCiScreenshot
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -263,8 +264,10 @@ class AuthScreenTest {
         assertTrue(movingBounds.top > initialBounds.top)
 
         compose.mainClock.advanceTimeBy(220L)
+        compose.waitForIdle()
+        assertEquals("Failure animation clears the password", "", state.value.password)
         // Allow the visibility control's own exit fade to finish after the text fade callback.
-        compose.mainClock.advanceTimeBy(180L)
+        compose.mainClock.advanceTimeBy(200L)
         compose.waitForIdle()
         compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
