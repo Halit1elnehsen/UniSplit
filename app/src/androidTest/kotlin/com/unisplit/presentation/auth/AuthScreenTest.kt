@@ -244,7 +244,10 @@ class AuthScreenTest {
 
         compose.onNodeWithTag("auth.password.visibility").performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(16L)
-        val initialBounds = compose.onNodeWithTag("auth.password.visible.text").getBoundsInRoot()
+        val initialBounds = compose.onNodeWithTag(
+            "auth.password.visible.text",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
         compose.runOnIdle {
             state.value = state.value.copy(
                 error = AuthError.InvalidCredentials,
@@ -252,7 +255,10 @@ class AuthScreenTest {
             )
         }
         compose.mainClock.advanceTimeBy(200L)
-        val movingBounds = compose.onNodeWithTag("auth.password.visible.text").getBoundsInRoot()
+        val movingBounds = compose.onNodeWithTag(
+            "auth.password.visible.text",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
 
         assertTrue(movingBounds.top > initialBounds.top)
 
@@ -282,8 +288,11 @@ class AuthScreenTest {
         }
 
         compose.mainClock.advanceTimeBy(16L)
-        compose.onNodeWithTag("auth.password.balls").performScrollTo()
-        val fieldBounds = compose.onNodeWithTag("auth.password.balls").getBoundsInRoot()
+        compose.onNodeWithTag("auth.password", useUnmergedTree = true).performScrollTo()
+        val fieldBounds = compose.onNodeWithTag(
+            "auth.password.balls",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
         val initialCenters = (0 until 6).map { index ->
             val bounds = compose.onNodeWithTag(
                 "auth.password.ball.$index",
