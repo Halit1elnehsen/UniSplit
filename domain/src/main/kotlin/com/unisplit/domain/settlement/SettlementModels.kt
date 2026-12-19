@@ -26,7 +26,8 @@ data class SettlementRecord(
     val amount: MinorAmount,
     val status: String,
     val reason: String = "",
-    val reversed: Boolean = false
+    val reversed: Boolean = false,
+    val createdAt: String = ""
 )
 
 data class SettlementCorrectionRecord(

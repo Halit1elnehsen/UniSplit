@@ -26,6 +26,7 @@
     <string name="ui_status_rejected">Reddedildi</string>
     <string name="ui_status_cancelled">İptal Edildi</string>
     <string name="ui_status_reversal">Ters Kayıt</string>
+    <string name="ui_status_unknown">Bilinmeyen durum</string>
     <string name="ui_status_open_period">Açık Dönem</string>
     <string name="ui_status_closed_period">Kapanmış Dönem</string>
 
@@ -76,6 +77,7 @@
     <string name="ui_dash_net_balance">Net Bakiye</string>
     <string name="ui_dash_badge_creditor">Alacaklı</string>
     <string name="ui_dash_badge_debtor">Borçlu</string>
+    <string name="ui_dash_badge_unknown">Bilinmiyor</string>
     <string name="ui_dash_total_debt">Toplam Borcum</string>
     <string name="ui_dash_total_receivable">Toplam Alacağım</string>
     <string name="ui_dash_monthly_house_total">Bu Ay Ev Gideri</string>
@@ -180,4 +182,5 @@
     <string name="ui_profile_signout_title">Oturum kapatılsın mı?</string>
     <string name="ui_profile_signout_body">Ev bilgilerini görmek için istediğin zaman tekrar giriş yapabilirsin.</string>
     <string name="ui_profile_delete_disabled">Hesabımı Sil (Yakında)</string>
+    <string name="ui_feature_not_available">Bu özellik henüz kullanılamıyor.</string>
 </resources>

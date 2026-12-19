@@ -105,7 +105,7 @@ data class FidelityDebtPairUi(
     val otherName: String,
     val iOwe: Boolean,
     val totalAmountMinor: Long,
-    val rolloverMinor: Long,
+    val rolloverMinor: Long?,
     val pendingReservedMinor: Long,
     val payableMinor: Long,
     val note: String
@@ -116,7 +116,8 @@ enum class FidelitySettlementStatus {
     CONFIRMED,
     REJECTED,
     CANCELLED,
-    REVERSAL
+    REVERSAL,
+    UNKNOWN
 }
 
 data class FidelitySettlementUi(
@@ -184,11 +185,11 @@ data class FidelityNotificationUi(
 
 data class FidelityDashboardSummaryUi(
     val currentUserDisplayName: String,
-    val netBalanceMinor: Long,
-    val totalDebtMinor: Long,
-    val totalReceivableMinor: Long,
+    val netBalanceMinor: Long?,
+    val totalDebtMinor: Long?,
+    val totalReceivableMinor: Long?,
     val monthlyHouseTotalMinor: Long?,
     val myShareMinor: Long?,
     val pendingPaymentsCount: Int,
-    val unreadNotificationsCount: Int
+    val unreadNotificationsCount: Int?
 )

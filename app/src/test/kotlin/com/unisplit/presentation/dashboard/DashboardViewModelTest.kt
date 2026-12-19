@@ -4,6 +4,7 @@ import com.unisplit.domain.balance.BalancePair
 import com.unisplit.domain.balance.BalanceResult
 import com.unisplit.domain.balance.HouseholdBalance
 import com.unisplit.domain.balance.HouseholdBalanceRepository
+import com.unisplit.domain.balance.HouseholdPeriodBalance
 import com.unisplit.domain.balance.MemberBalance
 import com.unisplit.domain.expense.ExpenseCategory
 import com.unisplit.domain.expense.ExpenseError
@@ -14,6 +15,7 @@ import com.unisplit.domain.household.HouseholdMember
 import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.HouseholdResult
 import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
 import com.unisplit.domain.settlement.SettlementError
 import com.unisplit.domain.settlement.SettlementRepository
@@ -42,6 +44,7 @@ class DashboardViewModelTest {
     private val balanceRepository = mockk<HouseholdBalanceRepository>()
     private val expenseRepository = mockk<ExpenseRepository>()
     private val settlementRepository = mockk<SettlementRepository>()
+    private val invitationTokenGenerator = mockk<InvitationTokenGenerator>()
 
     private val household = HouseholdSnapshot(
         householdId = "house-1",
@@ -60,6 +63,15 @@ class DashboardViewModelTest {
         coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
             HouseholdBalance("house-1", emptyList(), emptyList())
         )
+        coEvery { balanceRepository.getPeriodBalances("house-1", any()) } returns
+            BalanceResult.Success(
+                HouseholdPeriodBalance(
+                    "house-1",
+                    com.unisplit.domain.balance.BalancePeriod(2026, 12),
+                    emptyList(),
+                    emptyList()
+                )
+            )
         coEvery { expenseRepository.listHouseholdExpenses("house-1", any(), any()) } returns
             ExpenseResult.Success(emptyList())
         coEvery { expenseRepository.listCategories(any()) } returns ExpenseResult.Success(
@@ -184,7 +196,8 @@ class DashboardViewModelTest {
         householdRepository,
         balanceRepository,
         expenseRepository,
-        settlementRepository
+        settlementRepository,
+        invitationTokenGenerator
     ).also {
         it.start("user-1", "student@example.invalid")
     }

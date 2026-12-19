@@ -29,6 +29,12 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
 
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     defaultConfig {
         applicationId = "com.unisplit"
         minSdk = 26

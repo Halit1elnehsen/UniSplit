@@ -272,7 +272,9 @@ fun DebtDetailFidelityScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = FidelityMoneyFormatter.formatTry(debt.rolloverMinor),
+                            text = debt.rolloverMinor?.let(
+                                FidelityMoneyFormatter::formatTry
+                            ) ?: "—",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )

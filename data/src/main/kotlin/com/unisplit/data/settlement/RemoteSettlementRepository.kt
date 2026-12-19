@@ -156,7 +156,8 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
                 amount = MinorAmount(obj.getValue("amount_minor").jsonPrimitive.long),
                 status = obj.required("status"),
                 reason = obj["reason"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                reversed = obj["reversed"]?.jsonPrimitive?.boolean ?: false
+                reversed = obj["reversed"]?.jsonPrimitive?.boolean ?: false,
+                createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
             )
         }
     }

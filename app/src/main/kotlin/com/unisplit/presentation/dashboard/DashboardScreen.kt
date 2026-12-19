@@ -201,7 +201,13 @@ data class DashboardActions(
     val onRequestPayment: () -> Unit,
     val onConfirmPayment: (String) -> Unit,
     val onRejectPayment: (String) -> Unit,
-    val onCancelPayment: (String) -> Unit
+    val onCancelPayment: (String) -> Unit,
+    val onCreateInvitation: () -> Unit = {},
+    val onTransferOwnership: (String) -> Unit = {},
+    val onLoadExpenseRevisions: (String) -> Unit = {},
+    val onCopyInvitation: (String) -> Unit = {},
+    val onShareInvitation: (String) -> Unit = {},
+    val onLocaleChanged: (String) -> Unit = {}
 )
 
 private val bottomRoutes = setOf(

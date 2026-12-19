@@ -57,6 +57,7 @@ import com.unisplit.presentation.uifidelity.theme.LocalUniSplitColors
 import com.unisplit.presentation.uifidelity.theme.UniSplitCategoryColors
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun DashboardFidelityScreen(
     householdName: String,
     summary: FidelityDashboardSummaryUi,
@@ -73,7 +74,7 @@ fun DashboardFidelityScreen(
     onNavigateTab: (FidelityRoute) -> Unit
 ) {
     val ext = LocalUniSplitColors.current
-    val isNetPositive = summary.netBalanceMinor >= 0L
+    val isNetPositive = summary.netBalanceMinor?.let { it >= 0L }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -136,7 +137,7 @@ fun DashboardFidelityScreen(
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
-                    if (summary.unreadNotificationsCount > 0) {
+                    if ((summary.unreadNotificationsCount ?: 0) > 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -147,7 +148,9 @@ fun DashboardFidelityScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = summary.unreadNotificationsCount.coerceAtMost(9).toString(),
+                                text = summary.unreadNotificationsCount!!.coerceAtMost(
+                                    9
+                                ).toString(),
                                 color = Color.White,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
@@ -181,22 +184,26 @@ fun DashboardFidelityScreen(
                                 )
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isNetPositive) ext.successBg else ext.errorBg
+                                    color = when (isNetPositive) {
+                                        true -> ext.successBg
+                                        false -> ext.errorBg
+                                        null -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
                                 ) {
                                     Text(
                                         text = stringResource(
-                                            if (isNetPositive) {
-                                                R.string.ui_dash_badge_creditor
-                                            } else {
-                                                R.string.ui_dash_badge_debtor
+                                            when (isNetPositive) {
+                                                true -> R.string.ui_dash_badge_creditor
+                                                false -> R.string.ui_dash_badge_debtor
+                                                null -> R.string.ui_dash_badge_unknown
                                             }
                                         ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isNetPositive) {
-                                            ext.success
-                                        } else {
-                                            MaterialTheme.colorScheme.error
+                                        color = when (isNetPositive) {
+                                            true -> ext.success
+                                            false -> MaterialTheme.colorScheme.error
+                                            null -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         modifier = Modifier.padding(
                                             horizontal = 10.dp,
@@ -207,9 +214,11 @@ fun DashboardFidelityScreen(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = FidelityMoneyFormatter.formatSignedTry(
-                                    summary.netBalanceMinor
-                                ),
+                                text =
+                                summary.netBalanceMinor?.let(
+                                    FidelityMoneyFormatter::formatSignedTry
+                                )
+                                    ?: "—",
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     textDirection = TextDirection.Ltr
                                 ),
@@ -222,9 +231,11 @@ fun DashboardFidelityScreen(
                             ) {
                                 BalanceMiniCard(
                                     label = stringResource(R.string.ui_dash_total_debt),
-                                    amountText = FidelityMoneyFormatter.formatTry(
-                                        summary.totalDebtMinor
-                                    ),
+                                    amountText =
+                                    summary.totalDebtMinor?.let(
+                                        FidelityMoneyFormatter::formatTry
+                                    )
+                                        ?: "—",
                                     arrow = "↗",
                                     backgroundColor = ext.errorBg,
                                     contentColor = MaterialTheme.colorScheme.error,
@@ -233,9 +244,11 @@ fun DashboardFidelityScreen(
                                 )
                                 BalanceMiniCard(
                                     label = stringResource(R.string.ui_dash_total_receivable),
-                                    amountText = FidelityMoneyFormatter.formatTry(
-                                        summary.totalReceivableMinor
-                                    ),
+                                    amountText =
+                                    summary.totalReceivableMinor?.let(
+                                        FidelityMoneyFormatter::formatTry
+                                    )
+                                        ?: "—",
                                     arrow = "↙",
                                     backgroundColor = ext.successBg,
                                     contentColor = ext.success,

@@ -324,7 +324,8 @@ fun HouseholdManageFidelityScreen(
     onCopyInvitation: (String) -> Unit,
     onShareInvitation: (String) -> Unit,
     onTransferOwnership: (String) -> Unit,
-    onLeaveHousehold: () -> Unit
+    onLeaveHousehold: () -> Unit,
+    canLeaveHousehold: Boolean = false
 ) {
     var transferTarget by remember { mutableStateOf<FidelityMemberItem?>(null) }
 
@@ -591,7 +592,7 @@ fun HouseholdManageFidelityScreen(
                 WarmOutlinedButton(
                     text = stringResource(R.string.ui_house_leave),
                     onClick = onLeaveHousehold,
-                    enabled = !isSubmitting,
+                    enabled = !isSubmitting && canLeaveHousehold,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

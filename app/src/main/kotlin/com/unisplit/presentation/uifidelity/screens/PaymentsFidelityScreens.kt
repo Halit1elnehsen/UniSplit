@@ -348,6 +348,7 @@ private fun settlementStatusLabel(status: FidelitySettlementStatus): Int = when 
     FidelitySettlementStatus.REJECTED -> R.string.ui_status_rejected
     FidelitySettlementStatus.CANCELLED -> R.string.ui_status_cancelled
     FidelitySettlementStatus.REVERSAL -> R.string.ui_status_reversal
+    FidelitySettlementStatus.UNKNOWN -> R.string.ui_status_unknown
 }
 
 @Composable

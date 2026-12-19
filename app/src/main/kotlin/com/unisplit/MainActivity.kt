@@ -1,5 +1,9 @@
 package com.unisplit
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,9 +20,8 @@ import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.dashboard.DashboardActions
-import com.unisplit.presentation.dashboard.DashboardScreen
 import com.unisplit.presentation.dashboard.DashboardViewModel
-import com.unisplit.presentation.designsystem.UniSplitTheme
+import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -79,16 +82,39 @@ class MainActivity : ComponentActivity() {
                 onRequestPayment = dashboardViewModel::requestPayment,
                 onConfirmPayment = dashboardViewModel::confirmPayment,
                 onRejectPayment = dashboardViewModel::rejectPayment,
-                onCancelPayment = dashboardViewModel::cancelPayment
-            )
-            UniSplitTheme(darkTheme = isDarkTheme) {
-                when (authState.authState) {
-                    is AuthState.Authenticated -> DashboardScreen(
-                        state = dashboardState,
-                        actions = dashboardActions,
-                        onSignOut = authViewModel::signOut
+                onCancelPayment = dashboardViewModel::cancelPayment,
+                onCreateInvitation = dashboardViewModel::createInvitation,
+                onTransferOwnership = dashboardViewModel::transferOwnership,
+                onLoadExpenseRevisions = dashboardViewModel::loadExpenseRevisions,
+                onCopyInvitation = { code ->
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("UniSplit invite", code))
+                },
+                onShareInvitation = { code ->
+                    startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, code)
+                            },
+                            getString(com.unisplit.R.string.ui_house_share)
+                        )
                     )
-                    else -> AuthScreen(
+                },
+                onLocaleChanged = dashboardViewModel::setLocale
+            )
+            when (authState.authState) {
+                is AuthState.Authenticated -> FidelityApplication(
+                    state = dashboardState,
+                    actions = dashboardActions,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = { darkThemeOverride = !isDarkTheme },
+                    onSignOut = authViewModel::signOut
+                )
+                else -> com.unisplit.presentation.designsystem.UniSplitTheme(
+                    darkTheme = isDarkTheme
+                ) {
+                    AuthScreen(
                         state = authState,
                         actions = authActions,
                         isDarkTheme = isDarkTheme,
