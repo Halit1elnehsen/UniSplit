@@ -44,6 +44,8 @@ data class AuthUiState(
     val resendConfirmationVisible: Boolean = false,
     val verificationErrorSequence: Int = 0,
     val verificationSuccess: Boolean = false,
+    val passwordErrorSequence: Int = 0,
+    val passwordSuccess: Boolean = false,
     val isGoogleSignInConfigured: Boolean = false
 )
 
@@ -73,11 +75,13 @@ class AuthViewModel @Inject constructor(
     private var resendRequestJob: Job? = null
     private var verificationStateGeneration = 0L
     private var verificationInFlight = false
+    private var signInInFlight = false
 
     init {
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
-                if (!(verificationInFlight && nextAuthState is AuthState.Authenticated)) {
+                val authTransitionInFlight = verificationInFlight || signInInFlight
+                if (!(authTransitionInFlight && nextAuthState is AuthState.Authenticated)) {
                     mutableState.update { current -> current.copy(authState = nextAuthState) }
                 }
             }
@@ -99,7 +103,27 @@ class AuthViewModel @Inject constructor(
     }
 
     fun onPasswordChanged(password: String) {
-        mutableState.update { it.copy(password = password, error = null) }
+        mutableState.update {
+            it.copy(
+                password = password,
+                error = null,
+                passwordErrorSequence = 0,
+                passwordSuccess = false
+            )
+        }
+    }
+
+    fun onPasswordErrorAnimationComplete() {
+        mutableState.update { current ->
+            if (
+                current.error == AuthError.InvalidCredentials &&
+                current.passwordErrorSequence > 0
+            ) {
+                current.copy(password = "", passwordErrorSequence = 0)
+            } else {
+                current
+            }
+        }
     }
 
     fun onPasswordConfirmationChanged(password: String) {
@@ -133,37 +157,67 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    @Suppress("ReturnCount")
     fun verifyEmailOtp() {
         val snapshot = mutableState.value
         val waiting = snapshot.authState as? AuthState.AwaitingEmailVerification ?: return
-        if (snapshot.isLoading || snapshot.verificationCode.length != EMAIL_OTP_LENGTH) return
+        if (snapshot.isLoading) return
+        if (snapshot.verificationCode.length != EMAIL_OTP_LENGTH) {
+            mutableState.update {
+                it.copy(
+                    error = AuthError.InvalidVerificationCode,
+                    verificationErrorSequence = it.verificationErrorSequence + 1,
+                    verificationSuccess = false
+                )
+            }
+            return
+        }
         verificationInFlight = true
         mutableState.update { it.copy(isLoading = true, error = null, verificationSuccess = false) }
         viewModelScope.launch {
-            when (val result = useCases.verifyEmailOtp(waiting.email, snapshot.verificationCode)) {
-                is AuthResult.Success -> {
-                    mutableState.update {
-                        it.copy(verificationCode = "", error = null, verificationSuccess = true)
-                    }
-                    delay(VERIFICATION_SUCCESS_ANIMATION_MS)
-                    verificationInFlight = false
-                    mutableState.update {
-                        it.copy(
-                            isLoading = false,
-                            verificationSuccess = false,
-                            authState = AuthState.Authenticated(result.value)
-                        )
+            try {
+                completeEmailOtpVerification(waiting.email, snapshot.verificationCode)
+            } finally {
+                verificationInFlight = false
+                mutableState.update { current ->
+                    if (current.isLoading) {
+                        current.copy(isLoading = false, verificationSuccess = false)
+                    } else {
+                        current
                     }
                 }
-                is AuthResult.Failure -> {
-                    verificationInFlight = false
-                    mutableState.update {
-                        it.copy(
-                            isLoading = false,
-                            error = result.error,
-                            verificationErrorSequence = it.verificationErrorSequence + 1
-                        )
-                    }
+            }
+        }
+    }
+
+    private suspend fun completeEmailOtpVerification(email: String, token: String) {
+        when (val result = useCases.verifyEmailOtp(email, token)) {
+            is AuthResult.Success -> {
+                mutableState.update {
+                    it.copy(verificationCode = "", error = null, verificationSuccess = true)
+                }
+                delay(VERIFICATION_SUCCESS_ANIMATION_MS)
+                mutableState.update {
+                    it.copy(
+                        isLoading = false,
+                        verificationSuccess = false,
+                        authState = AuthState.Authenticated(result.value)
+                    )
+                }
+            }
+            is AuthResult.Failure -> {
+                mutableState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = result.error,
+                        verificationErrorSequence = if (
+                            result.error == AuthError.InvalidVerificationCode
+                        ) {
+                            it.verificationErrorSequence + 1
+                        } else {
+                            it.verificationErrorSequence
+                        }
+                    )
                 }
             }
         }
@@ -250,15 +304,34 @@ class AuthViewModel @Inject constructor(
             return
         }
 
-        mutableState.update { it.copy(isLoading = true, error = null) }
+        if (snapshot.mode == AuthFormMode.SIGN_IN) signInInFlight = true
+        mutableState.update {
+            it.copy(
+                isLoading = true,
+                error = null,
+                passwordErrorSequence = 0,
+                passwordSuccess = false
+            )
+        }
         viewModelScope.launch {
-            when (snapshot.mode) {
-                AuthFormMode.SIGN_IN -> handleSignIn(snapshot.email, snapshot.password)
-                AuthFormMode.SIGN_UP -> handleSignUp(
-                    snapshot.displayName,
-                    snapshot.email,
-                    snapshot.password
-                )
+            try {
+                when (snapshot.mode) {
+                    AuthFormMode.SIGN_IN -> handleSignIn(snapshot.email, snapshot.password)
+                    AuthFormMode.SIGN_UP -> handleSignUp(
+                        snapshot.displayName,
+                        snapshot.email,
+                        snapshot.password
+                    )
+                }
+            } finally {
+                if (snapshot.mode == AuthFormMode.SIGN_IN) signInInFlight = false
+                mutableState.update { current ->
+                    if (current.isLoading) {
+                        current.copy(isLoading = false, passwordSuccess = false)
+                    } else {
+                        current
+                    }
+                }
             }
         }
     }
@@ -342,16 +415,31 @@ class AuthViewModel @Inject constructor(
 
     private suspend fun handleSignIn(email: String, password: String) {
         when (val result = useCases.signInWithEmail(email, password)) {
-            is AuthResult.Success -> mutableState.update {
-                it.copy(
-                    isLoading = false,
-                    password = "",
-                    error = null,
-                    authState = AuthState.Authenticated(result.value)
-                )
+            is AuthResult.Success -> {
+                mutableState.update { it.copy(error = null, passwordSuccess = true) }
+                delay(PASSWORD_SUCCESS_ANIMATION_MS)
+                mutableState.update {
+                    it.copy(
+                        isLoading = false,
+                        password = "",
+                        passwordSuccess = false,
+                        error = null,
+                        authState = AuthState.Authenticated(result.value)
+                    )
+                }
             }
-            is AuthResult.Failure -> mutableState.update {
-                it.copy(isLoading = false, error = result.error)
+            is AuthResult.Failure -> {
+                mutableState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = result.error,
+                        passwordErrorSequence = if (result.error == AuthError.InvalidCredentials) {
+                            it.passwordErrorSequence + 1
+                        } else {
+                            it.passwordErrorSequence
+                        }
+                    )
+                }
             }
         }
     }
@@ -386,5 +474,6 @@ class AuthViewModel @Inject constructor(
         private const val RESEND_COOLDOWN_SECONDS = 60
         private const val ONE_SECOND_MS = 1_000L
         private const val VERIFICATION_SUCCESS_ANIMATION_MS = 850L
+        private const val PASSWORD_SUCCESS_ANIMATION_MS = 850L
     }
 }

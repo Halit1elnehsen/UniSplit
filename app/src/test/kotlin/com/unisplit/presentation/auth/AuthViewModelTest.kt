@@ -14,6 +14,7 @@ import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
 import com.unisplit.domain.auth.VerifyEmailOtpUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,22 +67,46 @@ class AuthViewModelTest {
     )
 
     @Test
-    fun `signInWithEmail succeeds and clears password from UI state`() = runTest(testDispatcher) {
-        val repo = TestAuthRepository()
-        val viewModel = createViewModel(repo)
-        advanceUntilIdle()
+    fun `signIn success animation starts after backend success and then authenticates`() =
+        runTest(testDispatcher) {
+            val gate = CompletableDeferred<AuthResult<AuthSession>>()
+            val repo = TestAuthRepository(signInGate = gate)
+            val viewModel = createViewModel(repo)
+            advanceUntilIdle()
 
-        viewModel.onEmailChanged("student@example.com")
-        viewModel.onPasswordChanged("ValidPass123!")
-        viewModel.submitEmailAuth()
-        advanceUntilIdle()
+            viewModel.onEmailChanged("student@example.com")
+            viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.submitEmailAuth()
+            runCurrent()
 
-        val state = viewModel.state.value
-        assertFalse(state.isLoading)
-        assertNull(state.error)
-        assertEquals("", state.password)
-        assertTrue(state.authState is AuthState.Authenticated)
-    }
+            assertFalse(viewModel.state.value.passwordSuccess)
+            assertTrue(viewModel.state.value.isLoading)
+            assertTrue(viewModel.state.value.authState is AuthState.Unauthenticated)
+
+            gate.complete(
+                AuthResult.Success(
+                    AuthSession(
+                        AuthUser("user", "student@example.com", true),
+                        1_900_000_000L
+                    )
+                )
+            )
+            runCurrent()
+
+            assertTrue(viewModel.state.value.passwordSuccess)
+            assertTrue(viewModel.state.value.isLoading)
+            assertTrue(viewModel.state.value.authState is AuthState.Unauthenticated)
+
+            advanceTimeBy(850)
+            runCurrent()
+
+            val state = viewModel.state.value
+            assertFalse(state.isLoading)
+            assertNull(state.error)
+            assertEquals("", state.password)
+            assertFalse(state.passwordSuccess)
+            assertTrue(state.authState is AuthState.Authenticated)
+        }
 
     @Test
     fun `submitEmailAuth blocks double tap while request is in flight`() = runTest(testDispatcher) {
@@ -104,7 +129,86 @@ class AuthViewModelTest {
 
         assertFalse(viewModel.state.value.isLoading)
         assertEquals(AuthError.InvalidCredentials, viewModel.state.value.error)
+        assertEquals(1, viewModel.state.value.passwordErrorSequence)
+        assertEquals("ValidPass123!", viewModel.state.value.password)
+
+        viewModel.onPasswordErrorAnimationComplete()
+
+        assertEquals("", viewModel.state.value.password)
+        assertEquals(0, viewModel.state.value.passwordErrorSequence)
     }
+
+    @Test
+    fun `network sign in failure preserves password and does not mark invalid credentials`() =
+        runTest(testDispatcher) {
+            val repo = TestAuthRepository(
+                signInResult = AuthResult.Failure(AuthError.NetworkUnavailable)
+            )
+            val viewModel = createViewModel(repo)
+            advanceUntilIdle()
+
+            viewModel.onEmailChanged("student@example.com")
+            viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.submitEmailAuth()
+            advanceUntilIdle()
+
+            assertEquals(AuthError.NetworkUnavailable, viewModel.state.value.error)
+            assertEquals("ValidPass123!", viewModel.state.value.password)
+            assertEquals(0, viewModel.state.value.passwordErrorSequence)
+            assertFalse(viewModel.state.value.passwordSuccess)
+        }
+
+    @Test
+    fun `sign in cancellation clears in flight state and allows auth state updates`() =
+        runTest(testDispatcher) {
+            val repo = TestAuthRepository(cancelAt = AuthRequestCancellation.SIGN_IN)
+            val viewModel = createViewModel(repo)
+            advanceUntilIdle()
+
+            viewModel.onEmailChanged("student@example.com")
+            viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.submitEmailAuth()
+            runCurrent()
+
+            assertFalse(viewModel.state.value.isLoading)
+            repo.emitAuthState(
+                AuthState.Authenticated(
+                    AuthSession(AuthUser("user", "student@example.com", true), 1_900_000_000L)
+                )
+            )
+            runCurrent()
+
+            assertTrue(viewModel.state.value.authState is AuthState.Authenticated)
+        }
+
+    @Test
+    fun `OTP verification cancellation clears in flight state and allows auth state updates`() =
+        runTest(testDispatcher) {
+            val repo = TestAuthRepository(cancelAt = AuthRequestCancellation.OTP_VERIFICATION)
+            val viewModel = createViewModel(repo)
+            advanceUntilIdle()
+
+            viewModel.onModeChanged(AuthFormMode.SIGN_UP)
+            viewModel.onEmailChanged("student@example.com")
+            viewModel.onPasswordChanged("ValidPass123!")
+            viewModel.onPasswordConfirmationChanged("ValidPass123!")
+            viewModel.onDisplayNameChanged("Student")
+            viewModel.submitEmailAuth()
+            advanceUntilIdle()
+            viewModel.onVerificationCodeChanged("123456")
+            viewModel.verifyEmailOtp()
+            runCurrent()
+
+            assertFalse(viewModel.state.value.isLoading)
+            repo.emitAuthState(
+                AuthState.Authenticated(
+                    AuthSession(AuthUser("user", "student@example.com", true), 1_900_000_000L)
+                )
+            )
+            runCurrent()
+
+            assertTrue(viewModel.state.value.authState is AuthState.Authenticated)
+        }
 
     @Test
     fun `signUp mode sets awaiting verification state and clears password`() =
@@ -199,6 +303,42 @@ class AuthViewModelTest {
         assertEquals(AuthError.InvalidVerificationCode, viewModel.state.value.error)
         assertEquals(1, viewModel.state.value.verificationErrorSequence)
         assertTrue(viewModel.state.value.authState is AuthState.AwaitingEmailVerification)
+    }
+
+    @Test
+    fun `incomplete OTP reports local error and increments shake sequence without backend call`() =
+        runTest(testDispatcher) {
+            val repo = TestAuthRepository()
+            val viewModel = createViewModel(repo)
+            runCurrent()
+            startSignUp(viewModel)
+            runCurrent()
+
+            viewModel.verifyEmailOtp()
+            runCurrent()
+
+            assertEquals(AuthError.InvalidVerificationCode, viewModel.state.value.error)
+            assertEquals(1, viewModel.state.value.verificationErrorSequence)
+            assertEquals(0, repo.verifyCalls)
+        }
+
+    @Test
+    fun `OTP network failure does not trigger invalid code shake`() = runTest(testDispatcher) {
+        val repo = TestAuthRepository(
+            otpResult = AuthResult.Failure(AuthError.NetworkUnavailable)
+        )
+        val viewModel = createViewModel(repo)
+        runCurrent()
+        startSignUp(viewModel)
+        runCurrent()
+        viewModel.onVerificationCodeChanged("123456")
+
+        viewModel.verifyEmailOtp()
+        runCurrent()
+
+        assertEquals(AuthError.NetworkUnavailable, viewModel.state.value.error)
+        assertEquals(0, viewModel.state.value.verificationErrorSequence)
+        assertEquals("123456", viewModel.state.value.verificationCode)
     }
 
     @Test
@@ -353,8 +493,17 @@ class AuthViewModelTest {
     }
 }
 
+private enum class AuthRequestCancellation {
+    SIGN_IN,
+    OTP_VERIFICATION
+}
+
 private class TestAuthRepository(
     private val signInGate: CompletableDeferred<AuthResult<AuthSession>>? = null,
+    private val cancelAt: AuthRequestCancellation? = null,
+    private val signInResult: AuthResult<AuthSession> = AuthResult.Success(
+        AuthSession(AuthUser("user", "student@example.com", true), 1_900_000_000L)
+    ),
     private val otpResult: AuthResult<AuthSession> = AuthResult.Success(
         AuthSession(AuthUser("user", "newuser@example.com", true), 1_900_000_000L)
     ),
@@ -367,6 +516,10 @@ private class TestAuthRepository(
     var signUpCalls = 0
     var verifyCalls = 0
     var resendCalls = 0
+
+    fun emitAuthState(authState: AuthState) {
+        stateFlow.value = authState
+    }
 
     private fun sampleSession(email: String) = AuthSession(
         user = AuthUser(
@@ -390,16 +543,23 @@ private class TestAuthRepository(
 
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> {
         signInCalls++
+        if (cancelAt == AuthRequestCancellation.SIGN_IN) {
+            throw CancellationException("simulated sign-in cancellation")
+        }
         if (signInGate != null) {
             return signInGate.await()
         }
-        val session = sampleSession(email)
-        stateFlow.value = AuthState.Authenticated(session)
-        return AuthResult.Success(session)
+        if (signInResult is AuthResult.Success) {
+            stateFlow.value = AuthState.Authenticated(signInResult.value)
+        }
+        return signInResult
     }
 
     override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> {
         verifyCalls++
+        if (cancelAt == AuthRequestCancellation.OTP_VERIFICATION) {
+            throw CancellationException("simulated OTP verification cancellation")
+        }
         if (otpResult is AuthResult.Success) {
             stateFlow.value =
                 AuthState.Authenticated(otpResult.value)

@@ -5,6 +5,7 @@ data class AuthScreenActions(
     val onDisplayNameChanged: (String) -> Unit,
     val onEmailChanged: (String) -> Unit,
     val onPasswordChanged: (String) -> Unit,
+    val onPasswordErrorAnimationComplete: () -> Unit,
     val onPasswordConfirmationChanged: (String) -> Unit,
     val onSubmitEmailAuth: () -> Unit,
     val onVerificationCodeChanged: (String) -> Unit,
