@@ -36,7 +36,10 @@ object FidelityMoneyFormatter {
     }
 
     fun parseMinor(raw: String): Long? {
-        val cleaned = raw.trim().replace(" ", "").replace(',', '.')
+        val cleaned = raw.normalizeDigits().trim()
+            .replace(" ", "")
+            .replace('\u066B', '.')
+            .replace(',', '.')
         if (cleaned.isEmpty() || !Regex("^\\d+(\\.\\d{1,2})?$").matches(cleaned)) return null
         return runCatching {
             BigDecimal(cleaned)
@@ -44,5 +47,15 @@ object FidelityMoneyFormatter {
                 .setScale(0, RoundingMode.UNNECESSARY)
                 .longValueExact()
         }.getOrNull()
+    }
+
+    private fun String.normalizeDigits(): String = buildString(length) {
+        for (character in this@normalizeDigits) {
+            when (character) {
+                in '\u0660'..'\u0669' -> append('0' + (character - '\u0660'))
+                in '\u06F0'..'\u06F9' -> append('0' + (character - '\u06F0'))
+                else -> append(character)
+            }
+        }
     }
 }

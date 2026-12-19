@@ -1,5 +1,6 @@
 package com.unisplit.presentation.dashboard
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -26,5 +27,23 @@ class MoneyTextTest {
         assert(formatted.contains("123"))
         assert(formatted.contains("45"))
         assert(formatted.contains("₺"))
+    }
+
+    @Test
+    fun `Arabic digits and decimal separator parse to integer minor units`() {
+        assertEquals(12345L, MoneyText.parseMinor("١٢٣٫٤٥"))
+        assertEquals(12345L, MoneyText.parseMinor("۱۲۳,۴۵"))
+    }
+
+    @Test
+    fun `full payment input remains ASCII under Arabic default locale`() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar"))
+            assertEquals("123.45", MoneyText.formatInput(12345L))
+            assertEquals(12345L, MoneyText.parseMinor(MoneyText.formatInput(12345L)))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 }

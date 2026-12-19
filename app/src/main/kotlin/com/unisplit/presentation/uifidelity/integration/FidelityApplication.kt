@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,15 +31,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.dashboard.AppTime
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardFeedback
 import com.unisplit.presentation.dashboard.DashboardLoadError
 import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.dashboard.ExpenseEntryMode
+import com.unisplit.presentation.dashboard.MoneyText
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmSkeletonDashboard
 import com.unisplit.presentation.uifidelity.components.WarmToastBanner
@@ -64,7 +68,6 @@ import com.unisplit.presentation.uifidelity.screens.PaymentsListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ReportsFidelityScreen
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
-import java.time.LocalDate
 import java.util.Locale
 
 @Composable
@@ -142,6 +145,14 @@ fun FidelityApplication(
         }
     }
 
+    LaunchedEffect(state.feedback) {
+        route = when (state.feedback) {
+            DashboardFeedback.EXPENSE_CREATED -> FidelityRoute.EXPENSES.name
+            DashboardFeedback.PAYMENT_REQUESTED -> FidelityRoute.PAYMENTS.name
+            else -> route
+        }
+    }
+
     fun navigate(target: FidelityRoute) {
         route = target.name
     }
@@ -158,7 +169,9 @@ fun FidelityApplication(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (state.isLoading) {
                     WarmSkeletonDashboard()
-                } else if (state.error != null && state.household == null) {
+                } else if (state.error != null && state.household == null &&
+                    currentRoute !in setOf(FidelityRoute.HOUSE_CREATE, FidelityRoute.HOUSE_JOIN)
+                ) {
                     HouseholdLoadError(state.error, actions.onRefresh)
                 } else {
                     when (currentRoute) {
@@ -171,6 +184,9 @@ fun FidelityApplication(
                         FidelityRoute.HOUSE_CREATE -> CreateHouseholdFidelityScreen(
                             householdName = state.householdName,
                             isSubmitting = state.isSubmitting,
+                            errorMessage = state.actionError?.let {
+                                stringResource(it.messageResource())
+                            },
                             onHouseholdNameChanged = actions.onHouseholdNameChanged,
                             onBack = { navigate(FidelityRoute.HOUSE_NONE) },
                             onSubmit = actions.onCreateHousehold
@@ -178,6 +194,9 @@ fun FidelityApplication(
                         FidelityRoute.HOUSE_JOIN -> JoinHouseholdFidelityScreen(
                             invitationToken = state.invitationToken,
                             isSubmitting = state.isSubmitting,
+                            errorMessage = state.actionError?.let {
+                                stringResource(it.messageResource())
+                            },
                             onTokenChanged = actions.onInvitationTokenChanged,
                             onBack = { navigate(FidelityRoute.HOUSE_NONE) },
                             onSubmit = actions.onJoinHousehold
@@ -245,7 +264,7 @@ fun FidelityApplication(
                             form = ExpenseFormUiState(
                                 title = state.expenseDescription,
                                 amountInput = state.expenseAmount,
-                                dateIso = LocalDate.now().toString(),
+                                dateIso = AppTime.today().toString(),
                                 payerMemberId = state.expensePayerMemberId,
                                 categoryId = state.expenseCategoryId,
                                 isEqualSplit = state.expenseMode.name == "EQUAL",
@@ -313,8 +332,8 @@ fun FidelityApplication(
                         FidelityRoute.PAYMENT_FORM -> PaymentFormFidelityScreen(
                             creditors = debts.filter { it.iOwe && it.payableMinor > 0L },
                             selectedCreditorId = state.selectedCreditorMemberId,
-                            isFullPayment =
-                            state.paymentAmount == state.availablePaymentMinor.formatMinorInput(),
+                            isFullPayment = state.paymentAmount ==
+                                MoneyText.formatInput(state.availablePaymentMinor),
                             amountInput = state.paymentAmount,
                             note = state.paymentReason,
                             isSubmitting = state.isSubmitting,
@@ -323,10 +342,10 @@ fun FidelityApplication(
                             onModeChanged = { full ->
                                 if (full) {
                                     actions.onPaymentAmountChanged(
-                                        state.availablePaymentMinor.formatMinorInput()
+                                        MoneyText.formatInput(state.availablePaymentMinor)
                                     )
                                 } else if (state.paymentAmount ==
-                                    state.availablePaymentMinor.formatMinorInput()
+                                    MoneyText.formatInput(state.availablePaymentMinor)
                                 ) {
                                     actions.onPaymentAmountChanged("")
                                 }
@@ -371,7 +390,13 @@ fun FidelityApplication(
                 WarmToastBanner(
                     toast = toast,
                     onDismiss = actions.onFeedbackShown,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = if (currentRoute in fidelityBottomNavRoutes) 80.dp else 0.dp
+                        )
+                        .navigationBarsPadding()
+                        .testTag("fidelity-toast")
                 )
             }
         }
@@ -398,17 +423,11 @@ private fun UnavailableFidelityScreen(onBack: (() -> Unit)? = null) {
 
 @Composable
 private fun HouseholdLoadError(error: DashboardLoadError, onRetry: () -> Unit) {
-    val message = when (error) {
-        DashboardLoadError.NETWORK -> R.string.dashboard_error_network
-        DashboardLoadError.FORBIDDEN -> R.string.dashboard_error_forbidden
-        DashboardLoadError.NOT_CONFIGURED -> R.string.dashboard_error_not_configured
-        DashboardLoadError.GENERAL -> R.string.dashboard_error_general
-    }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text(stringResource(message), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(error.messageResource()), style = MaterialTheme.typography.bodyLarge)
         WarmPrimaryButton(
             text = stringResource(R.string.ui_common_retry),
             onClick = onRetry,
@@ -420,7 +439,20 @@ private fun HouseholdLoadError(error: DashboardLoadError, onRetry: () -> Unit) {
 private fun String.initials(): String = trim().split(Regex("\\s+")).take(2)
     .mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("").ifBlank { "?" }
 
-private fun Long.formatMinorInput(): String = "%d.%02d".format(this / 100, this % 100)
+private fun DashboardLoadError.messageResource(): Int = when (this) {
+    DashboardLoadError.NETWORK -> R.string.dashboard_error_network
+    DashboardLoadError.FORBIDDEN -> R.string.dashboard_error_forbidden
+    DashboardLoadError.NOT_CONFIGURED -> R.string.dashboard_error_not_configured
+    DashboardLoadError.GENERAL -> R.string.dashboard_error_general
+}
+
+private val fidelityBottomNavRoutes = setOf(
+    FidelityRoute.DASHBOARD,
+    FidelityRoute.EXPENSES,
+    FidelityRoute.DEBTS,
+    FidelityRoute.REPORTS,
+    FidelityRoute.PROFILE
+)
 
 private fun shouldShowNoHousehold(state: DashboardUiState, route: FidelityRoute): Boolean {
     if (state.isLoading || state.household != null || state.error != null) return false

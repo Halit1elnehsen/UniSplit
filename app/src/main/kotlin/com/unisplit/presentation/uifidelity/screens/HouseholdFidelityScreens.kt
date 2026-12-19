@@ -146,7 +146,8 @@ fun CreateHouseholdFidelityScreen(
     isSubmitting: Boolean,
     onHouseholdNameChanged: (String) -> Unit,
     onBack: () -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    errorMessage: String? = null
 ) {
     Column(
         modifier = Modifier
@@ -202,6 +203,14 @@ fun CreateHouseholdFidelityScreen(
             shape = RoundedCornerShape(16.dp),
             placeholder = { Text(stringResource(R.string.ui_house_name_placeholder)) }
         )
+        errorMessage?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
         Spacer(Modifier.height(16.dp))
         WarmCardContainer(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -241,7 +250,8 @@ fun JoinHouseholdFidelityScreen(
     isSubmitting: Boolean,
     onTokenChanged: (String) -> Unit,
     onBack: () -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    errorMessage: String? = null
 ) {
     Column(
         modifier = Modifier
@@ -292,6 +302,14 @@ fun JoinHouseholdFidelityScreen(
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
             placeholder = { Text(stringResource(R.string.ui_house_join_placeholder)) }
         )
+        errorMessage?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
         Spacer(Modifier.height(12.dp))
         Surface(
             modifier = Modifier.fillMaxWidth(),

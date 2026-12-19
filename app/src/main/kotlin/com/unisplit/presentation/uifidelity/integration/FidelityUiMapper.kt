@@ -6,6 +6,7 @@ import com.unisplit.domain.balance.HouseholdPeriodBalance
 import com.unisplit.domain.expense.ExpenseRevision
 import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.settlement.SettlementRecord
+import com.unisplit.presentation.dashboard.AppTime
 import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.uifidelity.model.FidelityCategoryUi
 import com.unisplit.presentation.uifidelity.model.FidelityDashboardSummaryUi
@@ -17,7 +18,6 @@ import com.unisplit.presentation.uifidelity.model.FidelityHouseholdUi
 import com.unisplit.presentation.uifidelity.model.FidelityMemberItem
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementStatus
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementUi
-import java.time.ZoneId
 
 internal object FidelityUiMapper {
     fun dashboardSummary(state: DashboardUiState): FidelityDashboardSummaryUi {
@@ -220,7 +220,7 @@ internal object FidelityUiMapper {
     }
 
     private fun currentPeriod(): BalancePeriod {
-        val date = java.time.LocalDate.now(ZoneId.of(EUROPE_ISTANBUL))
+        val date = AppTime.today()
         return BalancePeriod(date.year, date.monthValue)
     }
 
@@ -230,5 +230,4 @@ internal object FidelityUiMapper {
     private const val STATUS_REJECTED = "rejected"
     private const val STATUS_CANCELLED = "cancelled"
     private const val STATUS_REVERSAL = "reversal"
-    private const val EUROPE_ISTANBUL = "Europe/Istanbul"
 }

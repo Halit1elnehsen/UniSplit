@@ -192,6 +192,57 @@ class DashboardViewModelTest {
         coVerify(exactly = 3) { settlementRepository.requestSettlement(any(), any()) }
     }
 
+    @Test
+    fun `ownership transfer preserves network failure instead of reporting forbidden`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.transferOwnership("house-1", "member-b", any())
+            } returns HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.transferOwnership("member-b")
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun `household action failure stays separate from household load error`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.createHousehold("Home", any())
+            } returns HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.navigate(DashboardRoute.CREATE_HOUSEHOLD)
+            viewModel.onHouseholdNameChanged("Home")
+
+            viewModel.createHousehold()
+            advanceUntilIdle()
+
+            assertEquals(DashboardRoute.CREATE_HOUSEHOLD, viewModel.state.value.route)
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals(null, viewModel.state.value.error)
+        }
+
+    @Test
+    fun `ownership transfer preserves forbidden response as authorization error`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.transferOwnership("house-1", "member-b", any())
+            } returns HouseholdResult.Failure(HouseholdError.Forbidden)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.transferOwnership("member-b")
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.FORBIDDEN, viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
         householdRepository,
         balanceRepository,

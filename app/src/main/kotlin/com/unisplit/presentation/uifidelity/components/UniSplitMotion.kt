@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -313,7 +314,9 @@ fun WarmBottomNavBar(activeRoute: FidelityRoute, onSelect: (FidelityRoute) -> Un
         Triple(FidelityRoute.REPORTS, UniSplitIcons.Reports, R.string.ui_nav_reports),
         Triple(FidelityRoute.PROFILE, UniSplitIcons.Profile, R.string.ui_nav_profile)
     )
-    Column(modifier = Modifier.fillMaxWidth().background(ext.navBg)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().background(ext.navBg).testTag("fidelity-bottom-nav")
+    ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
             modifier = Modifier

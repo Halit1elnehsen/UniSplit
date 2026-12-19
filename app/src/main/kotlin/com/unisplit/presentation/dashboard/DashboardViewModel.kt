@@ -31,8 +31,6 @@ import com.unisplit.domain.settlement.SettlementRecord
 import com.unisplit.domain.settlement.SettlementRepository
 import com.unisplit.domain.settlement.SettlementResult
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.async
@@ -100,6 +98,7 @@ data class DashboardUiState(
     val paymentReason: String = "",
     val availablePaymentMinor: Long = 0L,
     val error: DashboardLoadError? = null,
+    val actionError: DashboardLoadError? = null,
     val feedback: DashboardFeedback? = null
 )
 
@@ -221,7 +220,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun navigate(route: DashboardRoute) {
-        mutableState.update { it.copy(route = route, feedback = null) }
+        mutableState.update { it.copy(route = route, actionError = null, feedback = null) }
     }
 
     fun clearFeedback() = mutableState.update { it.copy(feedback = null) }
@@ -242,12 +241,12 @@ class DashboardViewModel @Inject constructor(
 
     fun onHouseholdNameChanged(value: String) {
         if (mutableState.value.householdName != value) operationKeys.remove("create-household")
-        mutableState.update { it.copy(householdName = value) }
+        mutableState.update { it.copy(householdName = value, actionError = null) }
     }
 
     fun onInvitationTokenChanged(value: String) {
         if (mutableState.value.invitationToken != value) operationKeys.remove("join-household")
-        mutableState.update { it.copy(invitationToken = value) }
+        mutableState.update { it.copy(invitationToken = value, actionError = null) }
     }
 
     fun createHousehold() {
@@ -361,7 +360,7 @@ class DashboardViewModel @Inject constructor(
                     mutableState.update { it.copy(feedback = null) }
                     refresh()
                 }
-                is HouseholdResult.Failure -> fail(DashboardLoadError.FORBIDDEN)
+                is HouseholdResult.Failure -> fail(result.error.toLoadError())
             }
         }
     }
@@ -389,7 +388,7 @@ class DashboardViewModel @Inject constructor(
 
     fun onExpenseAmountChanged(value: String) {
         if (mutableState.value.expenseAmount != value) operationKeys.remove("create-expense")
-        mutableState.update { it.copy(expenseAmount = value) }
+        mutableState.update { it.copy(expenseAmount = value, actionError = null) }
     }
     fun onExpenseDescriptionChanged(value: String) {
         if (mutableState.value.expenseDescription != value) operationKeys.remove("create-expense")
@@ -470,7 +469,7 @@ class DashboardViewModel @Inject constructor(
             payerMemberId = snapshot.expensePayerMemberId,
             categoryId = snapshot.expenseCategoryId,
             amount = MinorAmount(amountMinor),
-            expenseDateIso = LocalDate.now(ZoneId.of("Europe/Istanbul")).toString(),
+            expenseDateIso = AppTime.today().toString(),
             splitMode = splitMode,
             participantMemberIds = if (splitMode == SplitMode.EQUAL) ids else emptyList(),
             customSplits = customSplits,
@@ -632,7 +631,9 @@ class DashboardViewModel @Inject constructor(
     private fun mutate(block: suspend () -> Unit) {
         if (mutableState.value.isSubmitting) return
         viewModelScope.launch {
-            mutableState.update { it.copy(isSubmitting = true, feedback = null) }
+            mutableState.update {
+                it.copy(isSubmitting = true, actionError = null, feedback = null)
+            }
             try {
                 block()
             } catch (_: Exception) {
@@ -647,10 +648,10 @@ class DashboardViewModel @Inject constructor(
         UUID.randomUUID().toString()
     }
 
-    private fun fail(error: DashboardLoadError? = null) {
+    private fun fail(error: DashboardLoadError = DashboardLoadError.GENERAL) {
         mutableState.update {
             it.copy(
-                error = error ?: DashboardLoadError.GENERAL,
+                actionError = error,
                 feedback = DashboardFeedback.ACTION_FAILED
             )
         }
@@ -664,35 +665,39 @@ class DashboardViewModel @Inject constructor(
         ?: "tr"
 
     private fun currentPeriod(): BalancePeriod {
-        val today = LocalDate.now(ZoneId.of("Europe/Istanbul"))
+        val today = AppTime.today()
         return BalancePeriod(today.year, today.monthValue)
     }
 
     private fun HouseholdError.toLoadError() = when (this) {
+        HouseholdError.AuthRequired,
+        HouseholdError.Forbidden -> DashboardLoadError.FORBIDDEN
         HouseholdError.NetworkUnavailable -> DashboardLoadError.NETWORK
         HouseholdError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
-        HouseholdError.Forbidden -> DashboardLoadError.FORBIDDEN
         else -> DashboardLoadError.GENERAL
     }
 
     private fun BalanceError.toLoadError() = when (this) {
+        BalanceError.AuthRequired,
+        BalanceError.Forbidden -> DashboardLoadError.FORBIDDEN
         BalanceError.NetworkUnavailable -> DashboardLoadError.NETWORK
         BalanceError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
-        BalanceError.Forbidden -> DashboardLoadError.FORBIDDEN
         else -> DashboardLoadError.GENERAL
     }
 
     private fun ExpenseError.toLoadError() = when (this) {
+        ExpenseError.AuthRequired,
+        ExpenseError.Forbidden -> DashboardLoadError.FORBIDDEN
         ExpenseError.NetworkUnavailable -> DashboardLoadError.NETWORK
         ExpenseError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
-        ExpenseError.Forbidden -> DashboardLoadError.FORBIDDEN
         else -> DashboardLoadError.GENERAL
     }
 
     private fun SettlementError.toLoadError() = when (this) {
+        SettlementError.AuthRequired,
+        SettlementError.Forbidden -> DashboardLoadError.FORBIDDEN
         SettlementError.NetworkUnavailable -> DashboardLoadError.NETWORK
         SettlementError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
-        SettlementError.Forbidden -> DashboardLoadError.FORBIDDEN
         else -> DashboardLoadError.GENERAL
     }
 }
