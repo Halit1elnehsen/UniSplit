@@ -1,12 +1,13 @@
 package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -140,7 +141,7 @@ class AuthScreenTest {
             }
         }
 
-        compose.onNodeWithTag("auth.password.visibility").assertDoesNotExist()
+        compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         compose.onNodeWithTag("auth.password").performTextInput("secret")
         compose.waitForIdle()
 
@@ -179,8 +180,11 @@ class AuthScreenTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("auth.password").assertIsDisplayed()
-        compose.onNodeWithTag("auth.password.ball.0", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("auth.password.visibility").assertDoesNotExist()
+        compose.onAllNodesWithTag(
+            "auth.password.ball.0",
+            useUnmergedTree = true
+        ).assertCountEquals(0)
+        compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
     }
 
