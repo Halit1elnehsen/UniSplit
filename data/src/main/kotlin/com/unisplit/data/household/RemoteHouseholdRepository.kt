@@ -32,6 +32,7 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
         execute("get_my_household", buildJsonObject {}) { data ->
             HouseholdSnapshot(
                 data.required("household_id"),
+                data.required("current_member_id"),
                 data.required("name"),
                 data.getValue("members").jsonArray.map { entry ->
                     val member = entry.jsonObject

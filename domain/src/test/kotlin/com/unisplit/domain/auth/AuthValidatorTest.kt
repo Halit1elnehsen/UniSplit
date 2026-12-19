@@ -6,6 +6,22 @@ import org.junit.Test
 
 class AuthValidatorTest {
     @Test
+    fun `display name is trimmed collapsed and rejects email addresses`() {
+        assertEquals(
+            AuthResult.Success("Student Name"),
+            AuthValidator.validateDisplayName(" Student   Name ")
+        )
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidDisplayName),
+            AuthValidator.validateDisplayName("student@example.com")
+        )
+        assertEquals(
+            AuthResult.Failure(AuthError.InvalidDisplayName),
+            AuthValidator.validateDisplayName("A")
+        )
+    }
+
+    @Test
     fun `normalizes and accepts standard email per BR-001 without edu restriction`() {
         val result = AuthValidator.validateEmail("  Student.User+1@Gmail.COM  ")
 
@@ -56,6 +72,18 @@ class AuthValidatorTest {
             assertTrue(
                 "Expected WeakPassword for length ${input.length}",
                 result == AuthResult.Failure(AuthError.WeakPassword)
+            )
+        }
+    }
+
+    @Test
+    fun `email OTP accepts only six ASCII digits`() {
+        assertEquals(AuthResult.Success("012345"), AuthValidator.validateEmailOtp("012345"))
+        listOf("12345", "1234567", "12a456", "１２３４５６", " 12345", "").forEach { otp ->
+            assertEquals(
+                "Expected invalid verification code for $otp",
+                AuthResult.Failure(AuthError.InvalidVerificationCode),
+                AuthValidator.validateEmailOtp(otp)
             )
         }
     }

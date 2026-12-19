@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path=public,extensions;
-SELECT plan(49);
+SELECT plan(50);
 
 -- Test-only helpers execute the actual RPC as authenticated with synthetic JWT claims.
 CREATE FUNCTION pg_temp.rpc(p_user uuid, p_sql text, p_anonymous boolean DEFAULT false)
@@ -135,6 +135,9 @@ SELECT is(jsonb_array_length(pg_temp.rpc(md5('t05-user-2')::uuid,$$SELECT public
     2,'active member sees active membership list');
 SELECT is(pg_temp.rpc(md5('t05-user-2')::uuid,$$SELECT public.get_my_household()$$)#>>'{data,members,0,role}',
     'owner','current owner appears first');
+SELECT is(pg_temp.rpc(md5('t05-user-2')::uuid,$$SELECT public.get_my_household()$$)#>>'{data,current_member_id}',
+    (SELECT id::text FROM public.household_members WHERE user_id=md5('t05-user-2')::uuid AND left_at IS NULL),
+    'household context exposes only the authenticated caller member id');
 SELECT is(pg_temp.rpc(md5('t05-user-4')::uuid,$$SELECT public.join_household('bad-a','conflict-key')$$)->>'code',
     'INVALID_INVITATION','invalid token failure recorded');
 SELECT is(pg_temp.rpc(md5('t05-user-4')::uuid,$$SELECT public.join_household('bad-b','conflict-key')$$)->>'code',

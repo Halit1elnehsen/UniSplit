@@ -28,9 +28,17 @@ sealed interface RemoteAuthSignUpOutcome {
 interface SupabaseAuthDataSource {
     val sessionStatus: Flow<RemoteSessionStatus>
 
-    suspend fun signUpWithEmail(email: String, password: String): RemoteAuthSignUpOutcome
+    suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): RemoteAuthSignUpOutcome
 
     suspend fun signInWithEmail(email: String, password: String): RemoteAuthSession
+
+    suspend fun verifyEmailOtp(email: String, token: String): RemoteAuthSession
+
+    suspend fun resendSignupEmailOtp(email: String)
 
     suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String?): RemoteAuthSession
 

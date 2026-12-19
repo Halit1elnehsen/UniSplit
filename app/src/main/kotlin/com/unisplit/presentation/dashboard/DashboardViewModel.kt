@@ -1,0 +1,703 @@
+package com.unisplit.presentation.dashboard
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.unisplit.domain.balance.BalanceError
+import com.unisplit.domain.balance.BalancePeriod
+import com.unisplit.domain.balance.BalanceResult
+import com.unisplit.domain.balance.HouseholdBalance
+import com.unisplit.domain.balance.HouseholdBalanceRepository
+import com.unisplit.domain.balance.HouseholdPeriodBalance
+import com.unisplit.domain.expense.CreateExpenseRequest
+import com.unisplit.domain.expense.ExpenseCategory
+import com.unisplit.domain.expense.ExpenseError
+import com.unisplit.domain.expense.ExpenseRepository
+import com.unisplit.domain.expense.ExpenseResult
+import com.unisplit.domain.expense.ExpenseRevision
+import com.unisplit.domain.expense.ExpenseSplit
+import com.unisplit.domain.expense.ExpenseSplitCalculator
+import com.unisplit.domain.expense.ExpenseSummary
+import com.unisplit.domain.expense.SplitMode
+import com.unisplit.domain.household.HouseholdError
+import com.unisplit.domain.household.HouseholdRepository
+import com.unisplit.domain.household.HouseholdResult
+import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.household.InvitationToken
+import com.unisplit.domain.household.InvitationTokenGenerator
+import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.settlement.RequestSettlementParams
+import com.unisplit.domain.settlement.SettlementError
+import com.unisplit.domain.settlement.SettlementRecord
+import com.unisplit.domain.settlement.SettlementRepository
+import com.unisplit.domain.settlement.SettlementResult
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class DashboardRoute {
+    HOME,
+    EXPENSES,
+    DEBTS,
+    PAYMENTS,
+    PROFILE,
+    ADD_EXPENSE,
+    PAYMENT_FORM,
+    CREATE_HOUSEHOLD,
+    JOIN_HOUSEHOLD
+}
+
+enum class ExpenseEntryMode {
+    EQUAL,
+    CUSTOM
+}
+
+enum class DashboardFeedback {
+    HOUSEHOLD_CREATED,
+    HOUSEHOLD_JOINED,
+    EXPENSE_CREATED,
+    PAYMENT_REQUESTED,
+    PAYMENT_CONFIRMED,
+    PAYMENT_REJECTED,
+    PAYMENT_CANCELLED,
+    ACTION_FAILED
+}
+
+data class DashboardUiState(
+    val userId: String = "",
+    val userEmail: String = "",
+    val route: DashboardRoute = DashboardRoute.HOME,
+    val isLoading: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val household: HouseholdSnapshot? = null,
+    val balance: HouseholdBalance? = null,
+    val periodBalance: HouseholdPeriodBalance? = null,
+    val expenses: List<ExpenseSummary> = emptyList(),
+    val categories: List<ExpenseCategory> = emptyList(),
+    val settlements: List<SettlementRecord> = emptyList(),
+    val expenseRevisionHistory: Map<String, List<ExpenseRevision>> = emptyMap(),
+    val activeInvitationCode: String? = null,
+    val invitationTokenCandidate: String? = null,
+    val invitationExpiresAt: String? = null,
+    val selectedCreditorMemberId: String = "",
+    val expenseAmount: String = "",
+    val expenseDescription: String = "",
+    val expenseCategoryId: String = "",
+    val expensePayerMemberId: String = "",
+    val expenseParticipantIds: Set<String> = emptySet(),
+    val expenseMode: ExpenseEntryMode = ExpenseEntryMode.EQUAL,
+    val customAmounts: Map<String, String> = emptyMap(),
+    val invitationToken: String = "",
+    val householdName: String = "",
+    val paymentAmount: String = "",
+    val paymentReason: String = "",
+    val availablePaymentMinor: Long = 0L,
+    val error: DashboardLoadError? = null,
+    val actionError: DashboardLoadError? = null,
+    val feedback: DashboardFeedback? = null
+)
+
+enum class DashboardLoadError {
+    NETWORK,
+    FORBIDDEN,
+    NOT_CONFIGURED,
+    GENERAL
+}
+
+@HiltViewModel
+@Suppress("TooManyFunctions")
+class DashboardViewModel @Inject constructor(
+    private val householdRepository: HouseholdRepository,
+    private val balanceRepository: HouseholdBalanceRepository,
+    private val expenseRepository: ExpenseRepository,
+    private val settlementRepository: SettlementRepository,
+    private val invitationTokenGenerator: InvitationTokenGenerator
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(DashboardUiState())
+    val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
+    private val operationKeys = mutableMapOf<String, String>()
+    private var boundUserId: String? = null
+    private var selectedLocale: String = java.util.Locale.getDefault().language
+
+    fun start(userId: String, email: String) {
+        if (boundUserId == userId) return
+        boundUserId = userId
+        selectedLocale = systemLocale()
+        operationKeys.clear()
+        mutableState.value = DashboardUiState(userId = userId, userEmail = email)
+        refresh()
+    }
+
+    fun clear() {
+        boundUserId = null
+        operationKeys.clear()
+        mutableState.value = DashboardUiState()
+    }
+
+    fun refresh() {
+        if (mutableState.value.userId.isBlank() || mutableState.value.isLoading) return
+        viewModelScope.launch {
+            mutableState.update { it.copy(isLoading = true, error = null) }
+            when (val home = householdRepository.getMyHousehold()) {
+                is HouseholdResult.Failure -> {
+                    if (home.error == HouseholdError.NotFound) {
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                household = null,
+                                balance = null,
+                                expenses = emptyList(),
+                                categories = emptyList(),
+                                settlements = emptyList(),
+                                error = null
+                            )
+                        }
+                    } else {
+                        mutableState.update {
+                            it.copy(isLoading = false, error = home.error.toLoadError())
+                        }
+                    }
+                }
+                is HouseholdResult.Success -> loadHouseholdData(home.value)
+            }
+        }
+    }
+
+    private suspend fun loadHouseholdData(household: HouseholdSnapshot) {
+        mutableState.update {
+            it.copy(
+                household = household,
+                error = null,
+                expensePayerMemberId = household.currentMemberId,
+                expenseParticipantIds = household.members.map { member -> member.memberId }.toSet()
+            )
+        }
+        val balanceTask = viewModelScope.async {
+            balanceRepository.getBalances(household.householdId)
+        }
+        val currentPeriod = currentPeriod()
+        val periodBalanceTask = viewModelScope.async {
+            balanceRepository.getPeriodBalances(household.householdId, currentPeriod)
+        }
+        val expensesTask = viewModelScope.async {
+            expenseRepository.listHouseholdExpenses(household.householdId)
+        }
+        val categoriesTask = viewModelScope.async {
+            expenseRepository.listCategories(currentLocale())
+        }
+        val settlementsTask = viewModelScope.async {
+            settlementRepository.listHouseholdSettlements(household.householdId)
+        }
+        val balance = balanceTask.await()
+        val periodBalance = periodBalanceTask.await()
+        val expenses = expensesTask.await()
+        val categories = categoriesTask.await()
+        val settlements = settlementsTask.await()
+        val failed = balance !is BalanceResult.Success ||
+            expenses !is ExpenseResult.Success ||
+            categories !is ExpenseResult.Success ||
+            settlements !is SettlementResult.Success
+        mutableState.update { old ->
+            val loadedCategories = (categories as? ExpenseResult.Success)?.value.orEmpty()
+            old.copy(
+                isLoading = false,
+                balance = (balance as? BalanceResult.Success)?.value,
+                periodBalance = (periodBalance as? BalanceResult.Success)?.value,
+                expenses = (expenses as? ExpenseResult.Success)?.value.orEmpty(),
+                categories = loadedCategories,
+                expenseCategoryId = old.expenseCategoryId.ifBlank {
+                    loadedCategories.firstOrNull()?.id.orEmpty()
+                },
+                settlements = (settlements as? SettlementResult.Success)?.value.orEmpty(),
+                error = if (failed) DashboardLoadError.GENERAL else null
+            )
+        }
+    }
+
+    fun navigate(route: DashboardRoute) {
+        mutableState.update { it.copy(route = route, actionError = null, feedback = null) }
+    }
+
+    fun clearFeedback() = mutableState.update { it.copy(feedback = null) }
+
+    fun setLocale(locale: String) {
+        if (locale !in setOf("tr", "en", "ar") || selectedLocale == locale) return
+        selectedLocale = locale
+        val householdId = mutableState.value.household?.householdId ?: return
+        viewModelScope.launch {
+            when (val result = expenseRepository.listCategories(locale)) {
+                is ExpenseResult.Success -> mutableState.update {
+                    it.copy(categories = result.value)
+                }
+                is ExpenseResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun onHouseholdNameChanged(value: String) {
+        if (mutableState.value.householdName != value) operationKeys.remove("create-household")
+        mutableState.update { it.copy(householdName = value, actionError = null) }
+    }
+
+    fun onInvitationTokenChanged(value: String) {
+        if (mutableState.value.invitationToken != value) operationKeys.remove("join-household")
+        mutableState.update { it.copy(invitationToken = value, actionError = null) }
+    }
+
+    fun createHousehold() {
+        val snapshot = mutableState.value
+        val name = snapshot.householdName.trim()
+        if (name.isEmpty()) return fail()
+        mutate {
+            when (
+                val result = householdRepository.createHousehold(
+                    name,
+                    keyFor("create-household")
+                )
+            ) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove("create-household")
+                    mutableState.update {
+                        it.copy(
+                            householdName = "",
+                            route = DashboardRoute.HOME,
+                            feedback = DashboardFeedback.HOUSEHOLD_CREATED
+                        )
+                    }
+                    refresh()
+                }
+                is HouseholdResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun joinHousehold() {
+        val token =
+            InvitationToken.parse(mutableState.value.invitationToken.trim().lowercase())
+                ?: return fail()
+        mutate {
+            when (val result = householdRepository.joinHousehold(token, keyFor("join-household"))) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove("join-household")
+                    mutableState.update {
+                        it.copy(
+                            invitationToken = "",
+                            route = DashboardRoute.HOME,
+                            feedback = DashboardFeedback.HOUSEHOLD_JOINED
+                        )
+                    }
+                    refresh()
+                }
+                is HouseholdResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    @Suppress("ReturnCount")
+    fun createInvitation() {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return fail()
+        val currentMember = household.members.firstOrNull {
+            it.memberId == household.currentMemberId
+        } ?: return fail(DashboardLoadError.FORBIDDEN)
+        if (!currentMember.role.equals("owner", ignoreCase = true)) {
+            return fail(DashboardLoadError.FORBIDDEN)
+        }
+        val token = snapshot.invitationTokenCandidate?.let(InvitationToken::parse)
+            ?: invitationTokenGenerator.generate()
+        mutableState.update { it.copy(invitationTokenCandidate = token.value) }
+        mutate {
+            when (
+                val result = householdRepository.createInvitation(
+                    household.householdId,
+                    token,
+                    keyFor("create-invitation")
+                )
+            ) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove("create-invitation")
+                    mutableState.update {
+                        it.copy(
+                            activeInvitationCode = token.value,
+                            invitationTokenCandidate = null,
+                            invitationExpiresAt = result.value.expiresAt,
+                            feedback = null
+                        )
+                    }
+                }
+                is HouseholdResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun transferOwnership(targetMemberId: String) {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return fail()
+        val currentMember = household.members.firstOrNull {
+            it.memberId == household.currentMemberId
+        }
+        if (currentMember?.role.equals("owner", ignoreCase = true).not() ||
+            household.members.none { it.memberId == targetMemberId } ||
+            targetMemberId == household.currentMemberId
+        ) {
+            return fail(DashboardLoadError.FORBIDDEN)
+        }
+        mutate {
+            when (
+                val result = householdRepository.transferOwnership(
+                    household.householdId,
+                    targetMemberId,
+                    keyFor("transfer-ownership")
+                )
+            ) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove("transfer-ownership")
+                    mutableState.update { it.copy(feedback = null) }
+                    refresh()
+                }
+                is HouseholdResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun loadExpenseRevisions(expenseId: String) {
+        val snapshot = mutableState.value
+        val householdId = snapshot.household?.householdId ?: return
+        if (snapshot.expenseRevisionHistory.containsKey(expenseId) ||
+            snapshot.expenses.none { it.expenseId == expenseId }
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            when (val result = expenseRepository.getExpenseRevisions(householdId, expenseId)) {
+                is ExpenseResult.Success -> mutableState.update {
+                    it.copy(
+                        expenseRevisionHistory =
+                        it.expenseRevisionHistory + (expenseId to result.value)
+                    )
+                }
+                is ExpenseResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun onExpenseAmountChanged(value: String) {
+        if (mutableState.value.expenseAmount != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseAmount = value, actionError = null) }
+    }
+    fun onExpenseDescriptionChanged(value: String) {
+        if (mutableState.value.expenseDescription != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseDescription = value) }
+    }
+    fun onExpenseCategoryChanged(value: String) {
+        if (mutableState.value.expenseCategoryId != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseCategoryId = value) }
+    }
+    fun onExpensePayerChanged(value: String) {
+        if (mutableState.value.expensePayerMemberId != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expensePayerMemberId = value) }
+    }
+    fun onExpenseModeChanged(value: ExpenseEntryMode) {
+        if (mutableState.value.expenseMode != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(expenseMode = value) }
+    }
+    fun onParticipantToggled(id: String) {
+        operationKeys.remove("create-expense")
+        mutableState.update {
+            it.copy(
+                expenseParticipantIds = it.expenseParticipantIds.let { ids ->
+                    if (id in ids) ids - id else ids + id
+                }
+            )
+        }
+    }
+    fun onCustomAmountChanged(id: String, value: String) {
+        if (mutableState.value.customAmounts[id] != value) operationKeys.remove("create-expense")
+        mutableState.update { it.copy(customAmounts = it.customAmounts + (id to value)) }
+    }
+
+    @Suppress("LongMethod", "ReturnCount")
+    fun createExpense() {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return fail()
+        val amountMinor = MoneyText.parseMinor(snapshot.expenseAmount)
+            ?.takeIf {
+                it >= ExpenseSplitCalculator.MIN_EXPENSE_KURUS &&
+                    it <= ExpenseSplitCalculator.MAX_EXPENSE_KURUS
+            }
+            ?: return fail()
+        val ids = snapshot.expenseParticipantIds.toList().sorted()
+        val splitMode = if (snapshot.expenseMode ==
+            ExpenseEntryMode.EQUAL
+        ) {
+            SplitMode.EQUAL
+        } else {
+            SplitMode.CUSTOM
+        }
+        val customSplits = if (splitMode == SplitMode.CUSTOM) {
+            ids.map { memberId ->
+                val amount =
+                    snapshot.customAmounts[memberId]?.let(MoneyText::parseMinor) ?: return fail()
+                ExpenseSplit(memberId, MinorAmount(amount))
+            }
+        } else {
+            emptyList()
+        }
+        if (splitMode == SplitMode.EQUAL &&
+            ExpenseSplitCalculator.calculateEqualSplits(
+                MinorAmount(amountMinor),
+                ids
+            ) !is ExpenseResult.Success
+        ) {
+            return fail()
+        }
+        if (splitMode == SplitMode.CUSTOM &&
+            ExpenseSplitCalculator.validateCustomSplits(
+                MinorAmount(amountMinor),
+                customSplits
+            ) !is ExpenseResult.Success
+        ) {
+            return fail()
+        }
+        val request = CreateExpenseRequest(
+            householdId = household.householdId,
+            payerMemberId = snapshot.expensePayerMemberId,
+            categoryId = snapshot.expenseCategoryId,
+            amount = MinorAmount(amountMinor),
+            expenseDateIso = AppTime.today().toString(),
+            splitMode = splitMode,
+            participantMemberIds = if (splitMode == SplitMode.EQUAL) ids else emptyList(),
+            customSplits = customSplits,
+            description = snapshot.expenseDescription.trim()
+        )
+        mutate {
+            when (val result = expenseRepository.createExpense(request, keyFor("create-expense"))) {
+                is ExpenseResult.Success -> {
+                    operationKeys.remove("create-expense")
+                    mutableState.update {
+                        it.copy(
+                            expenseAmount = "",
+                            expenseDescription = "",
+                            expenseMode = ExpenseEntryMode.EQUAL,
+                            customAmounts = emptyMap(),
+                            route = DashboardRoute.EXPENSES,
+                            feedback = DashboardFeedback.EXPENSE_CREATED
+                        )
+                    }
+                    refresh()
+                }
+                is ExpenseResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun preparePayment(creditorMemberId: String) {
+        val debt = currentDebtTo(creditorMemberId) ?: 0L
+        val amount = if (debt > 0L) MoneyText.formatInput(debt) else ""
+        val current = mutableState.value
+        if (current.selectedCreditorMemberId != creditorMemberId ||
+            current.paymentAmount != amount || current.paymentReason.isNotEmpty()
+        ) {
+            operationKeys.remove("request-payment-$creditorMemberId")
+        }
+        mutableState.update {
+            it.copy(
+                route = DashboardRoute.PAYMENT_FORM,
+                selectedCreditorMemberId = creditorMemberId,
+                paymentAmount = amount,
+                availablePaymentMinor = debt,
+                paymentReason = "",
+                feedback = null
+            )
+        }
+    }
+
+    fun onPaymentAmountChanged(value: String) {
+        val snapshot = mutableState.value
+        if (snapshot.paymentAmount != value) {
+            operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+        }
+        mutableState.update { it.copy(paymentAmount = value) }
+    }
+    fun onPaymentReasonChanged(value: String) {
+        val snapshot = mutableState.value
+        if (snapshot.paymentReason != value) {
+            operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+        }
+        mutableState.update { it.copy(paymentReason = value) }
+    }
+
+    @Suppress("ReturnCount")
+    fun requestPayment() {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return fail()
+        val amountMinor = MoneyText.parseMinor(snapshot.paymentAmount)
+            ?.takeIf {
+                it >= RequestSettlementParams.MIN_AMOUNT_KURUS &&
+                    it <= RequestSettlementParams.MAX_AMOUNT_KURUS
+            }
+            ?: return fail()
+        val available = currentDebtTo(snapshot.selectedCreditorMemberId) ?: return fail()
+        if (amountMinor > available) return fail()
+        val request = RequestSettlementParams(
+            householdId = household.householdId,
+            receiverMemberId = snapshot.selectedCreditorMemberId,
+            amount = MinorAmount(amountMinor),
+            reason = snapshot.paymentReason
+        )
+        mutate {
+            val key = keyFor("request-payment-${snapshot.selectedCreditorMemberId}")
+            when (val result = settlementRepository.requestSettlement(request, key)) {
+                is SettlementResult.Success -> {
+                    operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+                    mutableState.update {
+                        it.copy(
+                            route = DashboardRoute.PAYMENTS,
+                            feedback = DashboardFeedback.PAYMENT_REQUESTED
+                        )
+                    }
+                    refresh()
+                }
+                is SettlementResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun confirmPayment(settlementId: String) =
+        updatePayment("confirm-$settlementId", DashboardFeedback.PAYMENT_CONFIRMED) {
+                key,
+                home
+            ->
+            settlementRepository.confirmSettlement(home, settlementId, key)
+        }
+
+    fun rejectPayment(settlementId: String) =
+        updatePayment("reject-$settlementId", DashboardFeedback.PAYMENT_REJECTED) {
+                key,
+                home
+            ->
+            settlementRepository.rejectSettlement(home, settlementId, "", key)
+        }
+
+    fun cancelPayment(settlementId: String) =
+        updatePayment("cancel-$settlementId", DashboardFeedback.PAYMENT_CANCELLED) {
+                key,
+                home
+            ->
+            settlementRepository.cancelSettlement(home, settlementId, "", key)
+        }
+
+    private fun updatePayment(
+        operation: String,
+        success: DashboardFeedback,
+        action: suspend (String, String) -> SettlementResult<String>
+    ) {
+        val householdId = mutableState.value.household?.householdId ?: return fail()
+        mutate {
+            when (val result = action(keyFor(operation), householdId)) {
+                is SettlementResult.Success -> {
+                    operationKeys.remove(operation)
+                    mutableState.update { it.copy(feedback = success) }
+                    refresh()
+                }
+                is SettlementResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    @Suppress("ReturnCount")
+    private fun currentDebtTo(creditorMemberId: String): Long? {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return null
+        val balances = snapshot.balance ?: return null
+        val memberId = household.currentMemberId
+        val total = balances.pairs
+            .filter { it.debtorMemberId == memberId && it.creditorMemberId == creditorMemberId }
+            .fold(0L) { acc, pair -> Math.addExact(acc, pair.amount.value) }
+        val reserved = snapshot.settlements
+            .filter {
+                it.payerMemberId == memberId && it.receiverMemberId == creditorMemberId &&
+                    it.status == "pending"
+            }
+            .fold(0L) { acc, settlement -> Math.addExact(acc, settlement.amount.value) }
+        return (total - reserved).coerceAtLeast(0L)
+    }
+
+    private fun mutate(block: suspend () -> Unit) {
+        if (mutableState.value.isSubmitting) return
+        viewModelScope.launch {
+            mutableState.update {
+                it.copy(isSubmitting = true, actionError = null, feedback = null)
+            }
+            try {
+                block()
+            } catch (_: Exception) {
+                fail()
+            } finally {
+                mutableState.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    private fun keyFor(operation: String): String = operationKeys.getOrPut(operation) {
+        UUID.randomUUID().toString()
+    }
+
+    private fun fail(error: DashboardLoadError = DashboardLoadError.GENERAL) {
+        mutableState.update {
+            it.copy(
+                actionError = error,
+                feedback = DashboardFeedback.ACTION_FAILED
+            )
+        }
+    }
+
+    private fun currentLocale(): String = selectedLocale
+
+    private fun systemLocale(): String = java.util.Locale.getDefault().language
+        .lowercase()
+        .takeIf { it in setOf("tr", "en", "ar") }
+        ?: "tr"
+
+    private fun currentPeriod(): BalancePeriod {
+        val today = AppTime.today()
+        return BalancePeriod(today.year, today.monthValue)
+    }
+
+    private fun HouseholdError.toLoadError() = when (this) {
+        HouseholdError.AuthRequired,
+        HouseholdError.Forbidden -> DashboardLoadError.FORBIDDEN
+        HouseholdError.NetworkUnavailable -> DashboardLoadError.NETWORK
+        HouseholdError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
+        else -> DashboardLoadError.GENERAL
+    }
+
+    private fun BalanceError.toLoadError() = when (this) {
+        BalanceError.AuthRequired,
+        BalanceError.Forbidden -> DashboardLoadError.FORBIDDEN
+        BalanceError.NetworkUnavailable -> DashboardLoadError.NETWORK
+        BalanceError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
+        else -> DashboardLoadError.GENERAL
+    }
+
+    private fun ExpenseError.toLoadError() = when (this) {
+        ExpenseError.AuthRequired,
+        ExpenseError.Forbidden -> DashboardLoadError.FORBIDDEN
+        ExpenseError.NetworkUnavailable -> DashboardLoadError.NETWORK
+        ExpenseError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
+        else -> DashboardLoadError.GENERAL
+    }
+
+    private fun SettlementError.toLoadError() = when (this) {
+        SettlementError.AuthRequired,
+        SettlementError.Forbidden -> DashboardLoadError.FORBIDDEN
+        SettlementError.NetworkUnavailable -> DashboardLoadError.NETWORK
+        SettlementError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
+        else -> DashboardLoadError.GENERAL
+    }
+}

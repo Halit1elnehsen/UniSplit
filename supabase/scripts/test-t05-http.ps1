@@ -33,6 +33,10 @@ $r = Invoke-T03Request "$base/rpc/get_my_household" $actors[2].Token 'POST' '{}'
 Assert-T05Http ($r.Status -eq 200 -and $r.Json.code -eq 'NOT_FOUND') 'outsider cannot read household'
 $r = Invoke-T03Request "$base/rpc/get_my_household" $actors[1].Token 'POST' '{}'
 Assert-T05Http ($r.Status -eq 200 -and @($r.Json.data.members).Count -eq 2) 'member reads active household'
+Assert-T05Http (
+    $r.Status -eq 200 -and
+    $r.Json.data.current_member_id -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+) 'member reads caller membership context'
 $body = @{ p_household_id=$house; p_target_member_id=$member; p_idempotency_key='http-transfer' } | ConvertTo-Json -Compress
 $r = Invoke-T03Request "$base/rpc/transfer_ownership" $actors[0].Token 'POST' $body
 Assert-T05Http ($r.Status -eq 200 -and $r.Json.ok) 'owner transfers'

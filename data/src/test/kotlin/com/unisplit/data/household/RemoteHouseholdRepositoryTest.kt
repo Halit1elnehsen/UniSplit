@@ -32,6 +32,7 @@ class RemoteHouseholdRepositoryTest {
                     "data",
                     buildJsonObject {
                         put("household_id", "house")
+                        put("current_member_id", "member")
                         put("member_id", "member")
                         put("role", "owner")
                     }
@@ -73,6 +74,7 @@ class RemoteHouseholdRepositoryTest {
                     "data",
                     buildJsonObject {
                         put("household_id", "house")
+                        put("current_member_id", "member")
                         put("name", "Home")
                         put(
                             "members",
@@ -93,6 +95,10 @@ class RemoteHouseholdRepositoryTest {
         val repo = RemoteHouseholdRepository(gateway)
         val result = repo.getMyHousehold()
         assertTrue(result is HouseholdResult.Success)
+        assertEquals(
+            "member",
+            (result as HouseholdResult.Success).value.currentMemberId
+        )
         assertEquals("get_my_household", gateway.method)
         gateway.response = buildJsonObject {
             put("ok", false)

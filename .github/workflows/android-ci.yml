@@ -31,9 +31,37 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "system-images;android-35;google_apis;x86_64"
+
+      - name: Start Android emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name unisplit-ci --device pixel_2 --package "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx unisplit-ci
+          "$ANDROID_HOME/emulator/emulator" -avd unisplit-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel auto > /tmp/unisplit-emulator.log 2>&1 &
+          emulator_pid=$!
+          booted=false
+          for attempt in $(seq 1 90); do
+            if [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=true
+              break
+            fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              cat /tmp/unisplit-emulator.log
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$booted" != "true" ]; then
+            cat /tmp/unisplit-emulator.log
+            exit 1
+          fi
 
       - name: Build debug APK
+        if: ${{ !cancelled() }}
         run: bash ./gradlew :app:assembleDebug --no-daemon
 
       - name: Run unit tests
@@ -44,6 +72,34 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:lintDebug --no-daemon
 
+      - name: Test CI screenshot PNG validator
+        run: python3 .github/scripts/test_validate_ci_png.py
+
+      - name: Run Compose instrumentation tests
+        if: ${{ success() }}
+        run: bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
+
+      - name: Collect Compose UI screenshots
+        if: ${{ success() }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/unisplit-ui-screenshots"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          test -x "$adb"
+          rm -f "$output"/*.png
+          mkdir -p "$output"
+          for image in auth-light.png auth-dark.png auth-otp-light.png auth-otp-dark.png dashboard-light.png dashboard-dark.png; do
+            "$adb" pull "/sdcard/Pictures/UniSplit CI/$image" "$output/$image"
+          done
+          python3 .github/scripts/validate_ci_png.py "$output"
+
+      - name: Upload Compose UI screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unisplit-ui-screenshots-${{ github.sha }}
+          path: ${{ runner.temp }}/unisplit-ui-screenshots/*.png
+          if-no-files-found: error
       - name: Run Detekt
         if: ${{ !cancelled() }}
         run: bash ./gradlew :app:detekt :domain:detekt :data:detekt --no-daemon

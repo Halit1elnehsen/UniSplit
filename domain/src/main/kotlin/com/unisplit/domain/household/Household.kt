@@ -44,6 +44,7 @@ data class HouseholdMember(val memberId: String, val displayName: String, val ro
 
 data class HouseholdSnapshot(
     val householdId: String,
+    val currentMemberId: String,
     val name: String,
     val members: List<HouseholdMember>
 )

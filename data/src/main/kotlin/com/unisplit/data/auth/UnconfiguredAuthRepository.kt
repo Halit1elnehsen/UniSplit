@@ -11,10 +11,19 @@ import kotlinx.coroutines.flow.flowOf
 class UnconfiguredAuthRepository : AuthRepository {
     override val authState: Flow<AuthState> = flowOf(AuthState.Unauthenticated)
 
-    override suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState> =
-        AuthResult.Failure(AuthError.ServiceNotConfigured)
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState> = AuthResult.Failure(AuthError.ServiceNotConfigured)
 
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> =
+        AuthResult.Failure(AuthError.ServiceNotConfigured)
+
+    override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> =
+        AuthResult.Failure(AuthError.ServiceNotConfigured)
+
+    override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> =
         AuthResult.Failure(AuthError.ServiceNotConfigured)
 
     override suspend fun signInWithGoogleIdToken(

@@ -12,6 +12,7 @@ import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+@Suppress("TooManyFunctions")
 class SupabaseAuthRepository(
     private val config: SupabaseAuthConfig,
     private val dataSource: SupabaseAuthDataSource
@@ -31,28 +32,50 @@ class SupabaseAuthRepository(
         }
     }
 
-    override suspend fun signUpWithEmail(email: String, password: String): AuthResult<AuthState> =
-        executeGuarded {
-            when (val outcome = dataSource.signUpWithEmail(email, password)) {
-                is RemoteAuthSignUpOutcome.ConfirmationRequired -> {
-                    AuthResult.Success(AuthState.AwaitingEmailVerification(outcome.email))
-                }
-                is RemoteAuthSignUpOutcome.Authenticated -> {
-                    if (outcome.session.isAnonymous) {
-                        safeSignOut()
-                        AuthResult.Failure(AuthError.AnonymousSessionRejected)
-                    } else {
-                        AuthResult.Success(AuthState.Authenticated(outcome.session.toDomain()))
-                    }
+    override suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String
+    ): AuthResult<AuthState> = executeGuarded {
+        when (val outcome = dataSource.signUpWithEmail(email, password, displayName)) {
+            is RemoteAuthSignUpOutcome.ConfirmationRequired -> {
+                AuthResult.Success(AuthState.AwaitingEmailVerification(outcome.email))
+            }
+            is RemoteAuthSignUpOutcome.Authenticated -> {
+                if (outcome.session.isAnonymous) {
+                    safeSignOut()
+                    AuthResult.Failure(AuthError.AnonymousSessionRejected)
+                } else {
+                    AuthResult.Success(AuthState.Authenticated(outcome.session.toDomain()))
                 }
             }
         }
+    }
 
     override suspend fun signInWithEmail(email: String, password: String): AuthResult<AuthSession> =
         executeGuarded {
             val remote = dataSource.signInWithEmail(email, password)
             validatePermanentSession(remote)
         }
+
+    override suspend fun verifyEmailOtp(email: String, token: String): AuthResult<AuthSession> =
+        executeGuarded {
+            val remote = dataSource.verifyEmailOtp(email, token)
+            when (val result = validatePermanentSession(remote)) {
+                is AuthResult.Failure -> result
+                is AuthResult.Success -> if (result.value.user.emailVerified) {
+                    result
+                } else {
+                    safeSignOut()
+                    AuthResult.Failure(AuthError.EmailNotVerified)
+                }
+            }
+        }
+
+    override suspend fun resendSignupEmailOtp(email: String): AuthResult<Unit> = executeGuarded {
+        dataSource.resendSignupEmailOtp(email)
+        AuthResult.Success(Unit)
+    }
 
     override suspend fun signInWithGoogleIdToken(
         idToken: String,

@@ -3,15 +3,25 @@ package com.unisplit.domain.auth
 import kotlinx.coroutines.flow.Flow
 
 class SignUpWithEmailUseCase(private val authRepository: AuthRepository) {
-    suspend operator fun invoke(email: String, password: String): AuthResult<AuthState> =
-        when (val emailResult = AuthValidator.validateEmail(email)) {
-            is AuthResult.Failure -> emailResult
-            is AuthResult.Success -> {
-                when (val passwordResult = AuthValidator.validatePassword(password)) {
+    suspend operator fun invoke(
+        displayName: String,
+        email: String,
+        password: String
+    ): AuthResult<AuthState> =
+        when (val nameResult = AuthValidator.validateDisplayName(displayName)) {
+            is AuthResult.Failure -> nameResult
+            is AuthResult.Success -> when (val emailResult = AuthValidator.validateEmail(email)) {
+                is AuthResult.Failure -> emailResult
+                is AuthResult.Success -> when (
+                    val passwordResult = AuthValidator.validatePassword(
+                        password
+                    )
+                ) {
                     is AuthResult.Failure -> passwordResult
                     is AuthResult.Success -> authRepository.signUpWithEmail(
                         email = emailResult.value,
-                        password = passwordResult.value
+                        password = passwordResult.value,
+                        displayName = nameResult.value
                     )
                 }
             }
@@ -38,6 +48,28 @@ class SignInWithGoogleUseCase(private val authRepository: AuthRepository) {
         is AuthResult.Success -> authRepository.signInWithGoogleIdToken(result.value, rawNonce)
         is AuthResult.Failure -> result
     }
+}
+
+class VerifyEmailOtpUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String, token: String): AuthResult<AuthSession> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Failure -> emailResult
+            is AuthResult.Success -> when (val otpResult = AuthValidator.validateEmailOtp(token)) {
+                is AuthResult.Failure -> otpResult
+                is AuthResult.Success -> authRepository.verifyEmailOtp(
+                    emailResult.value,
+                    otpResult.value
+                )
+            }
+        }
+}
+
+class ResendSignupEmailOtpUseCase(private val authRepository: AuthRepository) {
+    suspend operator fun invoke(email: String): AuthResult<Unit> =
+        when (val emailResult = AuthValidator.validateEmail(email)) {
+            is AuthResult.Success -> authRepository.resendSignupEmailOtp(emailResult.value)
+            is AuthResult.Failure -> emailResult
+        }
 }
 
 class SignOutUseCase(private val authRepository: AuthRepository) {

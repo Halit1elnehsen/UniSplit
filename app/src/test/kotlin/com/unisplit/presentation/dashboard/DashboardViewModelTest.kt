@@ -1,0 +1,255 @@
+package com.unisplit.presentation.dashboard
+
+import com.unisplit.domain.balance.BalancePair
+import com.unisplit.domain.balance.BalanceResult
+import com.unisplit.domain.balance.HouseholdBalance
+import com.unisplit.domain.balance.HouseholdBalanceRepository
+import com.unisplit.domain.balance.HouseholdPeriodBalance
+import com.unisplit.domain.balance.MemberBalance
+import com.unisplit.domain.expense.ExpenseCategory
+import com.unisplit.domain.expense.ExpenseError
+import com.unisplit.domain.expense.ExpenseRepository
+import com.unisplit.domain.expense.ExpenseResult
+import com.unisplit.domain.household.HouseholdError
+import com.unisplit.domain.household.HouseholdMember
+import com.unisplit.domain.household.HouseholdRepository
+import com.unisplit.domain.household.HouseholdResult
+import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.household.InvitationTokenGenerator
+import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.settlement.SettlementError
+import com.unisplit.domain.settlement.SettlementRepository
+import com.unisplit.domain.settlement.SettlementResult
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DashboardViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val householdRepository = mockk<HouseholdRepository>()
+    private val balanceRepository = mockk<HouseholdBalanceRepository>()
+    private val expenseRepository = mockk<ExpenseRepository>()
+    private val settlementRepository = mockk<SettlementRepository>()
+    private val invitationTokenGenerator = mockk<InvitationTokenGenerator>()
+
+    private val household = HouseholdSnapshot(
+        householdId = "house-1",
+        currentMemberId = "member-a",
+        name = "Test home",
+        members = listOf(
+            HouseholdMember("member-a", "Member A", "owner"),
+            HouseholdMember("member-b", "Member B", "member")
+        )
+    )
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        coEvery { householdRepository.getMyHousehold() } returns HouseholdResult.Success(household)
+        coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
+            HouseholdBalance("house-1", emptyList(), emptyList())
+        )
+        coEvery { balanceRepository.getPeriodBalances("house-1", any()) } returns
+            BalanceResult.Success(
+                HouseholdPeriodBalance(
+                    "house-1",
+                    com.unisplit.domain.balance.BalancePeriod(2026, 12),
+                    emptyList(),
+                    emptyList()
+                )
+            )
+        coEvery { expenseRepository.listHouseholdExpenses("house-1", any(), any()) } returns
+            ExpenseResult.Success(emptyList())
+        coEvery { expenseRepository.listCategories(any()) } returns ExpenseResult.Success(
+            listOf(ExpenseCategory("category-1", "food", "Food"))
+        )
+        coEvery { settlementRepository.listHouseholdSettlements("house-1", any(), any()) } returns
+            SettlementResult.Success(emptyList())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `household create retry keeps key for same payload and changes key for edited payload`() =
+        runTest(dispatcher) {
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.createHousehold(any(), any()) } coAnswers {
+                keys += secondArg<String>()
+                HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            }
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.onHouseholdNameChanged("Home A")
+            viewModel.createHousehold()
+            advanceUntilIdle()
+            viewModel.createHousehold()
+            advanceUntilIdle()
+            viewModel.onHouseholdNameChanged("Home B")
+            viewModel.createHousehold()
+            advanceUntilIdle()
+
+            assertEquals(3, keys.size)
+            assertEquals(keys[0], keys[1])
+            assertNotEquals(keys[1], keys[2])
+        }
+
+    @Test
+    fun `join retry retains key for same token but changes it for edited token`() =
+        runTest(dispatcher) {
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.joinHousehold(any(), any()) } coAnswers {
+                keys += secondArg<String>()
+                HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            }
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            val tokenA = "a".repeat(64)
+            val tokenB = "b".repeat(64)
+
+            viewModel.onInvitationTokenChanged(tokenA)
+            viewModel.joinHousehold()
+            advanceUntilIdle()
+            viewModel.joinHousehold()
+            advanceUntilIdle()
+            viewModel.onInvitationTokenChanged(tokenB)
+            viewModel.joinHousehold()
+            advanceUntilIdle()
+
+            assertEquals(keys[0], keys[1])
+            assertNotEquals(keys[1], keys[2])
+        }
+
+    @Test
+    fun `expense retry keeps key until payload changes`() = runTest(dispatcher) {
+        val keys = mutableListOf<String>()
+        coEvery { expenseRepository.createExpense(any(), any()) } coAnswers {
+            keys += secondArg<String>()
+            ExpenseResult.Failure(ExpenseError.NetworkUnavailable)
+        }
+        val viewModel = createStartedViewModel()
+        advanceUntilIdle()
+
+        viewModel.onExpenseAmountChanged("10.00")
+        viewModel.onExpenseDescriptionChanged("Groceries")
+        viewModel.createExpense()
+        advanceUntilIdle()
+        viewModel.createExpense()
+        advanceUntilIdle()
+        viewModel.onExpenseDescriptionChanged("Books")
+        viewModel.createExpense()
+        advanceUntilIdle()
+
+        assertEquals(keys[0], keys[1])
+        assertNotEquals(keys[1], keys[2])
+    }
+
+    @Test
+    fun `payment retry keeps key until amount or reason changes`() = runTest(dispatcher) {
+        coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
+            HouseholdBalance(
+                "house-1",
+                listOf(BalancePair("member-a", "member-b", MinorAmount(5_000))),
+                listOf(MemberBalance("member-a", -5_000), MemberBalance("member-b", 5_000))
+            )
+        )
+        val keys = mutableListOf<String>()
+        coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
+            keys += secondArg<String>()
+            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+        }
+        val viewModel = createStartedViewModel()
+        advanceUntilIdle()
+        viewModel.preparePayment("member-b")
+
+        viewModel.requestPayment()
+        advanceUntilIdle()
+        viewModel.requestPayment()
+        advanceUntilIdle()
+        viewModel.onPaymentReasonChanged("Cash transfer")
+        viewModel.requestPayment()
+        advanceUntilIdle()
+
+        assertEquals(keys[0], keys[1])
+        assertNotEquals(keys[1], keys[2])
+        coVerify(exactly = 3) { settlementRepository.requestSettlement(any(), any()) }
+    }
+
+    @Test
+    fun `ownership transfer preserves network failure instead of reporting forbidden`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.transferOwnership("house-1", "member-b", any())
+            } returns HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.transferOwnership("member-b")
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun `household action failure stays separate from household load error`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.createHousehold("Home", any())
+            } returns HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.navigate(DashboardRoute.CREATE_HOUSEHOLD)
+            viewModel.onHouseholdNameChanged("Home")
+
+            viewModel.createHousehold()
+            advanceUntilIdle()
+
+            assertEquals(DashboardRoute.CREATE_HOUSEHOLD, viewModel.state.value.route)
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals(null, viewModel.state.value.error)
+        }
+
+    @Test
+    fun `ownership transfer preserves forbidden response as authorization error`() =
+        runTest(dispatcher) {
+            coEvery {
+                householdRepository.transferOwnership("house-1", "member-b", any())
+            } returns HouseholdResult.Failure(HouseholdError.Forbidden)
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.transferOwnership("member-b")
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.FORBIDDEN, viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
+    private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
+        householdRepository,
+        balanceRepository,
+        expenseRepository,
+        settlementRepository,
+        invitationTokenGenerator
+    ).also {
+        it.start("user-1", "student@example.invalid")
+    }
+}
