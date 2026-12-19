@@ -192,8 +192,8 @@ class UiMotionRegressionTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Çıkış Yap"))
-        composeRule.onNodeWithText("Çıkış Yap").assertIsDisplayed().performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Hesaptan Çıkış Yap"))
+        composeRule.onNodeWithText("Hesaptan Çıkış Yap").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("warm-confirm-dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("warm-confirm-accept").performClick()
         assertTrue(signedOut)
