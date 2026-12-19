@@ -22,12 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +43,7 @@ import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
+import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
@@ -260,21 +259,17 @@ fun ProfileFidelityScreen(
     }
 
     if (showSignOutDialog) {
-        AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            title = { Text(stringResource(R.string.ui_profile_signout_title)) },
-            text = { Text(stringResource(R.string.ui_profile_signout_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showSignOutDialog = false
-                    onSignOut()
-                }) { Text(stringResource(R.string.ui_profile_sign_out)) }
+        WarmConfirmDialog(
+            title = stringResource(R.string.ui_profile_signout_title),
+            description = stringResource(R.string.ui_profile_signout_body),
+            confirmLabel = stringResource(R.string.ui_profile_sign_out),
+            dismissLabel = stringResource(R.string.ui_common_cancel),
+            onConfirm = {
+                showSignOutDialog = false
+                onSignOut()
             },
-            dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
-                    Text(stringResource(R.string.ui_common_cancel))
-                }
-            }
+            onDismiss = { showSignOutDialog = false },
+            isDestructive = true
         )
     }
 }

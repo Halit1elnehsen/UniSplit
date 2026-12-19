@@ -24,14 +24,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +48,7 @@ import com.unisplit.R
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
+import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
@@ -618,29 +617,21 @@ fun HouseholdManageFidelityScreen(
     }
 
     transferTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { transferTarget = null },
-            title = { Text(stringResource(R.string.ui_house_transfer_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.ui_house_transfer_confirm_desc,
-                        target.displayName
-                    )
-                )
+        WarmConfirmDialog(
+            title = stringResource(R.string.ui_house_transfer_confirm_title),
+            description = stringResource(
+                R.string.ui_house_transfer_confirm_desc,
+                target.displayName
+            ),
+            confirmLabel = stringResource(R.string.ui_common_confirm),
+            dismissLabel = stringResource(R.string.ui_common_cancel),
+            onConfirm = {
+                val targetId = target.memberId
+                transferTarget = null
+                onTransferOwnership(targetId)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val targetId = target.memberId
-                    transferTarget = null
-                    onTransferOwnership(targetId)
-                }) { Text(stringResource(R.string.ui_common_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { transferTarget = null }) {
-                    Text(stringResource(R.string.ui_common_cancel))
-                }
-            }
+            onDismiss = { transferTarget = null },
+            isDestructive = false
         )
     }
 }
