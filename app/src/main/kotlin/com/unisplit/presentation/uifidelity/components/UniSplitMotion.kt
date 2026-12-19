@@ -384,7 +384,7 @@ fun WarmBottomNavBar(activeRoute: FidelityRoute, onSelect: (FidelityRoute) -> Un
 fun WarmQuickExpenseFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier
-            .height(54.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(18.dp))
             .warmSpringClickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),

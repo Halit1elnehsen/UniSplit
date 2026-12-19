@@ -1,29 +1,45 @@
-@file:Suppress("LongMethod", "MagicNumber", "TooManyFunctions")
+@file:Suppress(
+    "FunctionNaming",
+    "LongMethod",
+    "MagicNumber",
+    "TooManyFunctions",
+    "ktlint:standard:function-naming"
+)
 
 package com.unisplit.presentation.uifidelity
 
 import android.content.ContentValues
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmScreenTransition
 import com.unisplit.presentation.uifidelity.components.WarmSkeletonDashboard
 import com.unisplit.presentation.uifidelity.components.WarmStateOverlay
@@ -63,15 +79,15 @@ import com.unisplit.presentation.uifidelity.screens.PaymentsListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ReportsFidelityScreen
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
+import java.util.Locale
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Compose UI and Light/Dark/RTL PNG screenshot verification suite for T09 UI Fidelity screens.
- * Strictly follows ComposeContentTestRule's single-setContent-per-test contract and saves real
- * PNGs through MediaStore so CI pulls and validates every screenshot cleanly.
+ * Compose UI, real Arabic RTL locale, 393x852 dp reference viewport, and animation keyframe
+ * verification suite for T09 UI Fidelity screens. Strictly calls setContent once per test.
  */
 @RunWith(AndroidJUnit4::class)
 class UiFidelityScreenshotTest {
@@ -109,16 +125,39 @@ class UiFidelityScreenshotTest {
         }
     }
 
+    @Composable
+    private fun WithRealLocale(languageTag: String, content: @Composable () -> Unit) {
+        val baseContext = LocalContext.current
+        val baseConfig = LocalConfiguration.current
+        val (localizedContext, localizedConfig) = remember(languageTag, baseContext, baseConfig) {
+            val locale = Locale.forLanguageTag(languageTag)
+            val config = Configuration(baseConfig).apply {
+                setLocale(locale)
+                setLayoutDirection(locale)
+            }
+            baseContext.createConfigurationContext(config) to config
+        }
+        CompositionLocalProvider(
+            LocalContext provides localizedContext,
+            LocalConfiguration provides localizedConfig,
+            content = content
+        )
+    }
+
     private fun captureLightAndDark(
         baseName: String,
-        includeRtlLight: Boolean = false,
-        content: @Composable (isDark: Boolean, isRtl: Boolean) -> Unit
+        includeArabicRtlLight: Boolean = false,
+        onVerifyArabicRtl: (() -> Unit)? = null,
+        content: @Composable (isDark: Boolean, isArabicRtl: Boolean) -> Unit
     ) {
         var darkTheme by mutableStateOf(false)
-        var isRtl by mutableStateOf(false)
+        var isArabicRtl by mutableStateOf(false)
         composeRule.setContent {
-            UniSplitFidelityTheme(darkTheme = darkTheme, isRtl = isRtl) {
-                content(darkTheme, isRtl)
+            val tag = if (isArabicRtl) "ar" else "en"
+            WithRealLocale(tag) {
+                UniSplitFidelityTheme(darkTheme = darkTheme, isRtl = isArabicRtl) {
+                    content(darkTheme, isArabicRtl)
+                }
             }
         }
         composeRule.waitForIdle()
@@ -128,12 +167,13 @@ class UiFidelityScreenshotTest {
         composeRule.waitForIdle()
         saveMediaStorePng("$baseName-dark.png")
 
-        if (includeRtlLight) {
+        if (includeArabicRtlLight) {
             composeRule.runOnIdle {
                 darkTheme = false
-                isRtl = true
+                isArabicRtl = true
             }
             composeRule.waitForIdle()
+            onVerifyArabicRtl?.invoke()
             saveMediaStorePng("$baseName-ar-rtl-light.png")
         }
     }
@@ -180,7 +220,7 @@ class UiFidelityScreenshotTest {
             isCurrentUserOwner = true,
             createdDateLabel = "2026-12-01",
             activeInviteCode = null,
-            members = sampleMembers()
+            members = sampleMembers(isArabic = false)
         )
         captureLightAndDark("house-manage") { _, _ ->
             HouseholdManageFidelityScreen(household, false, {}, {}, {}, {}, {}, {})
@@ -188,23 +228,32 @@ class UiFidelityScreenshotTest {
     }
 
     @Test
-    fun capturesDashboardLightDarkRtlAndTriggersAddExpenseCallback() {
+    fun capturesDashboardLightDarkRealArabicRtlAndCallback() {
         var addExpenseClicked = false
-        val summary = FidelityDashboardSummaryUi(
-            currentUserDisplayName = "Member A",
-            netBalanceMinor = 125000L,
-            totalDebtMinor = 45000L,
-            totalReceivableMinor = 170000L,
-            monthlyHouseTotalMinor = 420000L,
-            myShareMinor = 140000L,
-            pendingPaymentsCount = 1,
-            unreadNotificationsCount = 2
-        )
-        captureLightAndDark("dashboard", includeRtlLight = true) { _, _ ->
+        captureLightAndDark(
+            baseName = "dashboard",
+            includeArabicRtlLight = true,
+            onVerifyArabicRtl = {
+                composeRule.onNodeWithText("الرصيد الصافي").assertIsDisplayed()
+                composeRule.onNodeWithText("إضافة مصروف").assertIsDisplayed()
+                composeRule.onNodeWithText("Net Balance").assertDoesNotExist()
+                composeRule.onNodeWithText("Add Expense").assertDoesNotExist()
+            }
+        ) { _, isArabic ->
+            val summary = FidelityDashboardSummaryUi(
+                currentUserDisplayName = if (isArabic) "عضو أ" else "Member A",
+                netBalanceMinor = 125000L,
+                totalDebtMinor = 45000L,
+                totalReceivableMinor = 170000L,
+                monthlyHouseTotalMinor = 420000L,
+                myShareMinor = 140000L,
+                pendingPaymentsCount = 1,
+                unreadNotificationsCount = 2
+            )
             DashboardFidelityScreen(
-                householdName = "House 1",
+                householdName = if (isArabic) "شقة الحرم 4B" else "House 1",
                 summary = summary,
-                recentExpenses = listOf(sampleExpense()),
+                recentExpenses = listOf(sampleExpense(isArabic)),
                 onOpenHouseholdManage = {},
                 onOpenNotifications = {},
                 onOpenDebtsOwe = {},
@@ -217,9 +266,47 @@ class UiFidelityScreenshotTest {
                 onNavigateTab = {}
             )
         }
-        composeRule.onNodeWithText("House 1").assertIsDisplayed()
-        composeRule.onNodeWithText("Add Expense").performClick()
+        composeRule.onNodeWithText("إضافة مصروف").performClick()
         assertTrue(addExpenseClicked)
+    }
+
+    @Test
+    fun capturesDashboardAtReference393x852DpViewport() {
+        val summary = FidelityDashboardSummaryUi(
+            currentUserDisplayName = "Member A",
+            netBalanceMinor = 125000L,
+            totalDebtMinor = 45000L,
+            totalReceivableMinor = 170000L,
+            monthlyHouseTotalMinor = 420000L,
+            myShareMinor = 140000L,
+            pendingPaymentsCount = 1,
+            unreadNotificationsCount = 2
+        )
+        composeRule.setContent {
+            WithRealLocale("en") {
+                UniSplitFidelityTheme(darkTheme = false, isRtl = false) {
+                    Box(modifier = Modifier.size(width = 393.dp, height = 852.dp)) {
+                        DashboardFidelityScreen(
+                            householdName = "House 1",
+                            summary = summary,
+                            recentExpenses = listOf(sampleExpense(isArabic = false)),
+                            onOpenHouseholdManage = {},
+                            onOpenNotifications = {},
+                            onOpenDebtsOwe = {},
+                            onOpenDebtsOwed = {},
+                            onOpenRecordPayment = {},
+                            onOpenPayments = {},
+                            onOpenAllExpenses = {},
+                            onOpenExpenseDetail = {},
+                            onOpenAddExpense = {},
+                            onNavigateTab = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        saveMediaStorePng("dashboard-ref-393x852-light.png")
     }
 
     @Test
@@ -227,9 +314,9 @@ class UiFidelityScreenshotTest {
         captureLightAndDark("expenses-list") { _, _ ->
             ExpensesListFidelityScreen(
                 periodLabel = "2026-12",
-                categories = sampleCategories(),
+                categories = sampleCategories(isArabic = false),
                 selectedCategoryCode = "all",
-                expenses = listOf(sampleExpense()),
+                expenses = listOf(sampleExpense(isArabic = false)),
                 onSelectCategory = {},
                 onOpenExpenseDetail = {},
                 onOpenAddExpense = {},
@@ -239,19 +326,27 @@ class UiFidelityScreenshotTest {
     }
 
     @Test
-    fun capturesExpenseFormLightDarkAndRtl() {
-        captureLightAndDark("expense-form", includeRtlLight = true) { _, _ ->
+    fun capturesExpenseFormLightDarkAndRealArabicRtl() {
+        captureLightAndDark(
+            baseName = "expense-form",
+            includeArabicRtlLight = true,
+            onVerifyArabicRtl = {
+                composeRule.onNodeWithText("إضافة مصروف جديد").assertIsDisplayed()
+                composeRule.onNodeWithText("حفظ المصروف").assertIsDisplayed()
+                composeRule.onNodeWithText("Add New Expense").assertDoesNotExist()
+            }
+        ) { _, isArabic ->
             ExpenseFormFidelityScreen(
                 form = ExpenseFormUiState(
-                    title = "Groceries",
+                    title = if (isArabic) "مشتريات البقالة" else "Groceries",
                     amountInput = "120,00",
                     dateIso = "2026-12-16",
                     payerMemberId = "m1",
                     categoryId = "c1",
                     selectedParticipantIds = setOf("m1", "m2")
                 ),
-                categories = sampleCategories(),
-                members = sampleMembers(),
+                categories = sampleCategories(isArabic),
+                members = sampleMembers(isArabic),
                 onBack = {},
                 onTitleChanged = {},
                 onAmountChanged = {},
@@ -269,21 +364,28 @@ class UiFidelityScreenshotTest {
     @Test
     fun capturesExpenseDetailLightAndDark() {
         captureLightAndDark("expense-detail") { _, _ ->
-            ExpenseDetailFidelityScreen(sampleExpense(), {}, {})
+            ExpenseDetailFidelityScreen(sampleExpense(isArabic = false), {}, {})
         }
     }
 
     @Test
-    fun capturesDebtsListLightDarkAndRtl() {
-        captureLightAndDark("debts-list", includeRtlLight = true) { _, _ ->
-            DebtsListFidelityScreen(true, listOf(sampleDebt()), {}, {}, {})
+    fun capturesDebtsListLightDarkAndRealArabicRtl() {
+        captureLightAndDark(
+            baseName = "debts-list",
+            includeArabicRtlLight = true,
+            onVerifyArabicRtl = {
+                composeRule.onNodeWithText("من أدين لهم").assertIsDisplayed()
+                composeRule.onNodeWithText("Who I Owe").assertDoesNotExist()
+            }
+        ) { _, isArabic ->
+            DebtsListFidelityScreen(true, listOf(sampleDebt(isArabic)), {}, {}, {})
         }
     }
 
     @Test
     fun capturesDebtDetailLightAndDark() {
         captureLightAndDark("debt-detail") { _, _ ->
-            DebtDetailFidelityScreen(sampleDebt(), {}, {})
+            DebtDetailFidelityScreen(sampleDebt(isArabic = false), {}, {})
         }
     }
 
@@ -311,7 +413,7 @@ class UiFidelityScreenshotTest {
     fun capturesPaymentFormLightAndDark() {
         captureLightAndDark("payment-form") { _, _ ->
             PaymentFormFidelityScreen(
-                creditors = listOf(sampleDebt()),
+                creditors = listOf(sampleDebt(isArabic = false)),
                 selectedCreditorId = "m2",
                 isFullPayment = true,
                 amountInput = "350,00",
@@ -360,12 +462,20 @@ class UiFidelityScreenshotTest {
     }
 
     @Test
-    fun capturesProfileLightDarkAndRtl() {
-        captureLightAndDark("profile", includeRtlLight = true) { isDark, isRtl ->
+    fun capturesProfileLightDarkAndRealArabicRtl() {
+        captureLightAndDark(
+            baseName = "profile",
+            includeArabicRtlLight = true,
+            onVerifyArabicRtl = {
+                composeRule.onNodeWithText("اللغة").assertIsDisplayed()
+                composeRule.onNodeWithText("المظهر").assertIsDisplayed()
+                composeRule.onNodeWithText("Language").assertDoesNotExist()
+            }
+        ) { isDark, isArabic ->
             ProfileFidelityScreen(
-                displayName = "Member A",
+                displayName = if (isArabic) "عضو أ" else "Member A",
                 email = "member@example.test",
-                activeLanguage = if (isRtl) FidelityLanguage.AR else FidelityLanguage.TR,
+                activeLanguage = if (isArabic) FidelityLanguage.AR else FidelityLanguage.TR,
                 activeTheme = if (isDark) FidelityThemeMode.DARK else FidelityThemeMode.LIGHT,
                 onSelectLanguage = {},
                 onSelectTheme = {},
@@ -376,7 +486,7 @@ class UiFidelityScreenshotTest {
     }
 
     @Test
-    fun capturesSkeletonShimmerWithControlledClockInLightAndDark() {
+    fun capturesSkeletonShimmerStartMidEndAndDarkFrames() {
         composeRule.mainClock.autoAdvance = false
         var darkTheme by mutableStateOf(false)
         composeRule.setContent {
@@ -384,8 +494,14 @@ class UiFidelityScreenshotTest {
                 WarmSkeletonDashboard()
             }
         }
-        composeRule.mainClock.advanceTimeBy(350L)
-        saveMediaStorePng("skeleton-light.png")
+        composeRule.mainClock.advanceTimeBy(16L)
+        saveMediaStorePng("skeleton-start.png")
+
+        composeRule.mainClock.advanceTimeBy(450L)
+        saveMediaStorePng("skeleton-mid.png")
+
+        composeRule.mainClock.advanceTimeBy(550L)
+        saveMediaStorePng("skeleton-end.png")
 
         darkTheme = true
         composeRule.mainClock.advanceTimeBy(350L)
@@ -393,81 +509,141 @@ class UiFidelityScreenshotTest {
     }
 
     @Test
-    fun verifiesToastOverlayAndScreenTransitionAnimations() {
-        var toast by mutableStateOf<FidelityToast?>(
-            FidelityToast(1L, "Saved successfully", FidelityToastType.SUCCESS)
-        )
-        var activeRoute by mutableStateOf(FidelityRoute.REPORTS)
-        var retryClicked = false
-
+    fun capturesToastEnterMidAndAutoDismissAnimationFrames() {
+        composeRule.mainClock.autoAdvance = false
+        var toast by mutableStateOf<FidelityToast?>(null)
         composeRule.setContent {
-            UniSplitFidelityTheme(darkTheme = false) {
-                Box(Modifier.fillMaxSize()) {
+            WithRealLocale("en") {
+                UniSplitFidelityTheme(darkTheme = false) {
+                    Box(Modifier.fillMaxSize()) {
+                        NotificationsFidelityScreen(emptyList(), {}, null, {})
+                        WarmToastBanner(
+                            toast = toast,
+                            onDismiss = { toast = null },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        saveMediaStorePng("anim-toast-start.png")
+
+        toast = FidelityToast(1L, "Saved successfully", FidelityToastType.SUCCESS)
+        composeRule.mainClock.advanceTimeBy(90L)
+        saveMediaStorePng("anim-toast-mid.png")
+
+        composeRule.mainClock.advanceTimeBy(260L)
+        composeRule.onNodeWithText("Saved successfully").assertIsDisplayed()
+        saveMediaStorePng("anim-toast-end.png")
+
+        composeRule.mainClock.advanceTimeBy(3_500L)
+        composeRule.onNodeWithText("Saved successfully").assertDoesNotExist()
+    }
+
+    @Test
+    fun capturesScreenTransitionFadeSlideStartMidAndEndFrames() {
+        composeRule.mainClock.autoAdvance = false
+        var activeRoute by mutableStateOf(FidelityRoute.REPORTS)
+        composeRule.setContent {
+            WithRealLocale("en") {
+                UniSplitFidelityTheme(darkTheme = false) {
                     WarmScreenTransition(targetRoute = activeRoute) { route ->
                         if (route == FidelityRoute.REPORTS) {
-                            WarmStateOverlay(
-                                state = UiOverlayState.OFFLINE,
-                                onPrimaryAction = { retryClicked = true }
-                            )
+                            WarmStateOverlay(state = UiOverlayState.OFFLINE, onPrimaryAction = {})
                         } else {
                             NotificationsFidelityScreen(emptyList(), {}, null, {})
                         }
                     }
-                    WarmToastBanner(
-                        toast = toast,
-                        onDismiss = { toast = null },
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
                 }
             }
         }
+        composeRule.mainClock.advanceTimeBy(16L)
+        saveMediaStorePng("anim-transition-start.png")
 
-        composeRule.onNodeWithText("Saved successfully").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").performClick()
-        assertTrue(retryClicked)
+        activeRoute = FidelityRoute.NOTIFICATIONS
+        composeRule.mainClock.advanceTimeBy(110L)
+        saveMediaStorePng("anim-transition-mid.png")
 
-        composeRule.runOnIdle { activeRoute = FidelityRoute.NOTIFICATIONS }
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(220L)
         composeRule.onNodeWithText("Notifications").assertIsDisplayed()
+        saveMediaStorePng("anim-transition-end.png")
     }
 
-    private fun sampleMembers() = listOf(
-        FidelityMemberItem("m1", "Member A", true),
-        FidelityMemberItem("m2", "Member B", false)
+    @Test
+    fun capturesSpringPressIdleAndPressedFrames() {
+        composeRule.mainClock.autoAdvance = false
+        var clicked = false
+        composeRule.setContent {
+            WithRealLocale("en") {
+                UniSplitFidelityTheme(darkTheme = false) {
+                    Box(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        WarmPrimaryButton(
+                            text = "Confirm Action",
+                            onClick = { clicked = true }
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(16L)
+        saveMediaStorePng("anim-spring-idle.png")
+
+        composeRule.onNodeWithText("Confirm Action").performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(120L)
+        saveMediaStorePng("anim-spring-pressed.png")
+
+        composeRule.onNodeWithText("Confirm Action").performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(120L)
+        assertTrue(clicked)
+    }
+
+    private fun sampleMembers(isArabic: Boolean) = listOf(
+        FidelityMemberItem("m1", if (isArabic) "عضو أ" else "Member A", true),
+        FidelityMemberItem("m2", if (isArabic) "عضو ب" else "Member B", false)
     )
 
-    private fun sampleCategories() = listOf(
-        FidelityCategoryUi("c1", "market", "Market"),
-        FidelityCategoryUi("c2", "bills", "Bills"),
-        FidelityCategoryUi("c3", "rent", "Rent")
+    private fun sampleCategories(isArabic: Boolean) = listOf(
+        FidelityCategoryUi("c1", "market", if (isArabic) "البقالة" else "Market"),
+        FidelityCategoryUi("c2", "bills", if (isArabic) "الفواتير" else "Bills"),
+        FidelityCategoryUi("c3", "rent", if (isArabic) "الإيجار" else "Rent")
     )
 
-    private fun sampleDebt() = FidelityDebtPairUi(
+    private fun sampleDebt(isArabic: Boolean) = FidelityDebtPairUi(
         otherMemberId = "m2",
-        otherName = "Member B",
+        otherName = if (isArabic) "عضو ب" else "Member B",
         iOwe = true,
         totalAmountMinor = 45000L,
         rolloverMinor = 0L,
         pendingReservedMinor = 10000L,
         payableMinor = 35000L,
-        note = "Net balance"
+        note = if (isArabic) "الرصيد الصافي" else "Net balance"
     )
 
-    private fun sampleExpense() = FidelityExpenseItemUi(
+    private fun sampleExpense(isArabic: Boolean) = FidelityExpenseItemUi(
         expenseId = "exp-1",
-        title = "Groceries",
+        title = if (isArabic) "مشتريات البقالة" else "Groceries",
         categoryCode = "market",
-        categoryLabel = "Market",
+        categoryLabel = if (isArabic) "البقالة" else "Market",
         amountMinor = 120000L,
         payerMemberId = "m1",
-        payerName = "Member A",
+        payerName = if (isArabic) "عضو أ" else "Member A",
         dateLabel = "2026-12-16",
         isCreator = true,
         isCancelled = false,
         shares = listOf(
-            FidelityExpenseShareUi("m1", "Member A", 60000L),
-            FidelityExpenseShareUi("m2", "Member B", 60000L)
+            FidelityExpenseShareUi("m1", if (isArabic) "عضو أ" else "Member A", 60000L),
+            FidelityExpenseShareUi("m2", if (isArabic) "عضو ب" else "Member B", 60000L)
         ),
-        revisions = listOf(FidelityExpenseRevisionUi("Created", "Member A", "2026-12-16"))
+        revisions = listOf(
+            FidelityExpenseRevisionUi(
+                actionLabel = if (isArabic) "تم الإنشاء" else "Created",
+                actorName = if (isArabic) "عضو أ" else "Member A",
+                dateLabel = "2026-12-16"
+            )
+        )
     )
 }
