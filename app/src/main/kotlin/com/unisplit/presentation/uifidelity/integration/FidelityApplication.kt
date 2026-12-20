@@ -10,12 +10,14 @@
 package com.unisplit.presentation.uifidelity.integration
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -166,7 +168,13 @@ fun FidelityApplication(
             if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
         UniSplitFidelityTheme(darkTheme = isDarkTheme, isRtl = language.isRtl) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
                 if (state.isLoading) {
                     WarmSkeletonDashboard()
                 } else if (state.error != null && state.household == null &&

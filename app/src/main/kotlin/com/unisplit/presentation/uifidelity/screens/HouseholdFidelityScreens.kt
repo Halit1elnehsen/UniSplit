@@ -52,6 +52,7 @@ import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
+import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityHouseholdUi
 import com.unisplit.presentation.uifidelity.model.FidelityMemberItem
@@ -200,6 +201,7 @@ fun CreateHouseholdFidelityScreen(
             singleLine = true,
             enabled = !isSubmitting,
             shape = RoundedCornerShape(16.dp),
+            colors = warmOutlinedTextFieldColors(),
             placeholder = { Text(stringResource(R.string.ui_house_name_placeholder)) }
         )
         errorMessage?.let {
@@ -298,6 +300,7 @@ fun JoinHouseholdFidelityScreen(
             singleLine = true,
             enabled = !isSubmitting,
             shape = RoundedCornerShape(16.dp),
+            colors = warmOutlinedTextFieldColors(),
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
             placeholder = { Text(stringResource(R.string.ui_house_join_placeholder)) }
         )

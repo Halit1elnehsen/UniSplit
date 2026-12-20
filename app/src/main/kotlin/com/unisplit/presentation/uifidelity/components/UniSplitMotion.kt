@@ -52,8 +52,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,17 +162,19 @@ fun WarmPrimaryButton(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val ext = LocalUniSplitColors.current
     Surface(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(50.dp)
+            .clip(RoundedCornerShape(18.dp))
             .warmSpringClickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        shadowElevation = if (enabled && !ext.isDark) 2.dp else 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -227,18 +231,20 @@ fun WarmOutlinedButton(
     )
     val arrowShiftPx = with(LocalDensity.current) { arrowShift.toPx() } *
         FidelityMotionMath.arrowShiftDirectionSign(isRtl)
+    val ext = LocalUniSplitColors.current
     Surface(
         modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(16.dp))
             .warmSpringClickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (enabled && !ext.isDark) 1.dp else 0.dp
     ) {
         Row(
             modifier = Modifier
@@ -421,6 +427,16 @@ fun WarmConfirmDialog(
 }
 
 @Composable
+fun warmOutlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    disabledContainerColor = MaterialTheme.colorScheme.surface,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    disabledBorderColor = MaterialTheme.colorScheme.outline
+)
+
+@Composable
 fun WarmCardContainer(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.surface,
@@ -428,11 +444,13 @@ fun WarmCardContainer(
     shape: Shape = RoundedCornerShape(20.dp),
     content: @Composable () -> Unit
 ) {
+    val isDark = LocalUniSplitColors.current.isDark
     Surface(
         modifier = modifier,
         shape = shape,
         color = color,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (isDark) 0.dp else 2.dp
     ) {
         content()
     }
@@ -467,15 +485,15 @@ fun WarmTopBar(
 ) {
     val ext = LocalUniSplitColors.current
     Column(modifier = Modifier.fillMaxWidth().background(ext.surfaceFlat)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onBack != null) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterStart)
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .warmSpringClickable(onClick = onBack),
@@ -488,18 +506,44 @@ fun WarmTopBar(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 44.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (trailing != null) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = trailing
+                    )
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (trailing != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (trailing != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -548,8 +592,8 @@ fun WarmBottomNavBar(activeRoute: FidelityRoute, onSelect: (FidelityRoute) -> Un
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(48.dp)
-                            .height(28.dp)
+                            .width(52.dp)
+                            .height(30.dp)
                             .graphicsLayer {
                                 scaleX = indicatorScale
                                 scaleY = indicatorScale
