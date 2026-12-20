@@ -106,10 +106,12 @@ fun FidelityApplication(
     val localizedContext = remember(baseContext, localizedConfiguration) {
         baseContext.createConfigurationContext(localizedConfiguration)
     }
-    val rootRoute = if (state.household == null && !state.isLoading && state.error == null) {
-        FidelityRoute.HOUSE_NONE
-    } else {
-        FidelityRoute.DASHBOARD
+    val rootRoute = when {
+        state.household != null || state.error != null -> FidelityRoute.DASHBOARD
+        state.isLoading && backStackNames.firstOrNull() == FidelityRoute.HOUSE_NONE.name ->
+            FidelityRoute.HOUSE_NONE
+        state.isLoading -> FidelityRoute.DASHBOARD
+        else -> FidelityRoute.HOUSE_NONE
     }
     val backStack = FidelityBackStack.deserialize(backStackNames, rootRoute)
     val currentRoute = backStack.current
@@ -181,12 +183,12 @@ fun FidelityApplication(
     }
 
     fun navigateBack() {
-        if (!state.isSubmitting) {
+        if (!state.isSubmitting && !state.isLoading) {
             backStackNames = backStack.pop(rootRoute).serialize()
         }
     }
 
-    BackHandler(enabled = !state.isLoading && (backStack.canPop(rootRoute) || state.isSubmitting)) {
+    BackHandler(enabled = backStack.canPop(rootRoute) || state.isSubmitting) {
         navigateBack()
     }
 

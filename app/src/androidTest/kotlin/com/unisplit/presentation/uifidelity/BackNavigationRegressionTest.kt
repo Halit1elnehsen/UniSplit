@@ -123,6 +123,63 @@ class BackNavigationRegressionTest {
     }
 
     @Test
+    fun subScreenBackDoesNotExitDuringLoadingOrSubmittingAndReturnsOnceIdle() {
+        var uiState by mutableStateOf(sampleHouseholdState())
+        composeRule.setContent {
+            FidelityApplication(
+                state = uiState,
+                actions = dashboardActions(
+                    onExpenseDescriptionChanged = {
+                        uiState = uiState.copy(expenseDescription = it)
+                    }
+                ),
+                isDarkTheme = false,
+                onToggleTheme = {},
+                onSignOut = {}
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(str(R.string.ui_dash_quick_expense))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(str(R.string.ui_exp_title_placeholder))
+            .performTextInput("Elektrik")
+        composeRule.waitForIdle()
+
+        // While loading on a sub-screen, BackHandler stays enabled and prevents exiting the app.
+        composeRule.runOnUiThread { uiState = uiState.copy(isLoading = true) }
+        composeRule.waitForIdle()
+        assertTrue(hasEnabledBackCallbacks())
+        dispatchSystemBack()
+        composeRule.waitForIdle()
+        assertFalse(composeRule.activity.isFinishing)
+        assertTrue(hasEnabledBackCallbacks())
+
+        // While submitting on a sub-screen, BackHandler stays enabled and preserves form state.
+        composeRule.runOnUiThread { uiState = uiState.copy(isLoading = false, isSubmitting = true) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Elektrik").assertIsDisplayed()
+        assertTrue(hasEnabledBackCallbacks())
+        dispatchSystemBack()
+        composeRule.waitForIdle()
+        assertFalse(composeRule.activity.isFinishing)
+        composeRule.onNodeWithText("Elektrik").assertIsDisplayed()
+
+        // Once idle again, system back returns to Dashboard and preserves unsaved input.
+        composeRule.runOnUiThread { uiState = uiState.copy(isSubmitting = false) }
+        composeRule.waitForIdle()
+        dispatchSystemBack()
+        composeRule.waitForIdle()
+        assertFalse(composeRule.activity.isFinishing)
+        assertFalse(hasEnabledBackCallbacks())
+        composeRule.onNodeWithTag("dashboard-net-balance-amount").assertIsDisplayed()
+        assertEquals("Elektrik", uiState.expenseDescription)
+    }
+
+    @Test
     fun householdBackNavigatesSecondaryTabsBeforeAllowingExitAtDashboard() {
         composeRule.setContent {
             FidelityApplication(
