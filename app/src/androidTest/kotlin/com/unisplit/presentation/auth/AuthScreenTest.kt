@@ -266,6 +266,7 @@ class AuthScreenTest {
         }
         compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+        compose.onNodeWithTag("auth.password.failure.underline").assertIsDisplayed()
         compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
         val startBounds = compose.onNodeWithTag(
             "auth.password.ball.0",
@@ -286,6 +287,7 @@ class AuthScreenTest {
             "Password balls should fall in a staggered cascade",
             middleBounds.top > lastBallMiddleBounds.top
         )
+        compose.onNodeWithTag("auth.password.failure.underline").assertIsDisplayed()
         compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
 
         compose.mainClock.advanceTimeBy(460L)

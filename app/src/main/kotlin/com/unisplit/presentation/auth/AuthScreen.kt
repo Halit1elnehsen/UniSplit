@@ -1128,9 +1128,14 @@ private fun PasswordFieldDecoration(
         listOf(Color(0xFF6D4C38), Espresso, Color(0xFF1A0F0A))
     }
     BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(28.dp).testTag("$tagPrefix.balls"),
+        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("$tagPrefix.balls"),
         contentAlignment = Alignment.CenterStart
     ) {
+        PasswordFailureUnderline(
+            isVisible = state.error == AuthError.InvalidCredentials && value.isNotEmpty(),
+            progress = failureProgress.value,
+            tag = "$tagPrefix.failure.underline"
+        )
         if (passwordVisible && !state.passwordSuccess) {
             Box(
                 modifier = Modifier
@@ -1218,6 +1223,32 @@ private fun PasswordFieldDecoration(
                     Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PasswordFailureUnderline(isVisible: Boolean, progress: Float, tag: String) {
+    Canvas(modifier = Modifier.fillMaxSize().testTag(tag)) {
+        if (isVisible) {
+            val startY = 35.dp.toPx() + progress * 2.dp.toPx()
+            val endY = 35.dp.toPx() + progress * 15.dp.toPx()
+            val underline = Path().apply {
+                moveTo(0f, startY)
+                cubicTo(
+                    size.width * 0.28f,
+                    startY + progress * 5.dp.toPx(),
+                    size.width * 0.68f,
+                    endY,
+                    size.width,
+                    endY
+                )
+            }
+            drawPath(
+                path = underline,
+                color = Terracotta.copy(alpha = 1f - progress * 0.28f),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
         }
     }
 }
