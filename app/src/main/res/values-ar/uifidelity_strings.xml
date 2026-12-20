@@ -57,7 +57,7 @@
     <string name="ui_house_create_submit">إنشاء المنزل</string>
     <string name="ui_house_join_title">الانضمام إلى منزل</string>
     <string name="ui_house_join_subtitle">أدخل رمز الدعوة الصالح لمرة واحدة لمدة 24 ساعة.</string>
-    <string name="ui_house_join_placeholder">رمز الدعوة المكون من 64 حرفاً</string>
+    <string name="ui_house_join_placeholder">رمز الدعوة المكون من 8 أحرف</string>
     <string name="ui_house_join_rate_limit">يُسمح بحد أقصى 5 محاولات فاشلة خلال 15 دقيقة.</string>
     <string name="ui_house_join_submit">الانضمام إلى المنزل</string>
     <string name="ui_house_manage_title">إدارة المنزل</string>

@@ -11,10 +11,13 @@ import com.unisplit.domain.expense.ExpenseError
 import com.unisplit.domain.expense.ExpenseRepository
 import com.unisplit.domain.expense.ExpenseResult
 import com.unisplit.domain.household.HouseholdError
+import com.unisplit.domain.household.HouseholdInvitation
 import com.unisplit.domain.household.HouseholdMember
+import com.unisplit.domain.household.HouseholdMembership
 import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.HouseholdResult
 import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.household.InvitationToken
 import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
 import com.unisplit.domain.settlement.SettlementError
@@ -241,6 +244,180 @@ class DashboardViewModelTest {
 
             assertEquals(DashboardLoadError.FORBIDDEN, viewModel.state.value.actionError)
             assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun `createInvitation generates 8-char code and join normalizes 8-char input`() =
+        runTest(dispatcher) {
+            val shortToken = requireNotNull(InvitationToken.parseShort("K7M9P2X4"))
+            io.mockk.every { invitationTokenGenerator.generate() } returns shortToken
+            coEvery {
+                householdRepository.createInvitation("house-1", shortToken, any())
+            } returns HouseholdResult.Success(
+                HouseholdInvitation("inv-1", "2026-12-21T18:30:00Z")
+            )
+            var joinedToken: InvitationToken? = null
+            coEvery { householdRepository.joinHousehold(any(), any()) } coAnswers {
+                joinedToken = firstArg()
+                HouseholdResult.Success(HouseholdMembership("house-1", "member-b", "member"))
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals("K7M9P2X4", viewModel.state.value.activeInvitationCode)
+
+            viewModel.onInvitationTokenChanged(" k7m9p2x4 ")
+            viewModel.joinHousehold()
+            advanceUntilIdle()
+
+            assertEquals("K7M9P2X4", joinedToken?.value)
+            assertEquals(false, joinedToken?.isLegacy)
+        }
+
+    @Test
+    fun `createInvitation regenerates 8-char code and idempotency key on collision`() =
+        runTest(dispatcher) {
+            val token1 = requireNotNull(InvitationToken.parseShort("AAAA1111"))
+            val token2 = requireNotNull(InvitationToken.parseShort("BBBB2222"))
+            io.mockk.every {
+                invitationTokenGenerator.generate()
+            } returnsMany listOf(token1, token2)
+            val tokens = mutableListOf<InvitationToken>()
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.createInvitation("house-1", any(), any()) } coAnswers {
+                tokens += secondArg<InvitationToken>()
+                keys += thirdArg<String>()
+                if (tokens.size == 1) {
+                    HouseholdResult.Failure(HouseholdError.InvalidInput)
+                } else {
+                    HouseholdResult.Success(HouseholdInvitation("inv-2", "2026-12-21T18:30:00Z"))
+                }
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(listOf(token1, token2), tokens)
+            assertEquals(2, keys.size)
+            assertNotEquals(keys[0], keys[1])
+            assertEquals("BBBB2222", viewModel.state.value.activeInvitationCode)
+            assertEquals(null, viewModel.state.value.invitationTokenCandidate)
+            assertEquals(null, viewModel.state.value.actionError)
+        }
+
+    @Test
+    fun `createInvitation keeps same 8-char code and idempotency key on network error`() =
+        runTest(dispatcher) {
+            val token1 = requireNotNull(InvitationToken.parseShort("CCCC3333"))
+            io.mockk.every { invitationTokenGenerator.generate() } returns token1
+            val tokens = mutableListOf<InvitationToken>()
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.createInvitation("house-1", any(), any()) } coAnswers {
+                tokens += secondArg<InvitationToken>()
+                keys += thirdArg<String>()
+                if (tokens.size == 1) {
+                    HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+                } else {
+                    HouseholdResult.Success(HouseholdInvitation("inv-3", "2026-12-21T18:30:00Z"))
+                }
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals("CCCC3333", viewModel.state.value.invitationTokenCandidate)
+
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(listOf(token1, token1), tokens)
+            assertEquals(keys[0], keys[1])
+            assertEquals("CCCC3333", viewModel.state.value.activeInvitationCode)
+            assertEquals(null, viewModel.state.value.invitationTokenCandidate)
+            io.mockk.verify(exactly = 1) { invitationTokenGenerator.generate() }
+        }
+
+    @Test
+    fun `createInvitation keeps regenerated code across network error after collision`() =
+        runTest(dispatcher) {
+            val token1 = requireNotNull(InvitationToken.parseShort("DDDD4444"))
+            val token2 = requireNotNull(InvitationToken.parseShort("EEEE5555"))
+            io.mockk.every {
+                invitationTokenGenerator.generate()
+            } returnsMany listOf(token1, token2)
+            val tokens = mutableListOf<InvitationToken>()
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.createInvitation("house-1", any(), any()) } coAnswers {
+                tokens += secondArg<InvitationToken>()
+                keys += thirdArg<String>()
+                when (tokens.size) {
+                    1 -> HouseholdResult.Failure(HouseholdError.InvalidInput)
+                    2 -> HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+                    else -> HouseholdResult.Success(
+                        HouseholdInvitation("inv-4", "2026-12-21T18:30:00Z")
+                    )
+                }
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(DashboardLoadError.NETWORK, viewModel.state.value.actionError)
+            assertEquals("EEEE5555", viewModel.state.value.invitationTokenCandidate)
+
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(listOf(token1, token2, token2), tokens)
+            assertNotEquals(keys[0], keys[1])
+            assertEquals(keys[1], keys[2])
+            assertEquals("EEEE5555", viewModel.state.value.activeInvitationCode)
+        }
+
+    @Test
+    fun `createInvitation clears candidate and key after exhausted collision retries`() =
+        runTest(dispatcher) {
+            val generated = listOf("FFFF6666", "GGGG7777", "HHHH8888", "JJJJ9999")
+                .map { requireNotNull(InvitationToken.parseShort(it)) }
+            io.mockk.every { invitationTokenGenerator.generate() } returnsMany generated
+            val tokens = mutableListOf<InvitationToken>()
+            val keys = mutableListOf<String>()
+            coEvery { householdRepository.createInvitation("house-1", any(), any()) } coAnswers {
+                tokens += secondArg<InvitationToken>()
+                keys += thirdArg<String>()
+                if (tokens.size <= 3) {
+                    HouseholdResult.Failure(HouseholdError.InvalidInput)
+                } else {
+                    HouseholdResult.Success(HouseholdInvitation("inv-5", "2026-12-21T18:30:00Z"))
+                }
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(3, tokens.size)
+            assertEquals(3, keys.toSet().size)
+            assertEquals(DashboardLoadError.GENERAL, viewModel.state.value.actionError)
+            assertEquals(null, viewModel.state.value.invitationTokenCandidate)
+
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals(4, tokens.size)
+            assertEquals(4, keys.toSet().size)
+            assertEquals("JJJJ9999", viewModel.state.value.activeInvitationCode)
         }
 
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(

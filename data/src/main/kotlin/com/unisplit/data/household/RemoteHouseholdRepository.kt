@@ -60,14 +60,19 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
         householdId: String,
         token: InvitationToken,
         key: String
-    ): HouseholdResult<HouseholdInvitation> = execute(
-        "create_invitation",
-        buildJsonObject {
-            put("p_household_id", householdId)
-            put("p_token_hash", tokenHash(token))
-            put("p_idempotency_key", key)
+    ): HouseholdResult<HouseholdInvitation> {
+        if (token.isLegacy) return HouseholdResult.Failure(HouseholdError.InvalidInput)
+        return execute(
+            "create_invitation",
+            buildJsonObject {
+                put("p_household_id", householdId)
+                put("p_token_hash", tokenHash(token))
+                put("p_idempotency_key", key)
+            }
+        ) { data ->
+            HouseholdInvitation(data.required("invitation_id"), data.required("expires_at"))
         }
-    ) { data -> HouseholdInvitation(data.required("invitation_id"), data.required("expires_at")) }
+    }
 
     override suspend fun joinHousehold(
         token: InvitationToken,
@@ -143,13 +148,19 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
     }
 
     private fun tokenHash(token: InvitationToken): String {
-        val bytes = token.value.chunked(2).map { it.toInt(HEX_RADIX).toByte() }.toByteArray()
+        val bytes = if (token.isLegacy) {
+            token.value.chunked(2).map { it.toInt(HEX_RADIX).toByte() }.toByteArray()
+        } else {
+            "$INVITE_V2_DOMAIN_PREFIX${token.value}".toByteArray(Charsets.UTF_8)
+        }
         return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
             "%02x".format(it.toInt() and BYTE_MASK)
         }
     }
+
     private companion object {
         const val BYTE_MASK = 0xff
         const val HEX_RADIX = 16
+        const val INVITE_V2_DOMAIN_PREFIX = "unisplit:invite:v2:"
     }
 }

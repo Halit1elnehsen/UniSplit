@@ -277,9 +277,8 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun joinHousehold() {
-        val token =
-            InvitationToken.parse(mutableState.value.invitationToken.trim().lowercase())
-                ?: return fail()
+        val token = InvitationToken.parse(mutableState.value.invitationToken)
+            ?: return fail()
         mutate {
             when (val result = householdRepository.joinHousehold(token, keyFor("join-household"))) {
                 is HouseholdResult.Success -> {
@@ -308,29 +307,53 @@ class DashboardViewModel @Inject constructor(
         if (!currentMember.role.equals("owner", ignoreCase = true)) {
             return fail(DashboardLoadError.FORBIDDEN)
         }
-        val token = snapshot.invitationTokenCandidate?.let(InvitationToken::parse)
+        var token = snapshot.invitationTokenCandidate?.let(InvitationToken::parseShort)
             ?: invitationTokenGenerator.generate()
         mutableState.update { it.copy(invitationTokenCandidate = token.value) }
         mutate {
-            when (
+            var attempt = 0
+            while (attempt < MAX_INVITATION_COLLISION_ATTEMPTS) {
+                attempt += 1
                 val result = householdRepository.createInvitation(
                     household.householdId,
                     token,
                     keyFor("create-invitation")
                 )
-            ) {
-                is HouseholdResult.Success -> {
-                    operationKeys.remove("create-invitation")
-                    mutableState.update {
-                        it.copy(
-                            activeInvitationCode = token.value,
-                            invitationTokenCandidate = null,
-                            invitationExpiresAt = result.value.expiresAt,
-                            feedback = null
-                        )
+                when {
+                    result is HouseholdResult.Success -> {
+                        operationKeys.remove("create-invitation")
+                        mutableState.update {
+                            it.copy(
+                                activeInvitationCode = token.value,
+                                invitationTokenCandidate = null,
+                                invitationExpiresAt = result.value.expiresAt,
+                                feedback = null
+                            )
+                        }
+                        return@mutate
+                    }
+                    result is HouseholdResult.Failure &&
+                        result.error == HouseholdError.InvalidInput -> {
+                        operationKeys.remove("create-invitation")
+                        if (attempt < MAX_INVITATION_COLLISION_ATTEMPTS) {
+                            token = invitationTokenGenerator.generate()
+                            mutableState.update {
+                                it.copy(invitationTokenCandidate = token.value)
+                            }
+                        } else {
+                            mutableState.update { it.copy(invitationTokenCandidate = null) }
+                            fail(result.error.toLoadError())
+                        }
+                    }
+                    result is HouseholdResult.Failure -> {
+                        if (result.error == HouseholdError.IdempotencyConflict) {
+                            operationKeys.remove("create-invitation")
+                            mutableState.update { it.copy(invitationTokenCandidate = null) }
+                        }
+                        fail(result.error.toLoadError())
+                        return@mutate
                     }
                 }
-                is HouseholdResult.Failure -> fail(result.error.toLoadError())
             }
         }
     }
@@ -699,5 +722,9 @@ class DashboardViewModel @Inject constructor(
         SettlementError.NetworkUnavailable -> DashboardLoadError.NETWORK
         SettlementError.NotConfigured -> DashboardLoadError.NOT_CONFIGURED
         else -> DashboardLoadError.GENERAL
+    }
+
+    private companion object {
+        const val MAX_INVITATION_COLLISION_ATTEMPTS = 3
     }
 }

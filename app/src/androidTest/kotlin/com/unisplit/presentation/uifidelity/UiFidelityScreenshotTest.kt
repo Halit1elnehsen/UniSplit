@@ -234,7 +234,7 @@ class UiFidelityScreenshotTest {
     fun capturesJoinHouseholdLightAndDark() {
         captureLightAndDark("house-join") { _, _ ->
             JoinHouseholdFidelityScreen(
-                invitationToken = "a".repeat(16),
+                invitationToken = "K7M9P2X4",
                 isSubmitting = false,
                 onTokenChanged = {},
                 onBack = {},

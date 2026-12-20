@@ -94,7 +94,7 @@
     <string name="household_join">Join household</string>
     <string name="household_name">Household name</string>
     <string name="household_rules">Up to 20 active members. Currency is TRY. An owner must transfer ownership before leaving.</string>
-    <string name="household_invitation_help">Enter the 64-character invitation token shared by a household member. It expires after 24 hours and can be used once.</string>
+    <string name="household_invitation_help">Enter the 8-character invitation code shared by a household owner. It expires after 24 hours and can be used once.</string>
     <string name="household_invitation_token">Invitation token</string>
     <string name="debt_you_owe">You owe</string>
     <string name="debt_owes_you">Owes you</string>

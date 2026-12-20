@@ -43,10 +43,11 @@ p_idempotency_key (1–128 karakter) alır ve JSONB ok/data veya ok/code döndü
 | join_household | p_token, p_idempotency_key | household_id, member_id, role |
 | transfer_ownership | p_household_id, p_target_member_id, p_idempotency_key | household_id, new_owner_member_id |
 
-Davet tokenı istemcide 32 güvenli rastgele bayttan küçük harfli hex olarak üretilir.
-SHA-256 ham baytlar üzerinden hesaplanır. Oluşturma yalnız hash alır. Yeniden deneme
-aynı token ve anahtarı kullanır. Ham token yalnız katılma isteğinde iletilir.
-Geçersiz davetler INVALID_INVITATION, beş başarısız deneme sonrası RATE_LIMITED
+Yeni davet kodu istemcide `SecureRandom` ile tam 8 karakterli büyük harf ve rakamdan (`[A-Z0-9]{8}`) üretilir.
+`create_invitation` yalnız alan ayrımlı SHA-256 hash (`SHA-256(UTF8("unisplit:invite:v2:" || code))`) alır; ham kod sunucuda saklanmaz.
+Ağ veya geçici hatalarda yeniden deneme aynı kod ve aynı idempotency anahtarını kullanır; davet kodu hash çakışmasında (`INVALID_INPUT`) istemci yeni güvenli 8 karakterli kod ve yeni idempotency anahtarı üreterek sınırlı sayıda otomatik tekrar dener. Ham kod yalnız `join_household` isteğinde iletilir.
+Geriye dönük uyumluluk için süresi dolmamış eski 64 karakterli hex davet kodları kesilmeden/dönüştürülmeden (`SHA-256(decode(lower(hex), 'hex'))`) kabul edilmeye devam eder.
+Geçersiz davetler `INVALID_INVITATION`, beş başarısız deneme sonrası `RATE_LIMITED`
 döndürür. Pencere kullanıcı bazında 15 dakikadır. Aynı anahtarın aynı istekle
 tekrarı denemeyi yeniden saymaz. Başarılı tekrarlar güncel yetkiyi doğrular.
 

@@ -46,24 +46,42 @@ class RemoteHouseholdRepositoryTest {
     }
 
     @Test
-    fun `invitation sends hash instead of raw token and join sends token`() = runTest {
-        val gateway = FakeGateway(
-            buildJsonObject {
-                put("ok", false)
-                put("code", "INVALID_INVITATION")
-            }
-        )
-        val token = requireNotNull(InvitationToken.parse("ab".repeat(32)))
-        val repo = RemoteHouseholdRepository(gateway)
-        repo.createInvitation("house", token, "invite-1")
-        assertEquals("create_invitation", gateway.method)
-        assertEquals(64, gateway.params["p_token_hash"]?.jsonPrimitive?.content?.length)
-        assertTrue(gateway.params.values.none { it.toString().contains(token.value) })
-        val result = repo.joinHousehold(token, "join-1")
-        assertEquals("join_household", gateway.method)
-        assertEquals(token.value, gateway.params["p_token"]?.jsonPrimitive?.content)
-        assertEquals(HouseholdResult.Failure(HouseholdError.InvalidInvitation), result)
-    }
+    fun `invitation sends domain-separated hash for 8-char code and join supports both formats`() =
+        runTest {
+            val gateway = FakeGateway(
+                buildJsonObject {
+                    put("ok", false)
+                    put("code", "INVALID_INVITATION")
+                }
+            )
+            val shortToken = requireNotNull(InvitationToken.parseShort("K7M9P2X4"))
+            val legacyToken = requireNotNull(InvitationToken.parse("ab".repeat(32)))
+            val repo = RemoteHouseholdRepository(gateway)
+
+            // Legacy 64-char token cannot be used to create new invitations.
+            assertEquals(
+                HouseholdResult.Failure(HouseholdError.InvalidInput),
+                repo.createInvitation("house", legacyToken, "invite-legacy")
+            )
+
+            // New 8-char code hashes with domain prefix and never transmits raw code.
+            repo.createInvitation("house", shortToken, "invite-1")
+            assertEquals("create_invitation", gateway.method)
+            val sentHash = gateway.params["p_token_hash"]?.jsonPrimitive?.content
+            assertEquals(64, sentHash?.length)
+            assertTrue(gateway.params.values.none { it.toString().contains(shortToken.value) })
+
+            val shortJoin = repo.joinHousehold(shortToken, "join-short")
+            assertEquals("join_household", gateway.method)
+            assertEquals("K7M9P2X4", gateway.params["p_token"]?.jsonPrimitive?.content)
+            assertEquals(HouseholdResult.Failure(HouseholdError.InvalidInvitation), shortJoin)
+
+            // Legacy 64-char token remains accepted on join without truncation.
+            val legacyJoin = repo.joinHousehold(legacyToken, "join-legacy")
+            assertEquals("join_household", gateway.method)
+            assertEquals(legacyToken.value, gateway.params["p_token"]?.jsonPrimitive?.content)
+            assertEquals(HouseholdResult.Failure(HouseholdError.InvalidInvitation), legacyJoin)
+        }
 
     @Test
     fun mapsCurrentHouseholdMembersAndNotFound() = runTest {
