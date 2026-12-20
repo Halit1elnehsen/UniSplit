@@ -152,6 +152,50 @@ class FidelityUiMapperTest {
         assertTrue(mapped[1].isReversed)
     }
 
+    @Test
+    fun referenceDebtAndPendingPaymentScenarioComputesExactPayableRemaining() {
+        val state = DashboardUiState(
+            userId = "user-a",
+            household = HouseholdSnapshot(
+                householdId = "house-1",
+                currentMemberId = "member-a",
+                name = "Kampüs 4B Daire",
+                members = listOf(
+                    HouseholdMember("member-a", "Emre Kaya", "owner"),
+                    HouseholdMember("member-b", "Selin Demir", "member")
+                )
+            ),
+            balance = HouseholdBalance(
+                householdId = "house-1",
+                pairs = listOf(BalancePair("member-a", "member-b", MinorAmount(32_000L))),
+                members = listOf(
+                    MemberBalance("member-a", -32_000L),
+                    MemberBalance("member-b", 32_000L)
+                )
+            ),
+            settlements = listOf(
+                SettlementRecord(
+                    settlementId = "set-pending",
+                    payerMemberId = "member-a",
+                    receiverMemberId = "member-b",
+                    amount = MinorAmount(20_000L),
+                    status = "pending"
+                )
+            )
+        )
+
+        val summary = FidelityUiMapper.dashboardSummary(state)
+        val debt = FidelityUiMapper.debts(state).single()
+
+        assertEquals(-32_000L, summary.netBalanceMinor)
+        assertEquals(32_000L, summary.totalDebtMinor)
+        assertEquals(0L, summary.totalReceivableMinor)
+        assertEquals(1, summary.pendingPaymentsCount)
+        assertEquals(32_000L, debt.totalAmountMinor)
+        assertEquals(20_000L, debt.pendingReservedMinor)
+        assertEquals(12_000L, debt.payableMinor)
+    }
+
     private fun stateWithHousehold(
         settlements: List<SettlementRecord> = emptyList()
     ): DashboardUiState {

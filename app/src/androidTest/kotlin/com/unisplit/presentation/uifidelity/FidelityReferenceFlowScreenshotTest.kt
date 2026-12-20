@@ -45,6 +45,7 @@ import com.unisplit.domain.balance.BalancePair
 import com.unisplit.domain.balance.BalancePeriod
 import com.unisplit.domain.balance.HouseholdBalance
 import com.unisplit.domain.balance.HouseholdPeriodBalance
+import com.unisplit.domain.balance.MemberBalance
 import com.unisplit.domain.expense.ExpenseCategory
 import com.unisplit.domain.expense.ExpenseRevision
 import com.unisplit.domain.expense.ExpenseSplit
@@ -195,7 +196,7 @@ class FidelityReferenceFlowScreenshotTest {
                             onPreparePayment = { creditorId ->
                                 state.value = state.value.copy(
                                     selectedCreditorMemberId = creditorId,
-                                    paymentAmount = "120,00",
+                                    paymentAmount = "120.00",
                                     availablePaymentMinor = 12_000L
                                 )
                             }
@@ -207,6 +208,8 @@ class FidelityReferenceFlowScreenshotTest {
                 }
             }
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("-320,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-08-dashboard-light.png")
 
             composeRule.runOnIdle { darkTheme.value = true }
@@ -240,26 +243,35 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
-            // Navigate to Debts tab -> Debt Detail
+            // Navigate to Debts tab -> Debt Detail (320 TL total / 200 TL pending / 120 TL payable)
             composeRule.onNodeWithText("Borçlar").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-12-debts-light.png")
 
             composeRule.onNodeWithText("Selin Demir").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("120,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("Ödeme Kaydı Oluştur").assertIsDisplayed()
             saveReferencePng("ref425-13-debt-detail-light.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
-            // Navigate to Dashboard -> Payments -> Payment Form
+            // Navigate to Dashboard -> Payments -> Payment Form (consistent 320 / 200 / 120 TL)
             composeRule.onNodeWithText("Ana Sayfa").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Bekleyen Ödeme Talepleri").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-14-payments-light.png")
 
             composeRule.onNodeWithText("+ Kaydet").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
+            composeRule.onNodeWithText("120,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-15-payment-add-light.png")
             // PaymentForm onBack returns directly to Debts (which has bottom navigation)
             composeRule.onNodeWithContentDescription("Geri").performClick()
@@ -440,7 +452,10 @@ class FidelityReferenceFlowScreenshotTest {
                 pairs = listOf(
                     BalancePair("member-a", "member-b", MinorAmount(32_000L))
                 ),
-                members = emptyList()
+                members = listOf(
+                    MemberBalance("member-a", -32_000L),
+                    MemberBalance("member-b", 32_000L)
+                )
             ),
             periodBalance = HouseholdPeriodBalance(
                 householdId = "house-1",
@@ -462,7 +477,7 @@ class FidelityReferenceFlowScreenshotTest {
             expenseParticipantIds = setOf("member-a", "member-b"),
             expenseAmount = "400",
             selectedCreditorMemberId = "member-b",
-            paymentAmount = "120,00",
+            paymentAmount = "120.00",
             availablePaymentMinor = 12_000L
         )
     }
