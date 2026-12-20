@@ -44,7 +44,7 @@ data class AuthUiState(
     val resendConfirmationVisible: Boolean = false,
     val verificationErrorSequence: Int = 0,
     val verificationSuccess: Boolean = false,
-    val passwordErrorSequence: Int = 0,
+    val failedPasswordLength: Int = 0,
     val passwordSuccess: Boolean = false,
     val isGoogleSignInConfigured: Boolean = false
 )
@@ -90,12 +90,12 @@ class AuthViewModel @Inject constructor(
 
     fun onModeChanged(mode: AuthFormMode) {
         mutableState.update {
-            it.copy(mode = mode, passwordConfirmation = "", error = null)
+            it.copy(mode = mode, passwordConfirmation = "", error = null, failedPasswordLength = 0)
         }
     }
 
     fun onEmailChanged(email: String) {
-        mutableState.update { it.copy(email = email, error = null) }
+        mutableState.update { it.copy(email = email, error = null, failedPasswordLength = 0) }
     }
 
     fun onDisplayNameChanged(displayName: String) {
@@ -107,23 +107,14 @@ class AuthViewModel @Inject constructor(
             it.copy(
                 password = password,
                 error = null,
-                passwordErrorSequence = 0,
+                failedPasswordLength = 0,
                 passwordSuccess = false
             )
         }
     }
 
     fun onPasswordErrorAnimationComplete() {
-        mutableState.update { current ->
-            if (
-                current.error == AuthError.InvalidCredentials &&
-                current.passwordErrorSequence > 0
-            ) {
-                current.copy(password = "", passwordErrorSequence = 0)
-            } else {
-                current
-            }
-        }
+        mutableState.update { it.copy(failedPasswordLength = 0) }
     }
 
     fun onPasswordConfirmationChanged(password: String) {
@@ -309,7 +300,7 @@ class AuthViewModel @Inject constructor(
             it.copy(
                 isLoading = true,
                 error = null,
-                passwordErrorSequence = 0,
+                failedPasswordLength = 0,
                 passwordSuccess = false
             )
         }
@@ -429,15 +420,13 @@ class AuthViewModel @Inject constructor(
                 }
             }
             is AuthResult.Failure -> {
+                val invalidCredentials = result.error == AuthError.InvalidCredentials
                 mutableState.update {
                     it.copy(
                         isLoading = false,
                         error = result.error,
-                        passwordErrorSequence = if (result.error == AuthError.InvalidCredentials) {
-                            it.passwordErrorSequence + 1
-                        } else {
-                            it.passwordErrorSequence
-                        }
+                        password = if (invalidCredentials) "" else it.password,
+                        failedPasswordLength = if (invalidCredentials) password.length else 0
                     )
                 }
             }

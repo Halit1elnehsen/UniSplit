@@ -129,13 +129,13 @@ class AuthViewModelTest {
 
         assertFalse(viewModel.state.value.isLoading)
         assertEquals(AuthError.InvalidCredentials, viewModel.state.value.error)
-        assertEquals(1, viewModel.state.value.passwordErrorSequence)
-        assertEquals("ValidPass123!", viewModel.state.value.password)
+        assertEquals("ValidPass123!".length, viewModel.state.value.failedPasswordLength)
+        assertEquals("", viewModel.state.value.password)
 
         viewModel.onPasswordErrorAnimationComplete()
 
         assertEquals("", viewModel.state.value.password)
-        assertEquals(0, viewModel.state.value.passwordErrorSequence)
+        assertEquals(0, viewModel.state.value.failedPasswordLength)
     }
 
     @Test
@@ -154,7 +154,7 @@ class AuthViewModelTest {
 
             assertEquals(AuthError.NetworkUnavailable, viewModel.state.value.error)
             assertEquals("ValidPass123!", viewModel.state.value.password)
-            assertEquals(0, viewModel.state.value.passwordErrorSequence)
+            assertEquals(0, viewModel.state.value.failedPasswordLength)
             assertFalse(viewModel.state.value.passwordSuccess)
         }
 

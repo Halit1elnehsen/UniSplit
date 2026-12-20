@@ -204,13 +204,12 @@ class AuthScreenTest {
     }
 
     @Test
-    fun invalidPasswordDropsBallsThenClearsFieldWhileKeepingErrorMessage() {
+    fun invalidPasswordFailureFinishesWhileKeepingErrorMessage() {
         val state = mutableStateOf(
             AuthUiState(
                 authState = AuthState.Unauthenticated,
-                password = "wrong-pass",
                 error = AuthError.InvalidCredentials,
-                passwordErrorSequence = 1
+                failedPasswordLength = 10
             )
         )
         compose.setContent {
@@ -219,7 +218,7 @@ class AuthScreenTest {
                     state = state.value,
                     actions = testActions(
                         onPasswordErrorAnimationComplete = {
-                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
+                            state.value = state.value.copy(failedPasswordLength = 0)
                         }
                     )
                 )
@@ -230,7 +229,7 @@ class AuthScreenTest {
 
         compose.onNodeWithTag("auth.password").assertIsDisplayed()
         compose.onAllNodesWithTag(
-            "auth.password.ball.0",
+            "auth.password.failure.ball.0",
             useUnmergedTree = true
         ).assertCountEquals(0)
         compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
@@ -252,7 +251,7 @@ class AuthScreenTest {
                     state = state.value,
                     actions = testActions(
                         onPasswordErrorAnimationComplete = {
-                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
+                            state.value = state.value.copy(failedPasswordLength = 0)
                         }
                     )
                 )
@@ -260,14 +259,23 @@ class AuthScreenTest {
         }
 
         compose.onNodeWithTag("auth.password").performScrollTo()
+        val email = compose.onNodeWithTag("auth.email")
+        val submit = compose.onNodeWithTag("auth.submit")
+        val emailBeforeFailure = email.getBoundsInRoot()
+        val submitBeforeFailure = submit.getBoundsInRoot()
         compose.runOnIdle {
             state.value = state.value.copy(
-                error = AuthError.InvalidCredentials,
-                passwordErrorSequence = 1
+                failedPasswordLength = state.value.password.length,
+                password = "",
+                error = AuthError.InvalidCredentials
             )
         }
         compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+        assertEquals("", state.value.password)
+        compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
+        assertEquals(emailBeforeFailure, email.getBoundsInRoot())
+        assertEquals(submitBeforeFailure, submit.getBoundsInRoot())
         compose.onNodeWithTag("auth.password.failure.underline", useUnmergedTree = true)
             .assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
@@ -277,41 +285,66 @@ class AuthScreenTest {
             useUnmergedTree = true
         )
             .getBoundsInRoot()
-        val startUnderlineRow = compose.onRoot().captureToImage()
-            .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
+        val startImage = compose.onRoot().captureToImage()
+        val startUnderlineRow = startImage.terracottaUnderlineRow(underlineBounds, rootBounds)
+        val startAnchorRow = startImage.terracottaUnderlineRow(
+            underlineBounds,
+            rootBounds,
+            nearStart = true
+        )
         val startBounds = compose.onNodeWithTag(
-            "auth.password.ball.0",
+            "auth.password.failure.ball.0",
             useUnmergedTree = true
         ).getBoundsInRoot()
 
-        compose.mainClock.advanceTimeBy(180L)
+        compose.mainClock.advanceTimeBy(360L)
         val middleBounds = compose.onNodeWithTag(
-            "auth.password.ball.0",
+            "auth.password.failure.ball.0",
             useUnmergedTree = true
         ).getBoundsInRoot()
         val lastBallMiddleBounds = compose.onNodeWithTag(
-            "auth.password.ball.9",
+            "auth.password.failure.ball.9",
             useUnmergedTree = true
         ).getBoundsInRoot()
         assertTrue("Password balls should move downward", middleBounds.top > startBounds.top)
         assertTrue(
-            "Password balls should fall in a staggered cascade",
-            middleBounds.top > lastBallMiddleBounds.top
+            "Password balls should slide toward the end",
+            middleBounds.left > startBounds.left
         )
+        assertTrue(
+            "Password balls further along the ramp should sit lower",
+            lastBallMiddleBounds.top > middleBounds.top
+        )
+        assertEquals(emailBeforeFailure, email.getBoundsInRoot())
+        assertEquals(submitBeforeFailure, submit.getBoundsInRoot())
         compose.onNodeWithTag("auth.password.failure.underline", useUnmergedTree = true)
             .assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
-        val middleUnderlineRow = compose.onRoot().captureToImage()
-            .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
+        val middleImage = compose.onRoot().captureToImage()
+        val middleUnderlineRow = middleImage.terracottaUnderlineRow(underlineBounds, rootBounds)
+        val middleAnchorRow = middleImage.terracottaUnderlineRow(
+            underlineBounds,
+            rootBounds,
+            nearStart = true
+        )
         assertTrue(
             "Underline stroke should be visible and move down in the middle frame",
             startUnderlineRow != null && middleUnderlineRow != null &&
                 middleUnderlineRow > startUnderlineRow + 1f
         )
+        assertTrue(
+            "The leading end of the stroke should stay anchored",
+            startAnchorRow != null && middleAnchorRow != null &&
+                kotlin.math.abs(startAnchorRow - middleAnchorRow) <= 2f
+        )
 
-        compose.mainClock.advanceTimeBy(460L)
+        compose.mainClock.advanceTimeBy(560L)
         compose.waitForIdle()
-        assertEquals("Failure animation clears the password", "", state.value.password)
+        assertEquals(0, state.value.failedPasswordLength)
+        compose.onAllNodesWithTag(
+            "auth.password.failure.underline",
+            useUnmergedTree = true
+        ).assertCountEquals(0)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
         compose.onRoot().saveCiScreenshot("auth-password-error-end.png")
     }
@@ -389,7 +422,7 @@ class AuthScreenTest {
     }
 
     @Test
-    fun visiblePasswordFailureMovesTextDownBeforeClearingIt() {
+    fun visiblePasswordFailureClearsPlainTextAndSlidesDotsTowardRtlEndInDarkTheme() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(
             AuthUiState(
@@ -398,43 +431,42 @@ class AuthScreenTest {
             )
         )
         compose.setContent {
-            UniSplitTheme {
-                AuthScreen(
-                    state = state.value,
-                    actions = testActions(
-                        onPasswordErrorAnimationComplete = {
-                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
-                        }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                UniSplitTheme(darkTheme = true) {
+                    AuthScreen(
+                        state = state.value,
+                        actions = testActions(
+                            onPasswordErrorAnimationComplete = {
+                                state.value = state.value.copy(failedPasswordLength = 0)
+                            }
+                        )
                     )
-                )
+                }
             }
         }
 
         compose.onNodeWithTag("auth.password.visibility").performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(16L)
-        val initialBounds = compose.onNodeWithTag(
-            "auth.password.visible.text",
-            useUnmergedTree = true
-        ).getBoundsInRoot()
+        compose.onNodeWithText("wrong-pass").assertIsDisplayed()
         compose.runOnIdle {
             state.value = state.value.copy(
-                error = AuthError.InvalidCredentials,
-                passwordErrorSequence = 1
+                failedPasswordLength = state.value.password.length,
+                password = "",
+                error = AuthError.InvalidCredentials
             )
         }
-        compose.mainClock.advanceTimeBy(200L)
-        val movingBounds = compose.onNodeWithTag(
-            "auth.password.visible.text",
+        compose.mainClock.advanceTimeBy(16L)
+        compose.onAllNodesWithText("wrong-pass", useUnmergedTree = true).assertCountEquals(0)
+        val ball = compose.onNodeWithTag(
+            "auth.password.failure.ball.0",
             useUnmergedTree = true
-        ).getBoundsInRoot()
-
+        )
+        val initialBounds = ball.getBoundsInRoot()
+        compose.mainClock.advanceTimeBy(360L)
+        val movingBounds = ball.getBoundsInRoot()
         assertTrue(movingBounds.top > initialBounds.top)
-
-        compose.mainClock.advanceTimeBy(460L)
-        compose.waitForIdle()
-        assertEquals("Failure animation clears the password", "", state.value.password)
-        // Allow the visibility control's own exit fade to finish after the text fade callback.
-        compose.mainClock.advanceTimeBy(200L)
+        assertTrue(movingBounds.left < initialBounds.left)
+        compose.mainClock.advanceTimeBy(560L)
         compose.waitForIdle()
         compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
@@ -664,9 +696,10 @@ class AuthScreenTest {
         return rightPixels > leftPixels
     }
 
-    private fun ImageBitmap.terracottaUnderlineCenterRow(
+    private fun ImageBitmap.terracottaUnderlineRow(
         canvasBounds: DpRect,
-        rootBounds: DpRect
+        rootBounds: DpRect,
+        nearStart: Boolean = false
     ): Float? {
         val pixels = toPixelMap()
         val rootWidth = rootBounds.right.value - rootBounds.left.value
@@ -675,10 +708,11 @@ class AuthScreenTest {
         val scaleY = height / rootHeight
         val canvasWidth = canvasBounds.right.value - canvasBounds.left.value
         val canvasLeft = canvasBounds.left.value - rootBounds.left.value
-        val left = (canvasLeft + canvasWidth * 0.72f) * scaleX
-        val right = (canvasLeft + canvasWidth * 0.98f) * scaleX
-        val top = ((canvasBounds.top.value - rootBounds.top.value) + 32f) * scaleY
-        val bottom = ((canvasBounds.top.value - rootBounds.top.value) + 50f) * scaleY
+        val left = (canvasLeft + canvasWidth * (if (nearStart) 0.005f else 0.82f)) * scaleX
+        val right = (canvasLeft + canvasWidth * (if (nearStart) 0.025f else 0.98f)) * scaleX
+        val top = (canvasBounds.bottom.value - rootBounds.top.value - 3f) * scaleY
+        val extraHeight = if (nearStart) 3f else 25f
+        val bottom = (canvasBounds.bottom.value - rootBounds.top.value + extraHeight) * scaleY
         val matchingRows = buildList {
             for (y in top.toInt().coerceAtLeast(0)..bottom.toInt().coerceAtMost(height - 1)) {
                 for (x in left.toInt().coerceAtLeast(0)..right.toInt().coerceAtMost(width - 1)) {
