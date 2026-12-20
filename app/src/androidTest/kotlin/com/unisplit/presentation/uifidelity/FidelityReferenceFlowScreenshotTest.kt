@@ -261,8 +261,7 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithText("+ Kaydet").performClick()
             composeRule.waitForIdle()
             saveReferencePng("ref425-15-payment-add-light.png")
-            composeRule.onNodeWithContentDescription("Geri").performClick()
-            composeRule.waitForIdle()
+            // PaymentForm onBack returns directly to Debts (which has bottom navigation)
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
