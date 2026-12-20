@@ -14,6 +14,12 @@ EXPECTED_SCREENSHOTS = (
     "auth-dark.png",
     "auth-otp-light.png",
     "auth-otp-dark.png",
+    "auth-password-error-start.png",
+    "auth-password-error-middle.png",
+    "auth-password-error-end.png",
+    "auth-otp-error-start.png",
+    "auth-otp-error-middle.png",
+    "auth-otp-error-end.png",
     "dashboard-light.png",
     "dashboard-dark.png",
 )

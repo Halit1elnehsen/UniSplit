@@ -236,6 +236,117 @@ class AuthScreenTest {
     }
 
     @Test
+    fun invalidPasswordAnimationCapturesStartMiddleAndClearedEnd() {
+        compose.mainClock.autoAdvance = false
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.Unauthenticated,
+                password = "wrong-pass"
+            )
+        )
+        compose.setContent {
+            UniSplitTheme {
+                AuthScreen(
+                    state = state.value,
+                    actions = testActions(
+                        onPasswordErrorAnimationComplete = {
+                            state.value = state.value.copy(password = "", passwordErrorSequence = 0)
+                        }
+                    )
+                )
+            }
+        }
+
+        compose.onNodeWithTag("auth.password").performScrollTo()
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                error = AuthError.InvalidCredentials,
+                passwordErrorSequence = 1
+            )
+        }
+        compose.mainClock.advanceTimeBy(16L)
+        compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+        compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
+        val startBounds = compose.onNodeWithTag(
+            "auth.password.ball.0",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+
+        compose.mainClock.advanceTimeBy(180L)
+        val middleBounds = compose.onNodeWithTag(
+            "auth.password.ball.0",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+        val lastBallMiddleBounds = compose.onNodeWithTag(
+            "auth.password.ball.9",
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+        assertTrue("Password balls should move downward", middleBounds.top > startBounds.top)
+        assertTrue(
+            "Password balls should fall in a staggered cascade",
+            middleBounds.top > lastBallMiddleBounds.top
+        )
+        compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
+
+        compose.mainClock.advanceTimeBy(460L)
+        compose.waitForIdle()
+        assertEquals("Failure animation clears the password", "", state.value.password)
+        compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+        compose.onRoot().saveCiScreenshot("auth-password-error-end.png")
+    }
+
+    @Test
+    fun invalidOtpAnimationCapturesRedErrorAndHorizontalShakeAtAllStages() {
+        compose.mainClock.autoAdvance = false
+        val state = mutableStateOf(
+            AuthUiState(
+                authState = AuthState.AwaitingEmailVerification("student@example.invalid"),
+                verificationCode = "123456"
+            )
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                UniSplitTheme(darkTheme = true) {
+                    AuthScreen(
+                        state = state.value,
+                        actions = testActions()
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("auth.otp.input").performScrollTo()
+        val initialBounds = compose.onNodeWithTag("auth.otp.input").getBoundsInRoot()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                error = AuthError.InvalidVerificationCode,
+                verificationErrorSequence = 1
+            )
+        }
+        compose.mainClock.advanceTimeBy(1L)
+        compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
+        compose.onNodeWithTag("auth.otp.digit.0", useUnmergedTree = true).assertIsDisplayed()
+        compose.onRoot().saveCiScreenshot("auth-otp-error-start.png")
+
+        compose.mainClock.advanceTimeBy(70L)
+        val middleBounds = compose.onNodeWithTag("auth.otp.input").getBoundsInRoot()
+        assertTrue(
+            "OTP row should move horizontally during the shake",
+            kotlin.math.abs(middleBounds.left.value - initialBounds.left.value) > 1f
+        )
+        compose.onRoot().saveCiScreenshot("auth-otp-error-middle.png")
+
+        compose.mainClock.advanceTimeBy(220L)
+        val endBounds = compose.onNodeWithTag("auth.otp.input").getBoundsInRoot()
+        assertTrue(
+            "OTP row should return to its initial position",
+            kotlin.math.abs(endBounds.left.value - initialBounds.left.value) <= 1f
+        )
+        compose.onNodeWithTag("auth.otp.error").assertIsDisplayed()
+        compose.onRoot().saveCiScreenshot("auth-otp-error-end.png")
+    }
+
+    @Test
     fun confirmedSignInCanRenderGreenPasswordCheckmark() {
         compose.setContent {
             UniSplitTheme {
@@ -298,7 +409,7 @@ class AuthScreenTest {
 
         assertTrue(movingBounds.top > initialBounds.top)
 
-        compose.mainClock.advanceTimeBy(220L)
+        compose.mainClock.advanceTimeBy(460L)
         compose.waitForIdle()
         assertEquals("Failure animation clears the password", "", state.value.password)
         // Allow the visibility control's own exit fade to finish after the text fade callback.

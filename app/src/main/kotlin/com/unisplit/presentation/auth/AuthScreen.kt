@@ -1105,7 +1105,7 @@ private fun PasswordFieldDecoration(
             failureProgress.snapTo(0f)
             failureProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(380, easing = FastOutSlowInEasing)
+                animationSpec = tween(620, easing = FastOutSlowInEasing)
             )
             onFailureAnimationComplete()
         } else {
@@ -1167,6 +1167,13 @@ private fun PasswordFieldDecoration(
                             (4.dp + (dotSize + dotGap) * index + dotSize / 2).toPx()
                         }
                         val targetX = fieldWidthPx / 2f - initialCenter
+                        val failureStagger = if (value.length > 1) {
+                            index.toFloat() / (value.length - 1) * 0.5f
+                        } else {
+                            0f
+                        }
+                        val failureDropProgress =
+                            ((failureProgress.value - failureStagger) / 0.5f).coerceIn(0f, 1f)
                         val successFade = if (mergeProgress > 0.82f) {
                             ((1f - mergeProgress) / 0.18f).coerceIn(0f, 1f)
                         } else {
@@ -1178,10 +1185,10 @@ private fun PasswordFieldDecoration(
                                 .size(dotSize)
                                 .graphicsLayer {
                                     translationX = targetX * mergeProgress * if (isRtl) -1f else 1f
-                                    translationY = failureProgress.value * 18.dp.toPx()
+                                    translationY = failureDropProgress * 22.dp.toPx()
                                     scaleX = pulse
                                     scaleY = pulse
-                                    alpha = (1f - failureProgress.value) * successFade
+                                    alpha = (1f - failureDropProgress) * successFade
                                 }
                                 .background(
                                     brush = Brush.radialGradient(
