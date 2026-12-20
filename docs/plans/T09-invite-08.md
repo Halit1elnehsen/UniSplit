@@ -21,8 +21,8 @@
 - **Uygulanan Telafi Kontrolleri:**
   1. **Sıkı oran sınırlama:** Kullanıcı başına 15 dakikada en fazla 5 başarısız deneme (`RATE_LIMITED`); tek bir hesabın 24 saat içinde yapabileceği deneme üst sınırı ~480'dir ($480 / 2{,}82 \times 10^{12} \approx 1{,}7 \times 10^{-10}$ tahmin olasılığı).
   2. **24 saat TTL + tek kullanımlık tüketim:** Süresi dolan veya kabul edilen kodlar derhâl geçersizleşir.
-  3. **Alan ayrımlı SHA-256 hash saklama (`unisplit:invite:v2:`):** Düz metin kod hiçbir tabloda veya logda tutulmaz; eski 64-hex hash uzayıyla çakışma mümkün değildir.
-  4. **Yönetici-özel üretim (`owner`):** Yalnızca aktif ev yöneticisi yeni davet oluşturabilir.
+  3. **Alan ayrımlı SHA-256 hash saklama (`unisplit:invite:v2:`):** Düz metin kod hiçbir tabloda veya logda tutulmaz. Alan ayrımı yeni 8 karakterli ve eski 64-hex girdi uzaylarını ayırır; SHA-256 çarpışma direnci sayesinde çapraz biçim hash çakışması hesaplamalı olarak ihmal edilebilir düzeydedir (matematiksel olarak mutlak sıfır iddia edilmez).
+  4. **Yönetici-özel üretim (`owner`) ve çakışma yenilemesi:** Yalnızca aktif ev yöneticisi yeni davet oluşturabilir. 8 karakterli kod uzayında ($36^8$) oluşabilecek nadir `token_hash` çakışmaları veritabanındaki `UNIQUE` kısıtıyla `INVALID_INPUT` olarak reddedilir; istemci bu durumda otomatik olarak yeni güvenli 8 karakterli kod ve yeni idempotency anahtarı üreterek sınırlı sayıda (en fazla 3 deneme) tekrar dener. Ağ hatalarında ise mevcut kod ve aynı idempotency anahtarıyla güvenli tekrar davranışı korunur.
 - **Kalan Artık Risk:** Çoklu/dağıtık hesaplarla koordineli kaba kuvvet saldırıları için ileride IP/cihaz bazlı veya ev-bazlı hız sınırı (T10/prod sertleştirme aşamasında) değerlendirilebilir.
 
 ## Cloud Dağıtım Notu
