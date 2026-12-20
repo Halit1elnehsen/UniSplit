@@ -76,6 +76,12 @@ class ValidateCiPngTest(unittest.TestCase):
                 "auth-dark.png",
                 "auth-otp-light.png",
                 "auth-otp-dark.png",
+                "auth-password-error-start.png",
+                "auth-password-error-middle.png",
+                "auth-password-error-end.png",
+                "auth-otp-error-start.png",
+                "auth-otp-error-middle.png",
+                "auth-otp-error-end.png",
                 "dashboard-light.png",
                 "dashboard-dark.png",
             ):
@@ -83,7 +89,7 @@ class ValidateCiPngTest(unittest.TestCase):
 
             results = validate_screenshot_directory(Path(directory))
 
-        self.assertEqual(6, len(results))
+        self.assertEqual(12, len(results))
         self.assertTrue(all((width, height) == (1, 1) for _, width, height in results))
 
 
