@@ -57,7 +57,7 @@
     <string name="ui_house_create_submit">Create Household</string>
     <string name="ui_house_join_title">Join Household</string>
     <string name="ui_house_join_subtitle">Enter the single-use 24-hour invitation token.</string>
-    <string name="ui_house_join_placeholder">64-character invitation token</string>
+    <string name="ui_house_join_placeholder">8-character invitation code</string>
     <string name="ui_house_join_rate_limit">Maximum 5 failed attempts allowed per 15 minutes.</string>
     <string name="ui_house_join_submit">Join Household</string>
     <string name="ui_house_manage_title">House Management</string>

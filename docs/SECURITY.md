@@ -36,8 +36,7 @@ ardından ortak ev kilidini alır. Ev kilidi altında rol, kapasite ve davet dur
 yeniden kontrol edilir. Tek aktif üyelik ve tek aktif owner kısıtları korunur.
 Ertelenmiş kontrol aktif evde commit anında owner bulunmasını zorunlu kılar.
 
-Davetler 24 saat ve tek kullanımlıktır. Başarısız denemeler kullanıcı bazlı
-kayan 15 dakikalık pencerede sayılır. Beklenen ret hata zarfıyla döner ve sayaç
+Davetler 24 saat ve tek kullanımlıktır. Yeni davetler `SecureRandom` ile üretilen 8 karakterli `[A-Z0-9]{8}` (~41,36 bit) kodlardır ve alan ayrımlı SHA-256 (`unisplit:invite:v2:`) hash olarak saklanır; süresi dolmamış eski 64 karakterli hex kodlar kesilmeden/dönüştürülmeden desteklenir. Kısa kodun 256-bit koda göre daha düşük entropisi; kullanıcı bazlı kayan 15 dakikalık pencerede 5 başarısız deneme sınırı (`RATE_LIMITED`), 24 saat TTL, tek kullanımlık tüketim ve yönetici-özel üretimle telafi edilir (çoklu hesaplı dağıtık tahmin riski için üretim öncesi IP/ev bazlı ek oran sınırı önerilir). Beklenen ret hata zarfıyla döner ve sayaç
 commit edilir. Token ve e-posta audit kayıtlarına yazılmaz. Üyelikten ayrılma,
 çıkarma ve arşivleme finansal kontroller doğrulanana kadar açılmaz.
 

@@ -1,13 +1,48 @@
 package com.unisplit.domain.household
 
-class InvitationToken private constructor(val value: String) {
+import java.util.Locale
+
+class InvitationToken private constructor(val value: String, val isLegacy: Boolean) {
     override fun toString(): String = "[REDACTED]"
 
-    companion object {
-        private val FORMAT = Regex("[0-9a-f]{64}")
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is InvitationToken && value == other.value)
 
-        fun parse(value: String): InvitationToken? =
-            if (FORMAT.matches(value)) InvitationToken(value) else null
+    override fun hashCode(): Int = value.hashCode()
+
+    companion object {
+        const val SHORT_LENGTH = 8
+        const val LEGACY_HEX_LENGTH = 64
+        const val SHORT_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        private val SHORT_FORMAT = Regex("[A-Z0-9]{8}")
+        private val LEGACY_FORMAT = Regex("[0-9a-f]{64}")
+
+        fun parseShort(value: String): InvitationToken? {
+            val trimmed = value.trim()
+            if (trimmed.length != SHORT_LENGTH) return null
+            val upper = trimmed.uppercase(Locale.US)
+            return if (SHORT_FORMAT.matches(upper)) {
+                InvitationToken(upper, isLegacy = false)
+            } else {
+                null
+            }
+        }
+
+        fun parse(value: String): InvitationToken? {
+            val trimmed = value.trim()
+            return when (trimmed.length) {
+                SHORT_LENGTH -> parseShort(trimmed)
+                LEGACY_HEX_LENGTH -> {
+                    val lower = trimmed.lowercase(Locale.US)
+                    if (LEGACY_FORMAT.matches(lower)) {
+                        InvitationToken(lower, isLegacy = true)
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+        }
     }
 }
 

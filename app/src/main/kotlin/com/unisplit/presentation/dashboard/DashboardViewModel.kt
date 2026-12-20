@@ -277,9 +277,8 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun joinHousehold() {
-        val token =
-            InvitationToken.parse(mutableState.value.invitationToken.trim().lowercase())
-                ?: return fail()
+        val token = InvitationToken.parse(mutableState.value.invitationToken)
+            ?: return fail()
         mutate {
             when (val result = householdRepository.joinHousehold(token, keyFor("join-household"))) {
                 is HouseholdResult.Success -> {
@@ -308,7 +307,7 @@ class DashboardViewModel @Inject constructor(
         if (!currentMember.role.equals("owner", ignoreCase = true)) {
             return fail(DashboardLoadError.FORBIDDEN)
         }
-        val token = snapshot.invitationTokenCandidate?.let(InvitationToken::parse)
+        val token = snapshot.invitationTokenCandidate?.let(InvitationToken::parseShort)
             ?: invitationTokenGenerator.generate()
         mutableState.update { it.copy(invitationTokenCandidate = token.value) }
         mutate {

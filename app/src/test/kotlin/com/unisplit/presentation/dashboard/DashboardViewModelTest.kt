@@ -11,10 +11,13 @@ import com.unisplit.domain.expense.ExpenseError
 import com.unisplit.domain.expense.ExpenseRepository
 import com.unisplit.domain.expense.ExpenseResult
 import com.unisplit.domain.household.HouseholdError
+import com.unisplit.domain.household.HouseholdInvitation
 import com.unisplit.domain.household.HouseholdMember
+import com.unisplit.domain.household.HouseholdMembership
 import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.HouseholdResult
 import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.household.InvitationToken
 import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
 import com.unisplit.domain.settlement.SettlementError
@@ -241,6 +244,37 @@ class DashboardViewModelTest {
 
             assertEquals(DashboardLoadError.FORBIDDEN, viewModel.state.value.actionError)
             assertEquals(DashboardFeedback.ACTION_FAILED, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun `createInvitation generates 8-char code and join normalizes 8-char input`() =
+        runTest(dispatcher) {
+            val shortToken = requireNotNull(InvitationToken.parseShort("K7M9P2X4"))
+            io.mockk.every { invitationTokenGenerator.generate() } returns shortToken
+            coEvery {
+                householdRepository.createInvitation("house-1", shortToken, any())
+            } returns HouseholdResult.Success(
+                HouseholdInvitation("inv-1", "2026-12-21T18:30:00Z")
+            )
+            var joinedToken: InvitationToken? = null
+            coEvery { householdRepository.joinHousehold(any(), any()) } coAnswers {
+                joinedToken = firstArg()
+                HouseholdResult.Success(HouseholdMembership("house-1", "member-b", "member"))
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.createInvitation()
+            advanceUntilIdle()
+
+            assertEquals("K7M9P2X4", viewModel.state.value.activeInvitationCode)
+
+            viewModel.onInvitationTokenChanged(" k7m9p2x4 ")
+            viewModel.joinHousehold()
+            advanceUntilIdle()
+
+            assertEquals("K7M9P2X4", joinedToken?.value)
+            assertEquals(false, joinedToken?.isLegacy)
         }
 
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(

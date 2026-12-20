@@ -57,7 +57,7 @@
     <string name="ui_house_create_submit">Evi Oluştur</string>
     <string name="ui_house_join_title">Davetle Eve Katıl</string>
     <string name="ui_house_join_subtitle">Tek kullanımlık 24 saatlik davet kodunu gir.</string>
-    <string name="ui_house_join_placeholder">64 karakterli davet anahtarı</string>
+    <string name="ui_house_join_placeholder">8 karakterli davet kodu</string>
     <string name="ui_house_join_rate_limit">15 dakikada en fazla 5 başarısız deneme yapılabilir.</string>
     <string name="ui_house_join_submit">Eve Katıl</string>
     <string name="ui_house_manage_title">Ev Yönetimi</string>

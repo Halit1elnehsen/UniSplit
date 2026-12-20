@@ -94,7 +94,7 @@
     <string name="household_join">Eve katıl</string>
     <string name="household_name">Ev adı</string>
     <string name="household_rules">En fazla 20 aktif üye olabilir. Para birimi TL’dir. Yönetici ayrılmadan önce yetkisini devretmelidir.</string>
-    <string name="household_invitation_help">Bir ev üyesinin paylaştığı 64 karakterli davet anahtarını girin. Anahtar 24 saat geçerli ve tek kullanımlıdır.</string>
+    <string name="household_invitation_help">Ev yöneticisinin paylaştığı 8 karakterli davet kodunu girin. Kod 24 saat geçerli ve tek kullanımlıktır.</string>
     <string name="household_invitation_token">Davet anahtarı</string>
     <string name="debt_you_owe">Borçlusunuz</string>
     <string name="debt_owes_you">Alacaklısınız</string>

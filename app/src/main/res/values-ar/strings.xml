@@ -64,7 +64,7 @@
     <string name="household_empty_body">أنشئ منزلاً أو انضم إلى منزل باستخدام رمز دعوة.</string>
     <string name="expense_form_custom">مخصص</string>
     <string name="auth_welcome">شارك النفقات بوضوح وأبقِ الجميع على اطلاع.</string>
-    <string name="household_invitation_help">أدخل رمز الدعوة المكون من 64 حرفاً الذي شاركه أحد أعضاء المنزل. تنتهي صلاحيته بعد 24 ساعة ويُستخدم مرة واحدة.</string>
+    <string name="household_invitation_help">أدخل رمز الدعوة المكون من 8 أحرف الذي شاركه مشرف المنزل. تنتهي صلاحيته بعد 24 ساعة ويُستخدم مرة واحدة.</string>
     <string name="payment_form_amount">المبلغ</string>
     <string name="dashboard_nav_home">الرئيسية</string>
     <string name="payments_cancel_request">إلغاء الطلب</string>
