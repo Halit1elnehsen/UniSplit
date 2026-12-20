@@ -100,8 +100,11 @@ fun DebtsListFidelityScreen(
 
         if (filtered.isEmpty()) {
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(
+                    horizontal = 24.dp,
+                    vertical = if (ext.isDark) 64.dp else 24.dp
+                ),
+                contentAlignment = if (ext.isDark) Alignment.TopCenter else Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(

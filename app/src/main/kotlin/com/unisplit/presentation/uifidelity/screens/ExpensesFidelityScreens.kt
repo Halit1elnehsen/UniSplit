@@ -59,6 +59,7 @@ import com.unisplit.R
 import com.unisplit.domain.expense.ExpenseResult
 import com.unisplit.domain.expense.ExpenseSplitCalculator
 import com.unisplit.domain.model.MinorAmount
+import com.unisplit.presentation.uifidelity.components.StitchDarkChoice
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
@@ -474,16 +475,26 @@ fun ExpenseFormFidelityScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        members.forEach { member ->
-                            CategoryFilterChip(
-                                label = member.displayName,
-                                selected = member.memberId == form.payerMemberId,
-                                onClick = { onPayerChanged(member.memberId) }
-                            )
+                    if (ext.isDark) {
+                        StitchDarkChoice(
+                            options = members.map { it.memberId to it.displayName },
+                            selectedId = form.payerMemberId,
+                            placeholder = stringResource(R.string.ui_exp_payer_label),
+                            onSelect = onPayerChanged
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            members.forEach { member ->
+                                CategoryFilterChip(
+                                    label = member.displayName,
+                                    selected = member.memberId == form.payerMemberId,
+                                    onClick = { onPayerChanged(member.memberId) }
+                                )
+                            }
                         }
                     }
                 }

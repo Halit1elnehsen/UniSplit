@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.uifidelity.components.StitchDarkChoice
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
@@ -415,35 +416,48 @@ fun PaymentFormFidelityScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        creditors.forEach { creditor ->
-                            val selected = creditor.otherMemberId == active?.otherMemberId
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .warmSpringClickable {
-                                        onSelectCreditor(creditor.otherMemberId)
-                                    },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ) {
-                                Text(
-                                    text = creditor.otherName,
-                                    style = MaterialTheme.typography.labelMedium,
+                    if (ext.isDark) {
+                        StitchDarkChoice(
+                            options = creditors.map { it.otherMemberId to it.otherName },
+                            selectedId = active?.otherMemberId,
+                            placeholder = stringResource(R.string.ui_pay_creditor_label),
+                            onSelect = onSelectCreditor
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            creditors.forEach { creditor ->
+                                val selected = creditor.otherMemberId == active?.otherMemberId
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .warmSpringClickable {
+                                            onSelectCreditor(creditor.otherMemberId)
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
                                     color = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                        MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ) {
+                                    Text(
+                                        text = creditor.otherName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(
+                                            horizontal = 12.dp,
+                                            vertical = 8.dp
+                                        )
+                                    )
+                                }
                             }
                         }
                     }

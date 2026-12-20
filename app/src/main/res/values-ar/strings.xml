@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="splash_tagline">منزل مشترك، وتنظيم مشترك</string>
     <string name="auth_headline_first">منزل واحد. حسابات أقل.</string>
     <string name="auth_headline_second">حياة أكثر.</string>
     <string name="auth_name_label">الاسم الكامل</string>
@@ -15,7 +16,7 @@
     <string name="auth_forgot_password">هل نسيت كلمة المرور؟ (قريباً)</string>
     <string name="auth_resend_verification_unavailable">إعادة إرسال رسالة التحقق (قريباً)</string>
     <string name="auth_theme_toggle">المظهر</string>
-    <string name="auth_theme_light">فاتح</string>
+    <string name="auth_theme_light">الوضع النهاري</string>
     <string name="auth_theme_dark">داكن</string>
     <string name="auth_privacy_footer">لن يظهر بريدك الإلكتروني لأعضاء المنزل الآخرين.</string>
     <string name="auth_error_invalid_name">أدخل اسماً من 2 إلى 80 حرفاً. لا يمكن استخدام البريد الإلكتروني اسماً.</string>

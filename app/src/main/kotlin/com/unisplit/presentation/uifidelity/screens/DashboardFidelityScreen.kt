@@ -319,7 +319,9 @@ fun DashboardFidelityScreen(
                         text = stringResource(R.string.ui_dash_record_payment),
                         leadingIcon = UniSplitIcons.Check,
                         onClick = onOpenRecordPayment,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().then(
+                            if (ext.isDark) Modifier.height(38.dp) else Modifier
+                        )
                     )
                 }
 

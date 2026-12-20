@@ -49,6 +49,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -163,16 +165,17 @@ fun WarmPrimaryButton(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     val ext = LocalUniSplitColors.current
+    val shape = RoundedCornerShape(if (ext.isDark) 14.dp else 18.dp)
     Surface(
         modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(if (ext.isDark) 48.dp else 50.dp)
+            .clip(shape)
             .warmSpringClickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(18.dp),
+        shape = shape,
         color = containerColor,
         shadowElevation = if (enabled && !ext.isDark) 2.dp else 0.dp
     ) {
@@ -232,16 +235,17 @@ fun WarmOutlinedButton(
     val arrowShiftPx = with(LocalDensity.current) { arrowShift.toPx() } *
         FidelityMotionMath.arrowShiftDirectionSign(isRtl)
     val ext = LocalUniSplitColors.current
+    val shape = RoundedCornerShape(if (ext.isDark) 13.dp else 16.dp)
     Surface(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(if (ext.isDark) 42.dp else 48.dp)
+            .clip(shape)
             .warmSpringClickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = if (enabled && !ext.isDark) 1.dp else 0.dp
@@ -279,6 +283,60 @@ fun WarmOutlinedButton(
                         .size(15.dp)
                         .graphicsLayer { translationX = arrowShiftPx }
                         .testTag("warm-button-trailing-arrow")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StitchDarkChoice(
+    options: List<Pair<String, String>>,
+    selectedId: String?,
+    placeholder: String,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = options.firstOrNull { it.first == selectedId }
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .warmSpringClickable(enabled = options.isNotEmpty()) { expanded = true },
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Row(
+                modifier = Modifier.height(40.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = selected?.second ?: placeholder,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = UniSplitIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        onSelect(id)
+                    }
                 )
             }
         }
@@ -441,7 +499,7 @@ fun WarmCardContainer(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color = MaterialTheme.colorScheme.outline,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(if (LocalUniSplitColors.current.isDark) 16.dp else 20.dp),
     content: @Composable () -> Unit
 ) {
     val isDark = LocalUniSplitColors.current.isDark
@@ -489,7 +547,7 @@ fun WarmTopBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = if (ext.isDark) 9.dp else 12.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -592,7 +650,7 @@ fun WarmBottomNavBar(activeRoute: FidelityRoute, onSelect: (FidelityRoute) -> Un
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(52.dp)
+                            .width(if (ext.isDark) 48.dp else 52.dp)
                             .height(30.dp)
                             .graphicsLayer {
                                 scaleX = indicatorScale

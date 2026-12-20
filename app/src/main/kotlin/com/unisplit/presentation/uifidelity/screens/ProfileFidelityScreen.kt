@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -158,7 +159,13 @@ fun ProfileFidelityScreen(
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        HorizontalDivider(
+                            color = if (ext.isDark) {
+                                Color(0xFFE4E6EA)
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        )
 
                         // Language Switcher (TR / EN / AR RTL)
                         Row(
@@ -203,7 +210,13 @@ fun ProfileFidelityScreen(
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        HorizontalDivider(
+                            color = if (ext.isDark) {
+                                Color(0xFFE4E6EA)
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        )
 
                         // Theme Switcher (Light / Dark)
                         Row(

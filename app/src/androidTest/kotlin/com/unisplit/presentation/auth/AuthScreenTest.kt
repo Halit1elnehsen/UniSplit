@@ -30,6 +30,7 @@ import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.designsystem.UniSplitTheme
 import com.unisplit.saveCiScreenshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -406,6 +407,10 @@ class AuthScreenTest {
         compose.waitForIdle()
         val darkHeader = compose.onNodeWithTag("auth.hero.header").captureToImage().toPixelMap()
         val darkPixel = darkHeader[4, 4]
+        val sun = compose.onNodeWithTag("auth.theme.sun", useUnmergedTree = true)
+            .captureToImage().toPixelMap()
+        assertTrue(sun.containsCream())
+        assertFalse(sun.containsAmber())
 
         assertColorClose(
             expected = Color(0xFFF3E8D8),
@@ -413,9 +418,9 @@ class AuthScreenTest {
             label = "light auth hero header (#F3E8D8)"
         )
         assertColorClose(
-            expected = Color(0xFF2E1E16),
+            expected = Color(0xFF1A110C),
             actual = darkPixel,
-            label = "dark auth hero header (#2E1E16)"
+            label = "dark Stitch auth hero (#1A110C)"
         )
     }
 

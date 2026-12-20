@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (showBrandSplash && brandMotionEnabled) {
-                    BrandSplashOverlay(onFinished = { showBrandSplash = false })
+                    BrandSplashOverlay(isDarkTheme) { showBrandSplash = false }
                 }
             }
         }

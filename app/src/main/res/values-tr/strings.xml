@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="splash_tagline">Ortak ev, ortak düzen</string>
     <string name="auth_headline_first">Aynı ev. Daha az hesap.</string>
     <string name="auth_headline_second">Daha çok hayat.</string>
     <string name="auth_name_label">Ad Soyad</string>
@@ -15,7 +16,7 @@
     <string name="auth_forgot_password">Şifremi unuttum (yakında)</string>
     <string name="auth_resend_verification_unavailable">Doğrulama e-postasını yeniden gönder (yakında)</string>
     <string name="auth_theme_toggle">Tema</string>
-    <string name="auth_theme_light">Açık</string>
+    <string name="auth_theme_light">Gündüz modu</string>
     <string name="auth_theme_dark">Koyu</string>
     <string name="auth_privacy_footer">E-posta adresiniz diğer ev üyelerine gösterilmez.</string>
     <string name="auth_error_invalid_name">2–80 karakterlik bir ad girin. E-posta adresi ad olarak kullanılamaz.</string>
