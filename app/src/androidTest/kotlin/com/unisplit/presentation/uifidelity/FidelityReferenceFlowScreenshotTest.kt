@@ -24,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +70,7 @@ import com.unisplit.presentation.uifidelity.screens.PaymentCorrectionFidelityScr
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -262,6 +265,12 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-12-debts-$theme.png")
+            if (dark) {
+                composeRule.onNodeWithText("Kimden Alacağım Var").performClick()
+                composeRule.onNodeWithText("Açık Borcun Bulunmuyor").assertIsDisplayed()
+                saveReferencePng("ref425-12-debts-empty-dark.png")
+                composeRule.onNodeWithText("Kime Borçluyum").performClick()
+            }
 
             composeRule.onNodeWithText("Selin Demir").performClick()
             composeRule.waitForIdle()
@@ -301,6 +310,7 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("Bildirimler").performClick()
             composeRule.waitForIdle()
+            if (dark) assertUnavailableTextIsReadable()
             saveReferencePng("ref425-18-notifications-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
@@ -392,6 +402,15 @@ class FidelityReferenceFlowScreenshotTest {
                 }
             }
         }
+    }
+
+    private fun assertUnavailableTextIsReadable() {
+        val pixels = composeRule.onNodeWithTag("fidelity-unavailable-message")
+            .captureToImage().toPixelMap()
+        val containsLightText = (0 until pixels.height).any { y ->
+            (0 until pixels.width).any { x -> pixels[x, y].luminance() > 0.75f }
+        }
+        assertTrue("Unavailable screen text must be legible in dark mode", containsLightText)
     }
 
     private fun saveReferencePng(fileName: String) {

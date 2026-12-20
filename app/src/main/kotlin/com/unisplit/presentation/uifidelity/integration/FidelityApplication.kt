@@ -362,14 +362,16 @@ fun FidelityApplication(
                             onNoteChanged = actions.onPaymentReasonChanged,
                             onSubmit = actions.onRequestPayment
                         )
-                        FidelityRoute.PAYMENT_CORRECTION -> UnavailableFidelityScreen {
-                            navigate(FidelityRoute.PAYMENTS)
-                        }
+                        FidelityRoute.PAYMENT_CORRECTION -> UnavailableFidelityScreen(
+                            title = stringResource(R.string.ui_pay_correction_title),
+                            onBack = { navigate(FidelityRoute.PAYMENTS) }
+                        )
                         FidelityRoute.REPORTS -> ReportsFidelityScreen(emptyList(), null, {
                         }, ::navigateTab)
-                        FidelityRoute.NOTIFICATIONS -> UnavailableFidelityScreen {
-                            navigate(FidelityRoute.DASHBOARD)
-                        }
+                        FidelityRoute.NOTIFICATIONS -> UnavailableFidelityScreen(
+                            title = stringResource(R.string.ui_notif_title),
+                            onBack = { navigate(FidelityRoute.DASHBOARD) }
+                        )
                         FidelityRoute.PROFILE -> ProfileFidelityScreen(
                             displayName = currentName,
                             email = state.userEmail,
@@ -412,18 +414,20 @@ fun FidelityApplication(
 }
 
 @Composable
-private fun UnavailableFidelityScreen(onBack: (() -> Unit)? = null) {
+private fun UnavailableFidelityScreen(title: String? = null, onBack: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         onBack?.let {
             WarmTopBar(
-                title = stringResource(R.string.ui_feature_not_available),
+                title = title ?: stringResource(R.string.ui_feature_not_available),
                 onBack = it
             )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             Text(
                 stringResource(R.string.ui_feature_not_available),
-                style = MaterialTheme.typography.bodyLarge
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.testTag("fidelity-unavailable-message")
             )
         }
     }
@@ -435,7 +439,11 @@ private fun HouseholdLoadError(error: DashboardLoadError, onRetry: () -> Unit) {
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text(stringResource(error.messageResource()), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            stringResource(error.messageResource()),
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.bodyLarge
+        )
         WarmPrimaryButton(
             text = stringResource(R.string.ui_common_retry),
             onClick = onRetry,
