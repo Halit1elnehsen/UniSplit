@@ -268,10 +268,14 @@ class AuthScreenTest {
         }
         compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
-        compose.onNodeWithTag("auth.password.failure.underline").assertExists()
+        compose.onNodeWithTag("auth.password.failure.underline", useUnmergedTree = true)
+            .assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
         val rootBounds = compose.onRoot().getBoundsInRoot()
-        val underlineBounds = compose.onNodeWithTag("auth.password.failure.underline")
+        val underlineBounds = compose.onNodeWithTag(
+            "auth.password.failure.underline",
+            useUnmergedTree = true
+        )
             .getBoundsInRoot()
         val startUnderlineRow = compose.onRoot().captureToImage()
             .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
@@ -294,7 +298,8 @@ class AuthScreenTest {
             "Password balls should fall in a staggered cascade",
             middleBounds.top > lastBallMiddleBounds.top
         )
-        compose.onNodeWithTag("auth.password.failure.underline").assertExists()
+        compose.onNodeWithTag("auth.password.failure.underline", useUnmergedTree = true)
+            .assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
         val middleUnderlineRow = compose.onRoot().captureToImage()
             .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
