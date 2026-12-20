@@ -1,0 +1,512 @@
+@file:Suppress(
+    "FunctionNaming",
+    "LongMethod",
+    "MagicNumber",
+    "TooManyFunctions",
+    "ktlint:standard:function-naming"
+)
+
+package com.unisplit.presentation.uifidelity
+
+import android.content.ContentValues
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.unisplit.domain.auth.AuthState
+import com.unisplit.domain.balance.BalancePair
+import com.unisplit.domain.balance.BalancePeriod
+import com.unisplit.domain.balance.HouseholdBalance
+import com.unisplit.domain.balance.HouseholdPeriodBalance
+import com.unisplit.domain.expense.ExpenseCategory
+import com.unisplit.domain.expense.ExpenseRevision
+import com.unisplit.domain.expense.ExpenseSplit
+import com.unisplit.domain.expense.ExpenseSummary
+import com.unisplit.domain.household.HouseholdMember
+import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.settlement.SettlementRecord
+import com.unisplit.presentation.auth.AuthFormMode
+import com.unisplit.presentation.auth.AuthScreen
+import com.unisplit.presentation.auth.AuthScreenActions
+import com.unisplit.presentation.auth.AuthUiState
+import com.unisplit.presentation.dashboard.DashboardActions
+import com.unisplit.presentation.dashboard.DashboardUiState
+import com.unisplit.presentation.designsystem.UniSplitTheme
+import com.unisplit.presentation.uifidelity.integration.FidelityApplication
+import com.unisplit.presentation.uifidelity.model.FidelityCorrectionUi
+import com.unisplit.presentation.uifidelity.screens.PaymentCorrectionFidelityScreen
+import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Integrated navigation flow & 425x884 reference-aspect-ratio (850x1768 px at 2x density)
+ * screenshot verification suite for T09-UI-REAL-DEVICE-R02.
+ */
+@RunWith(AndroidJUnit4::class)
+class FidelityReferenceFlowScreenshotTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun integratedAuthLoginSignUpAndDarkHeroCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            val darkTheme = mutableStateOf(false)
+            val authState = mutableStateOf(
+                AuthUiState(authState = AuthState.Unauthenticated)
+            )
+            composeRule.setContent {
+                ReferenceViewport425x884 {
+                    UniSplitTheme(darkTheme = darkTheme.value) {
+                        AuthScreen(
+                            state = authState.value,
+                            actions = authActions(
+                                onModeChanged = { mode ->
+                                    authState.value = authState.value.copy(mode = mode)
+                                }
+                            ),
+                            isDarkTheme = darkTheme.value,
+                            onToggleTheme = { darkTheme.value = !darkTheme.value }
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-01-auth-light.png")
+
+            composeRule.runOnIdle { darkTheme.value = true }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-01-auth-dark.png")
+
+            composeRule.runOnIdle { darkTheme.value = false }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("auth.tab.signUp").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("auth.name").assertIsDisplayed()
+            saveReferencePng("ref425-03-signup-light.png")
+        }
+    }
+
+    @Test
+    fun integratedOtpScreenCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            val darkTheme = mutableStateOf(false)
+            composeRule.setContent {
+                ReferenceViewport425x884 {
+                    UniSplitTheme(darkTheme = darkTheme.value) {
+                        AuthScreen(
+                            state = AuthUiState(
+                                authState = AuthState.AwaitingEmailVerification(
+                                    "emre.kaya@mail.com"
+                                ),
+                                verificationCode = "583104",
+                                resendCooldownSeconds = 0
+                            ),
+                            actions = authActions(),
+                            isDarkTheme = darkTheme.value
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("auth.otp.title").assertIsDisplayed()
+            saveReferencePng("ref425-02-otp-light.png")
+
+            composeRule.runOnIdle { darkTheme.value = true }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-02-otp-dark.png")
+        }
+    }
+
+    @Test
+    fun integratedNoHouseholdNavigationFlowCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            val state = mutableStateOf(
+                DashboardUiState(userId = "member-a", userEmail = "emre.kaya@mail.com")
+            )
+            composeRule.setContent {
+                ReferenceViewport425x884 {
+                    FidelityApplication(
+                        state = state.value,
+                        actions = dashboardActions(),
+                        isDarkTheme = false,
+                        onToggleTheme = {},
+                        onSignOut = {}
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Yeni Ev Oluştur").assertIsDisplayed()
+            saveReferencePng("ref425-04-house-none-light.png")
+
+            composeRule.onNodeWithText("Yeni Ev Oluştur").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-05-house-create-light.png")
+
+            composeRule.onNodeWithText("Geri").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Davet Bağlantısıyla Katıl").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-06-house-join-light.png")
+        }
+    }
+
+    @Test
+    fun integratedAuthenticatedHouseholdFlowCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            val darkTheme = mutableStateOf(false)
+            val state = mutableStateOf(populatedHouseholdState())
+            composeRule.setContent {
+                ReferenceViewport425x884 {
+                    FidelityApplication(
+                        state = state.value,
+                        actions = dashboardActions(
+                            onPreparePayment = { creditorId ->
+                                state.value = state.value.copy(
+                                    selectedCreditorMemberId = creditorId,
+                                    paymentAmount = "120,00",
+                                    availablePaymentMinor = 12_000L
+                                )
+                            }
+                        ),
+                        isDarkTheme = darkTheme.value,
+                        onToggleTheme = { darkTheme.value = !darkTheme.value },
+                        onSignOut = {}
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-08-dashboard-light.png")
+
+            composeRule.runOnIdle { darkTheme.value = true }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-08-dashboard-dark.png")
+
+            composeRule.runOnIdle { darkTheme.value = false }
+            composeRule.waitForIdle()
+
+            // Navigate to Household Manage via real household header click
+            composeRule.onNodeWithText("Kampüs 4B Daire").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-07-house-manage-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            // Navigate to Expenses tab -> Expense Detail -> Add Expense
+            composeRule.onNodeWithText("Giderler").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-09-expenses-light.png")
+
+            composeRule.onNodeWithText("Haftalık Market Alışverişi").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-11-expense-detail-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Gider Ekle").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-10-expense-add-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            // Navigate to Debts tab -> Debt Detail
+            composeRule.onNodeWithText("Borçlar").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-12-debts-light.png")
+
+            composeRule.onNodeWithText("Selin Demir").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-13-debt-detail-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            // Navigate to Dashboard -> Payments -> Payment Form
+            composeRule.onNodeWithText("Ana Sayfa").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Bekleyen Ödeme Talepleri").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-14-payments-light.png")
+
+            composeRule.onNodeWithText("+ Kaydet").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-15-payment-add-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            // Navigate to Reports (T10 honest unavailable state)
+            composeRule.onNodeWithText("Raporlar").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-17-reports-light.png")
+
+            // Navigate to Notifications via Bell (T10 honest empty state)
+            composeRule.onNodeWithText("Ana Sayfa").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Bildirimler").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-18-notifications-light.png")
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
+
+            // Navigate to Profile tab
+            composeRule.onNodeWithText("Profil").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-19-profile-light.png")
+        }
+    }
+
+    @Test
+    fun standalonePaymentCorrectionCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            composeRule.setContent {
+                ReferenceViewport425x884 {
+                    UniSplitFidelityTheme(darkTheme = false) {
+                        PaymentCorrectionFidelityScreen(
+                            correction = FidelityCorrectionUi(
+                                settlementId = "set-1",
+                                payerName = "Zeynep Arslan",
+                                receiverName = "Emre Kaya",
+                                originalAmountMinor = 350_000L,
+                                dateLabel = "08 Ara 2026, 13:10",
+                                reason = "Kira payı mahsuplaşması güncellendi",
+                                receiverApproved = true,
+                                debtorApproved = false,
+                                canSubmit = false
+                            ),
+                            isSubmitting = false,
+                            onReasonChanged = {},
+                            onBack = {},
+                            onApproveReversal = {}
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-16-payment-correction-light.png")
+        }
+    }
+
+    @Composable
+    private fun ReferenceViewport425x884(content: @Composable () -> Unit) {
+        val baseContext = LocalContext.current
+        val baseConfig = LocalConfiguration.current
+        val (trContext, trConfig) = remember(baseContext, baseConfig) {
+            val locale = Locale.forLanguageTag("tr")
+            val config = Configuration(baseConfig).apply {
+                setLocale(locale)
+                setLayoutDirection(locale)
+            }
+            baseContext.createConfigurationContext(config) to config
+        }
+        CompositionLocalProvider(
+            LocalContext provides trContext,
+            LocalConfiguration provides trConfig,
+            LocalDensity provides Density(density = 2.0f, fontScale = 1.0f)
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .requiredSize(width = 425.dp, height = 884.dp)
+                        .testTag("ref425-viewport")
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+
+    private fun saveReferencePng(fileName: String) {
+        val node: SemanticsNodeInteraction = composeRule.onNodeWithTag("ref425-viewport")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                "${Environment.DIRECTORY_PICTURES}/UniSplit Fidelity CI"
+            )
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(
+            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        )
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        val dimensions = bitmap.width to bitmap.height
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            }
+            val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            check(resolver.update(uri, ready, null, null) == 1)
+        } catch (error: Exception) {
+            resolver.delete(uri, null, null)
+            throw error
+        } finally {
+            bitmap.recycle()
+        }
+        assertEquals(850 to 1768, dimensions)
+    }
+
+    private fun withTurkishDefaultLocale(block: () -> Unit) {
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("tr"))
+        try {
+            block()
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    private fun populatedHouseholdState(): DashboardUiState {
+        val rev1 = ExpenseRevision(
+            revisionId = "rev-1",
+            version = 1,
+            payerMemberId = "member-b",
+            amount = MinorAmount(164_000L),
+            categoryId = "cat-market",
+            expenseDateIso = "2026-12-15",
+            description = "Haftalık Market Alışverişi",
+            reason = "Gider oluşturuldu",
+            changedByMemberId = "member-b",
+            status = "active",
+            createdAt = "2026-12-15T18:42:00Z",
+            splits = listOf(
+                ExpenseSplit("member-a", MinorAmount(82_000L)),
+                ExpenseSplit("member-b", MinorAmount(82_000L))
+            )
+        )
+        return DashboardUiState(
+            userId = "user-a",
+            userEmail = "emre.kaya@mail.com",
+            household = HouseholdSnapshot(
+                householdId = "house-1",
+                currentMemberId = "member-a",
+                name = "Kampüs 4B Daire",
+                members = listOf(
+                    HouseholdMember("member-a", "Emre Kaya", "owner"),
+                    HouseholdMember("member-b", "Selin Demir", "member")
+                )
+            ),
+            activeInvitationCode = "UNI-4B92-K8X",
+            categories = listOf(
+                ExpenseCategory("cat-market", "market", "Market"),
+                ExpenseCategory("cat-bills", "bills", "Faturalar"),
+                ExpenseCategory("cat-rent", "rent", "Kira")
+            ),
+            expenses = listOf(
+                ExpenseSummary(
+                    expenseId = "exp-1",
+                    createdByMemberId = "member-b",
+                    createdAt = "2026-12-15T18:42:00Z",
+                    revisionCount = 1,
+                    currentRevision = rev1
+                )
+            ),
+            expenseRevisionHistory = mapOf("exp-1" to listOf(rev1)),
+            balance = HouseholdBalance(
+                householdId = "house-1",
+                pairs = listOf(
+                    BalancePair("member-a", "member-b", MinorAmount(32_000L))
+                ),
+                members = emptyList()
+            ),
+            periodBalance = HouseholdPeriodBalance(
+                householdId = "house-1",
+                period = BalancePeriod(2026, 12),
+                pairs = emptyList(),
+                members = emptyList()
+            ),
+            settlements = listOf(
+                SettlementRecord(
+                    settlementId = "set-pending",
+                    payerMemberId = "member-a",
+                    receiverMemberId = "member-b",
+                    amount = MinorAmount(20_000L),
+                    status = "pending"
+                )
+            ),
+            expenseCategoryId = "cat-market",
+            expensePayerMemberId = "member-a",
+            expenseParticipantIds = setOf("member-a", "member-b"),
+            expenseAmount = "400",
+            selectedCreditorMemberId = "member-b",
+            paymentAmount = "120,00",
+            availablePaymentMinor = 12_000L
+        )
+    }
+
+    private fun authActions(onModeChanged: (AuthFormMode) -> Unit = {}) = AuthScreenActions(
+        onModeChanged = onModeChanged,
+        onDisplayNameChanged = {},
+        onEmailChanged = {},
+        onPasswordChanged = {},
+        onPasswordErrorAnimationComplete = {},
+        onPasswordConfirmationChanged = {},
+        onSubmitEmailAuth = {},
+        onVerificationCodeChanged = {},
+        onVerifyEmailOtp = {},
+        onResendVerification = {},
+        onReturnToSignIn = {},
+        onGoogleSignInRequested = {},
+        onRefreshSession = {},
+        onSignOut = {}
+    )
+
+    private fun dashboardActions(onPreparePayment: (String) -> Unit = {}) = DashboardActions(
+        onNavigate = {},
+        onRefresh = {},
+        onFeedbackShown = {},
+        onHouseholdNameChanged = {},
+        onInvitationTokenChanged = {},
+        onCreateHousehold = {},
+        onJoinHousehold = {},
+        onExpenseAmountChanged = {},
+        onExpenseDescriptionChanged = {},
+        onExpenseCategoryChanged = {},
+        onExpensePayerChanged = {},
+        onExpenseModeChanged = {},
+        onParticipantToggled = {},
+        onCustomAmountChanged = { _, _ -> },
+        onCreateExpense = {},
+        onPreparePayment = onPreparePayment,
+        onPaymentAmountChanged = {},
+        onPaymentReasonChanged = {},
+        onRequestPayment = {},
+        onConfirmPayment = {},
+        onRejectPayment = {},
+        onCancelPayment = {}
+    )
+}

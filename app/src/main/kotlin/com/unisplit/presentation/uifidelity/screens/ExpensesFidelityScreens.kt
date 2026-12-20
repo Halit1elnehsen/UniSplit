@@ -67,6 +67,7 @@ import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
+import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityCategoryUi
 import com.unisplit.presentation.uifidelity.model.FidelityExpenseItemUi
@@ -408,6 +409,7 @@ fun ExpenseFormFidelityScreen(
                     singleLine = true,
                     enabled = !form.isSubmitting,
                     shape = RoundedCornerShape(16.dp),
+                    colors = warmOutlinedTextFieldColors(),
                     placeholder = { Text(stringResource(R.string.ui_exp_title_placeholder)) }
                 )
             }
@@ -431,6 +433,7 @@ fun ExpenseFormFidelityScreen(
                             singleLine = true,
                             enabled = !form.isSubmitting,
                             shape = RoundedCornerShape(14.dp),
+                            colors = warmOutlinedTextFieldColors(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             suffix = { Text("₺") }
                         )
@@ -564,6 +567,7 @@ fun ExpenseFormFidelityScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
+                                colors = warmOutlinedTextFieldColors(),
                                 placeholder = {
                                     Text(stringResource(R.string.ui_exp_edit_reason_ph))
                                 }

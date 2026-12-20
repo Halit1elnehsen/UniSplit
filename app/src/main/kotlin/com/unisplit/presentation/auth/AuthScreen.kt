@@ -104,7 +104,7 @@ import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
 
 private val Espresso = Color(0xFF2E1E16)
-private val EspressoHeroDark = Color(0xFF1A110C)
+private val DarkPageBg = Color(0xFF231711)
 private val WarmHeroLight = Color(0xFFF3E8D8)
 private val PillSurfaceLight = Color(0xFFFEFCF9)
 private val Cream = Color(0xFFFDF7EE)
@@ -497,36 +497,73 @@ private fun OtpActionButtons(state: AuthUiState, actions: AuthScreenActions) {
 
 private const val OTP_DIGIT_COUNT = 6
 
+private data class AuthHeroPalette(
+    val heroBg: Color,
+    val headlinePrimary: Color,
+    val headlineAccent: Color,
+    val pillBg: Color,
+    val pillBorder: Color,
+    val pillText: Color,
+    val heroBorder: Color,
+    val logoBadgeBg: Color,
+    val themeIcon: String,
+    val themeIconTint: Color,
+    val themeLabelRes: Int
+)
+
+private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkTheme) {
+    AuthHeroPalette(
+        heroBg = Espresso,
+        headlinePrimary = Cream,
+        headlineAccent = Amber,
+        pillBg = DarkPageBg,
+        pillBorder = DarkOutline,
+        pillText = Cream,
+        heroBorder = DarkOutline,
+        logoBadgeBg = DarkPageBg,
+        themeIcon = "☀",
+        themeIconTint = Amber,
+        themeLabelRes = R.string.auth_theme_light
+    )
+} else {
+    AuthHeroPalette(
+        heroBg = WarmHeroLight,
+        headlinePrimary = Espresso,
+        headlineAccent = WarmRust,
+        pillBg = PillSurfaceLight,
+        pillBorder = FieldOutline,
+        pillText = Espresso,
+        heroBorder = FieldOutline,
+        logoBadgeBg = Espresso,
+        themeIcon = "☾",
+        themeIconTint = Espresso,
+        themeLabelRes = R.string.auth_theme_dark
+    )
+}
+
 @Composable
 private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
-    val themeToggleDescription = stringResource(R.string.auth_theme_toggle) + ": " + stringResource(
-        if (isDarkTheme) R.string.auth_theme_light else R.string.auth_theme_dark
-    )
-    val heroBg = if (isDarkTheme) EspressoHeroDark else WarmHeroLight
-    val headlinePrimary = if (isDarkTheme) Cream else Espresso
-    val headlineAccent = if (isDarkTheme) Amber else WarmRust
-    val pillBg = if (isDarkTheme) Espresso else PillSurfaceLight
-    val pillBorder = if (isDarkTheme) DarkOutline else FieldOutline
-    val pillText = if (isDarkTheme) Cream else Espresso
-    val heroBorder = if (isDarkTheme) DarkOutline else FieldOutline
+    val palette = authHeroPalette(isDarkTheme)
+    val themeToggleDescription = stringResource(R.string.auth_theme_toggle) + ": " +
+        stringResource(palette.themeLabelRes)
     val appName = stringResource(R.string.app_name)
     val styledBrandName = buildAnnotatedString {
         if (appName == "UniSplit") {
-            withStyle(SpanStyle(color = headlinePrimary, fontWeight = FontWeight.Bold)) {
+            withStyle(SpanStyle(color = palette.headlinePrimary, fontWeight = FontWeight.Bold)) {
                 append("Uni")
             }
-            withStyle(SpanStyle(color = headlineAccent, fontWeight = FontWeight.Bold)) {
+            withStyle(SpanStyle(color = palette.headlineAccent, fontWeight = FontWeight.Bold)) {
                 append("Split")
             }
         } else {
-            withStyle(SpanStyle(color = headlinePrimary, fontWeight = FontWeight.Bold)) {
+            withStyle(SpanStyle(color = palette.headlinePrimary, fontWeight = FontWeight.Bold)) {
                 append(appName)
             }
         }
     }
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("auth.hero.header"),
-        color = heroBg,
+        color = palette.heroBg,
         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
         shadowElevation = 3.dp
     ) {
@@ -540,7 +577,14 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Espresso),
+                        .background(palette.logoBadgeBg)
+                        .then(
+                            if (isDarkTheme) {
+                                Modifier.border(1.dp, DarkOutline, CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -559,9 +603,9 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                 )
                 Spacer(Modifier.weight(1f))
                 Surface(
-                    color = pillBg,
+                    color = palette.pillBg,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, pillBorder),
+                    border = BorderStroke(1.dp, palette.pillBorder),
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable(onClick = onToggleTheme)
@@ -575,19 +619,13 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = if (isDarkTheme) "☀" else "☾",
-                            color = if (isDarkTheme) Amber else Espresso,
+                            text = palette.themeIcon,
+                            color = palette.themeIconTint,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = stringResource(
-                                if (isDarkTheme) {
-                                    R.string.auth_theme_light
-                                } else {
-                                    R.string.auth_theme_dark
-                                }
-                            ),
-                            color = pillText,
+                            text = stringResource(palette.themeLabelRes),
+                            color = palette.pillText,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -597,7 +635,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text(
                 stringResource(R.string.auth_headline_first),
-                color = headlinePrimary,
+                color = palette.headlinePrimary,
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp,
@@ -606,7 +644,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
             )
             Text(
                 stringResource(R.string.auth_headline_second),
-                color = headlineAccent,
+                color = palette.headlineAccent,
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp,
@@ -619,7 +657,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     .fillMaxWidth()
                     .height(140.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .border(1.dp, heroBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, palette.heroBorder, RoundedCornerShape(18.dp))
             ) {
                 Image(
                     painter = painterResource(R.drawable.login_hero),

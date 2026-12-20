@@ -71,7 +71,7 @@ jobs:
 
       - name: Run UI Fidelity Compose instrumentation tests
         run: |
-          bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.unisplit.presentation.uifidelity.UiFidelityScreenshotTest --no-daemon
+          bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.unisplit.presentation.uifidelity.UiFidelityScreenshotTest,com.unisplit.presentation.uifidelity.FidelityReferenceFlowScreenshotTest --no-daemon
 
       - name: Collect and validate UI Fidelity PNG screenshots
         run: |

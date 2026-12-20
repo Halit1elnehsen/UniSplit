@@ -49,6 +49,7 @@ import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
+import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityCorrectionUi
 import com.unisplit.presentation.uifidelity.model.FidelityDebtPairUi
@@ -549,6 +550,7 @@ fun PaymentFormFidelityScreen(
                     readOnly = isFullPayment,
                     enabled = !isSubmitting,
                     shape = RoundedCornerShape(16.dp),
+                    colors = warmOutlinedTextFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     label = { Text(stringResource(R.string.ui_pay_amount_label)) },
                     suffix = { Text("₺") }
@@ -563,6 +565,7 @@ fun PaymentFormFidelityScreen(
                     singleLine = true,
                     enabled = !isSubmitting,
                     shape = RoundedCornerShape(14.dp),
+                    colors = warmOutlinedTextFieldColors(),
                     placeholder = { Text(stringResource(R.string.ui_pay_note_placeholder)) }
                 )
             }
@@ -689,6 +692,7 @@ fun PaymentCorrectionFidelityScreen(
                     singleLine = true,
                     enabled = !isSubmitting,
                     shape = RoundedCornerShape(14.dp),
+                    colors = warmOutlinedTextFieldColors(),
                     label = { Text(stringResource(R.string.ui_exp_edit_reason_label)) }
                 )
             }

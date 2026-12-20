@@ -32,8 +32,31 @@ ADAM7_PASSES = (
 )
 
 # 393x852 dp rendered at explicit Density(2.0f) -> exact 786x1704 px
+# 425x884 dp rendered at explicit Density(2.0f) -> exact 850x1768 px (exact 2x of 425x884 reference PNGs)
 EXACT_DIMENSIONS = {
     "dashboard-ref-393x852-light.png": (786, 1704),
+    "ref425-01-auth-light.png": (850, 1768),
+    "ref425-01-auth-dark.png": (850, 1768),
+    "ref425-02-otp-light.png": (850, 1768),
+    "ref425-02-otp-dark.png": (850, 1768),
+    "ref425-03-signup-light.png": (850, 1768),
+    "ref425-04-house-none-light.png": (850, 1768),
+    "ref425-05-house-create-light.png": (850, 1768),
+    "ref425-06-house-join-light.png": (850, 1768),
+    "ref425-07-house-manage-light.png": (850, 1768),
+    "ref425-08-dashboard-light.png": (850, 1768),
+    "ref425-08-dashboard-dark.png": (850, 1768),
+    "ref425-09-expenses-light.png": (850, 1768),
+    "ref425-10-expense-add-light.png": (850, 1768),
+    "ref425-11-expense-detail-light.png": (850, 1768),
+    "ref425-12-debts-light.png": (850, 1768),
+    "ref425-13-debt-detail-light.png": (850, 1768),
+    "ref425-14-payments-light.png": (850, 1768),
+    "ref425-15-payment-add-light.png": (850, 1768),
+    "ref425-16-payment-correction-light.png": (850, 1768),
+    "ref425-17-reports-light.png": (850, 1768),
+    "ref425-18-notifications-light.png": (850, 1768),
+    "ref425-19-profile-light.png": (850, 1768),
 }
 
 EXPECTED_SCREENSHOTS = (
@@ -89,6 +112,28 @@ EXPECTED_SCREENSHOTS = (
     "anim-transition-end.png",
     "anim-spring-idle.png",
     "anim-spring-pressed.png",
+    "ref425-01-auth-light.png",
+    "ref425-01-auth-dark.png",
+    "ref425-02-otp-light.png",
+    "ref425-02-otp-dark.png",
+    "ref425-03-signup-light.png",
+    "ref425-04-house-none-light.png",
+    "ref425-05-house-create-light.png",
+    "ref425-06-house-join-light.png",
+    "ref425-07-house-manage-light.png",
+    "ref425-08-dashboard-light.png",
+    "ref425-08-dashboard-dark.png",
+    "ref425-09-expenses-light.png",
+    "ref425-10-expense-add-light.png",
+    "ref425-11-expense-detail-light.png",
+    "ref425-12-debts-light.png",
+    "ref425-13-debt-detail-light.png",
+    "ref425-14-payments-light.png",
+    "ref425-15-payment-add-light.png",
+    "ref425-16-payment-correction-light.png",
+    "ref425-17-reports-light.png",
+    "ref425-18-notifications-light.png",
+    "ref425-19-profile-light.png",
 )
 
 ANIMATION_SEQUENCES = (

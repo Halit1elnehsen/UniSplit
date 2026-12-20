@@ -2,6 +2,7 @@ package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
@@ -399,20 +400,34 @@ class AuthScreenTest {
         }
         compose.waitForIdle()
         val lightHeader = compose.onNodeWithTag("auth.hero.header").captureToImage().toPixelMap()
-        val lightCornerLuma = lightHeader[4, 4].luminance()
+        val lightPixel = lightHeader[4, 4]
 
         compose.runOnIdle { darkTheme.value = true }
         compose.waitForIdle()
         val darkHeader = compose.onNodeWithTag("auth.hero.header").captureToImage().toPixelMap()
-        val darkCornerLuma = darkHeader[4, 4].luminance()
+        val darkPixel = darkHeader[4, 4]
 
-        assertTrue(
-            "Expected light hero header to be bright, was $lightCornerLuma",
-            lightCornerLuma > 0.7f
+        assertColorClose(
+            expected = Color(0xFFF3E8D8),
+            actual = lightPixel,
+            label = "light auth hero header (#F3E8D8)"
         )
+        assertColorClose(
+            expected = Color(0xFF2E1E16),
+            actual = darkPixel,
+            label = "dark auth hero header (#2E1E16)"
+        )
+    }
+
+    private fun assertColorClose(expected: Color, actual: Color, label: String) {
+        val tolerance = 0.02f
+        val rDiff = kotlin.math.abs(expected.red - actual.red)
+        val gDiff = kotlin.math.abs(expected.green - actual.green)
+        val bDiff = kotlin.math.abs(expected.blue - actual.blue)
         assertTrue(
-            "Expected dark hero header to be dark, was $darkCornerLuma",
-            darkCornerLuma < 0.15f
+            "Expected $label rgb(${expected.red},${expected.green},${expected.blue}), " +
+                "was rgb(${actual.red},${actual.green},${actual.blue})",
+            rDiff <= tolerance && gDiff <= tolerance && bDiff <= tolerance
         )
     }
 
