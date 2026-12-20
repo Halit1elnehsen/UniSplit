@@ -9,6 +9,7 @@
 
 package com.unisplit.presentation.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -152,6 +153,7 @@ fun AuthScreen(
     onToggleTheme: () -> Unit = {}
 ) {
     val resolvedDarkTheme = isDarkTheme || MaterialTheme.colorScheme.background.luminance() < 0.5f
+    AuthBackHandler(state = state, actions = actions)
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
@@ -203,6 +205,25 @@ fun AuthScreen(
                     ) { Text(stringResource(R.string.auth_sign_out_action)) }
                     state.error?.let { Text(stringResource(authErrorMessageRes(it))) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthBackHandler(state: AuthUiState, actions: AuthScreenActions) {
+    val handleBack = state.authState is AuthState.AwaitingEmailVerification ||
+        (state.authState is AuthState.Unauthenticated && state.mode == AuthFormMode.SIGN_UP)
+    BackHandler(enabled = handleBack) {
+        if (!state.isLoading) {
+            when (state.authState) {
+                is AuthState.AwaitingEmailVerification -> actions.onReturnToSignIn()
+                AuthState.Unauthenticated -> {
+                    if (state.mode == AuthFormMode.SIGN_UP) {
+                        actions.onModeChanged(AuthFormMode.SIGN_IN)
+                    }
+                }
+                else -> Unit
             }
         }
     }
