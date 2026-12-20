@@ -2,7 +2,6 @@ package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
@@ -24,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unisplit.domain.auth.AuthError
@@ -270,7 +270,8 @@ class AuthScreenTest {
         compose.onNodeWithTag("auth.password.failure.underline").assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
         val rootBounds = compose.onRoot().getBoundsInRoot()
-        val underlineBounds = compose.onNodeWithTag("auth.password.failure.underline").getBoundsInRoot()
+        val underlineBounds = compose.onNodeWithTag("auth.password.failure.underline")
+            .getBoundsInRoot()
         val startUnderlineRow = compose.onRoot().captureToImage().toPixelMap()
             .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
         val startBounds = compose.onNodeWithTag(
@@ -657,13 +658,20 @@ class AuthScreenTest {
         return rightPixels > leftPixels
     }
 
-    private fun PixelMap.terracottaUnderlineCenterRow(canvasBounds: Rect, rootBounds: Rect): Float? {
-        val scaleX = width / rootBounds.width
-        val scaleY = height / rootBounds.height
-        val left = ((canvasBounds.left - rootBounds.left) + canvasBounds.width * 0.72f) * scaleX
-        val right = ((canvasBounds.left - rootBounds.left) + canvasBounds.width * 0.98f) * scaleX
-        val top = ((canvasBounds.top - rootBounds.top) + 32f) * scaleY
-        val bottom = ((canvasBounds.top - rootBounds.top) + 50f) * scaleY
+    private fun PixelMap.terracottaUnderlineCenterRow(
+        canvasBounds: DpRect,
+        rootBounds: DpRect
+    ): Float? {
+        val scaleX = width / rootBounds.width.value
+        val scaleY = height / rootBounds.height.value
+        val left = (
+            (canvasBounds.left.value - rootBounds.left.value) + canvasBounds.width.value * 0.72f
+        ) * scaleX
+        val right = (
+            (canvasBounds.left.value - rootBounds.left.value) + canvasBounds.width.value * 0.98f
+        ) * scaleX
+        val top = ((canvasBounds.top.value - rootBounds.top.value) + 32f) * scaleY
+        val bottom = ((canvasBounds.top.value - rootBounds.top.value) + 50f) * scaleY
         val matchingRows = buildList {
             for (y in top.toInt().coerceAtLeast(0)..bottom.toInt().coerceAtMost(height - 1)) {
                 for (x in left.toInt().coerceAtLeast(0)..right.toInt().coerceAtMost(width - 1)) {
