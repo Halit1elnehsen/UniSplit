@@ -200,6 +200,14 @@ object UniSplitIcons {
         }
     }
 
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("ChevronDown") {
+            moveTo(6f, 9f)
+            lineTo(12f, 15f)
+            lineTo(18f, 9f)
+        }
+    }
+
     val Lock: ImageVector by lazy {
         strokeIcon("Lock") {
             moveTo(5f, 11f)

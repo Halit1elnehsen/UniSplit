@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.unisplit.presentation.uifidelity.components.StitchDarkChoice
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmScreenTransition
 import com.unisplit.presentation.uifidelity.components.WarmSkeletonDashboard
@@ -100,6 +101,25 @@ import org.junit.runner.RunWith
 class UiFidelityScreenshotTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun darkFormChoicePassesSelectedIdBackToExistingAction() {
+        val selection = mutableStateOf("member-a")
+        composeRule.setContent {
+            UniSplitFidelityTheme(darkTheme = true) {
+                StitchDarkChoice(
+                    options = listOf("member-a" to "Member A", "member-b" to "Member B"),
+                    selectedId = selection.value,
+                    placeholder = "Choose member",
+                    onSelect = { selection.value = it }
+                )
+            }
+        }
+        composeRule.onNodeWithText("Member A").performClick()
+        composeRule.onNodeWithText("Member B").performClick()
+        composeRule.onNodeWithText("Member B").assertIsDisplayed()
+        assertEquals("member-b", selection.value)
+    }
 
     private fun saveMediaStorePng(
         fileName: String,

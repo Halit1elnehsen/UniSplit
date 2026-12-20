@@ -24,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +60,7 @@ import com.unisplit.presentation.auth.AuthFormMode
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthUiState
+import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.designsystem.UniSplitTheme
@@ -67,6 +70,7 @@ import com.unisplit.presentation.uifidelity.screens.PaymentCorrectionFidelityScr
 import com.unisplit.presentation.uifidelity.theme.UniSplitFidelityTheme
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,6 +113,10 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.runOnIdle { darkTheme.value = true }
             composeRule.waitForIdle()
             saveReferencePng("ref425-01-auth-dark.png")
+            composeRule.onNodeWithTag("auth.tab.signUp").performClick()
+            composeRule.waitForIdle()
+            saveReferencePng("ref425-03-signup-dark.png")
+            composeRule.onNodeWithTag("auth.tab.signIn").performClick()
 
             composeRule.runOnIdle { darkTheme.value = false }
             composeRule.waitForIdle()
@@ -129,7 +137,7 @@ class FidelityReferenceFlowScreenshotTest {
                         AuthScreen(
                             state = AuthUiState(
                                 authState = AuthState.AwaitingEmailVerification(
-                                    "emre.kaya@mail.com"
+                                    "student@example.invalid"
                                 ),
                                 verificationCode = "583104",
                                 resendCooldownSeconds = 0
@@ -151,17 +159,25 @@ class FidelityReferenceFlowScreenshotTest {
     }
 
     @Test
-    fun integratedNoHouseholdNavigationFlowCaptureAtReferenceRatio() {
+    fun integratedNoHouseholdNavigationFlowCaptureAtReferenceRatio() =
+        captureNoHouseholdFlow(dark = false)
+
+    @Test
+    fun integratedNoHouseholdNavigationFlowDarkCaptureAtReferenceRatio() =
+        captureNoHouseholdFlow(dark = true)
+
+    private fun captureNoHouseholdFlow(dark: Boolean) {
+        val theme = if (dark) "dark" else "light"
         withTurkishDefaultLocale {
             val state = mutableStateOf(
-                DashboardUiState(userId = "member-a", userEmail = "emre.kaya@mail.com")
+                DashboardUiState(userId = "member-a", userEmail = "student@example.invalid")
             )
             composeRule.setContent {
                 ReferenceViewport425x884 {
                     FidelityApplication(
                         state = state.value,
                         actions = dashboardActions(),
-                        isDarkTheme = false,
+                        isDarkTheme = dark,
                         onToggleTheme = {},
                         onSignOut = {}
                     )
@@ -169,24 +185,32 @@ class FidelityReferenceFlowScreenshotTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Yeni Ev Oluştur").assertIsDisplayed()
-            saveReferencePng("ref425-04-house-none-light.png")
+            saveReferencePng("ref425-04-house-none-$theme.png")
 
             composeRule.onNodeWithText("Yeni Ev Oluştur").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-05-house-create-light.png")
+            saveReferencePng("ref425-05-house-create-$theme.png")
 
             composeRule.onNodeWithText("Geri").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Davet Bağlantısıyla Katıl").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-06-house-join-light.png")
+            saveReferencePng("ref425-06-house-join-$theme.png")
         }
     }
 
     @Test
-    fun integratedAuthenticatedHouseholdFlowCaptureAtReferenceRatio() {
+    fun integratedAuthenticatedHouseholdFlowCaptureAtReferenceRatio() =
+        captureAuthenticatedHouseholdFlow(dark = false)
+
+    @Test
+    fun integratedAuthenticatedHouseholdFlowDarkCaptureAtReferenceRatio() =
+        captureAuthenticatedHouseholdFlow(dark = true)
+
+    private fun captureAuthenticatedHouseholdFlow(dark: Boolean) {
+        val theme = if (dark) "dark" else "light"
         withTurkishDefaultLocale {
-            val darkTheme = mutableStateOf(false)
+            val darkTheme = mutableStateOf(dark)
             val state = mutableStateOf(populatedHouseholdState())
             composeRule.setContent {
                 ReferenceViewport425x884 {
@@ -210,36 +234,29 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("-320,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
-            saveReferencePng("ref425-08-dashboard-light.png")
-
-            composeRule.runOnIdle { darkTheme.value = true }
-            composeRule.waitForIdle()
-            saveReferencePng("ref425-08-dashboard-dark.png")
-
-            composeRule.runOnIdle { darkTheme.value = false }
-            composeRule.waitForIdle()
+            saveReferencePng("ref425-08-dashboard-$theme.png")
 
             // Navigate to Household Manage via real household header click
             composeRule.onNodeWithText("Kampüs 4B Daire").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-07-house-manage-light.png")
+            saveReferencePng("ref425-07-house-manage-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
             // Navigate to Expenses tab -> Expense Detail -> Add Expense
             composeRule.onNodeWithText("Giderler").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-09-expenses-light.png")
+            saveReferencePng("ref425-09-expenses-$theme.png")
 
             composeRule.onNodeWithText("Haftalık Market Alışverişi").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-11-expense-detail-light.png")
+            saveReferencePng("ref425-11-expense-detail-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithText("Gider Ekle").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-10-expense-add-light.png")
+            saveReferencePng("ref425-10-expense-add-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
@@ -247,7 +264,13 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithText("Borçlar").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
-            saveReferencePng("ref425-12-debts-light.png")
+            saveReferencePng("ref425-12-debts-$theme.png")
+            if (dark) {
+                composeRule.onNodeWithText("Kimden Alacağım Var").performClick()
+                composeRule.onNodeWithText("Açık Borcun Bulunmuyor").assertIsDisplayed()
+                saveReferencePng("ref425-12-debts-empty-dark.png")
+                composeRule.onNodeWithText("Kime Borçluyum").performClick()
+            }
 
             composeRule.onNodeWithText("Selin Demir").performClick()
             composeRule.waitForIdle()
@@ -255,7 +278,7 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("120,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("Ödeme Kaydı Oluştur").assertIsDisplayed()
-            saveReferencePng("ref425-13-debt-detail-light.png")
+            saveReferencePng("ref425-13-debt-detail-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
@@ -265,14 +288,14 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithText("Bekleyen Ödeme Talepleri").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
-            saveReferencePng("ref425-14-payments-light.png")
+            saveReferencePng("ref425-14-payments-$theme.png")
 
             composeRule.onNodeWithText("+ Kaydet").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("320,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("120,00 ₺").assertIsDisplayed()
-            saveReferencePng("ref425-15-payment-add-light.png")
+            saveReferencePng("ref425-15-payment-add-$theme.png")
             // PaymentForm onBack returns directly to Debts (which has bottom navigation)
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
@@ -280,30 +303,39 @@ class FidelityReferenceFlowScreenshotTest {
             // Navigate to Reports (T10 honest unavailable state)
             composeRule.onNodeWithText("Raporlar").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-17-reports-light.png")
+            saveReferencePng("ref425-17-reports-$theme.png")
 
             // Navigate to Notifications via Bell (T10 honest empty state)
             composeRule.onNodeWithText("Ana Sayfa").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("Bildirimler").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-18-notifications-light.png")
+            if (dark) assertUnavailableTextIsReadable()
+            saveReferencePng("ref425-18-notifications-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 
             // Navigate to Profile tab
             composeRule.onNodeWithText("Profil").performClick()
             composeRule.waitForIdle()
-            saveReferencePng("ref425-19-profile-light.png")
+            saveReferencePng("ref425-19-profile-$theme.png")
         }
     }
 
     @Test
-    fun standalonePaymentCorrectionCaptureAtReferenceRatio() {
+    fun standalonePaymentCorrectionCaptureAtReferenceRatio() =
+        capturePaymentCorrection(dark = false)
+
+    @Test
+    fun standalonePaymentCorrectionDarkCaptureAtReferenceRatio() =
+        capturePaymentCorrection(dark = true)
+
+    private fun capturePaymentCorrection(dark: Boolean) {
+        val theme = if (dark) "dark" else "light"
         withTurkishDefaultLocale {
             composeRule.setContent {
                 ReferenceViewport425x884 {
-                    UniSplitFidelityTheme(darkTheme = false) {
+                    UniSplitFidelityTheme(darkTheme = dark) {
                         PaymentCorrectionFidelityScreen(
                             correction = FidelityCorrectionUi(
                                 settlementId = "set-1",
@@ -325,7 +357,21 @@ class FidelityReferenceFlowScreenshotTest {
                 }
             }
             composeRule.waitForIdle()
-            saveReferencePng("ref425-16-payment-correction-light.png")
+            saveReferencePng("ref425-16-payment-correction-$theme.png")
+        }
+    }
+
+    @Test
+    fun darkBrandedSplashCaptureAtReferenceRatio() {
+        withTurkishDefaultLocale {
+            composeRule.mainClock.autoAdvance = false
+            composeRule.setContent {
+                ReferenceViewport425x884 { BrandSplashOverlay(isDarkTheme = true, onFinished = {}) }
+            }
+            composeRule.mainClock.advanceTimeBy(416)
+            composeRule.onNodeWithText("Ortak ev, ortak düzen", useUnmergedTree = true)
+                .assertIsDisplayed()
+            saveReferencePng("ref425-20-splash-dark.png")
         }
     }
 
@@ -356,6 +402,15 @@ class FidelityReferenceFlowScreenshotTest {
                 }
             }
         }
+    }
+
+    private fun assertUnavailableTextIsReadable() {
+        val pixels = composeRule.onNodeWithTag("fidelity-unavailable-message")
+            .captureToImage().toPixelMap()
+        val containsLightText = (0 until pixels.height).any { y ->
+            (0 until pixels.width).any { x -> pixels[x, y].luminance() > 0.75f }
+        }
+        assertTrue("Unavailable screen text must be legible in dark mode", containsLightText)
     }
 
     private fun saveReferencePng(fileName: String) {
@@ -421,7 +476,7 @@ class FidelityReferenceFlowScreenshotTest {
         )
         return DashboardUiState(
             userId = "user-a",
-            userEmail = "emre.kaya@mail.com",
+            userEmail = "student@example.invalid",
             household = HouseholdSnapshot(
                 householdId = "house-1",
                 currentMemberId = "member-a",

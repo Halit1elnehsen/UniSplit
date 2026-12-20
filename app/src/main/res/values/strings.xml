@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UniSplit</string>
+    <string name="splash_tagline">A shared home, in order</string>
     <string name="auth_headline_first">Same home. Fewer calculations.</string>
     <string name="auth_headline_second">More life.</string>
     <string name="auth_name_label">Full name</string>
@@ -15,7 +16,7 @@
     <string name="auth_forgot_password">Forgot password? (coming soon)</string>
     <string name="auth_resend_verification_unavailable">Resend verification email (coming soon)</string>
     <string name="auth_theme_toggle">Theme</string>
-    <string name="auth_theme_light">Light</string>
+    <string name="auth_theme_light">Light mode</string>
     <string name="auth_theme_dark">Dark</string>
     <string name="auth_privacy_footer">Your email address is never shown to other household members.</string>
     <string name="auth_error_invalid_name">Enter a 2–80 character name. An email address cannot be used as a name.</string>

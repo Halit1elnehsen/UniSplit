@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +57,7 @@ import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColo
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityHouseholdUi
 import com.unisplit.presentation.uifidelity.model.FidelityMemberItem
+import com.unisplit.presentation.uifidelity.theme.LocalUniSplitColors
 import com.unisplit.presentation.uifidelity.theme.UniSplitAvatarColors
 
 @Composable
@@ -601,7 +603,13 @@ fun HouseholdManageFidelityScreen(
                                 }
                             }
                             if (index != household.members.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                                HorizontalDivider(
+                                    color = if (LocalUniSplitColors.current.isDark) {
+                                        Color(0xFFE5E7EB)
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    }
+                                )
                             }
                         }
                     }

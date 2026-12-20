@@ -55,6 +55,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -100,13 +101,17 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.unisplit.R
 import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
+import com.unisplit.presentation.uifidelity.components.UniSplitIcons
+import com.unisplit.presentation.uifidelity.theme.DarkExtendedColors
 import kotlin.math.roundToInt
 
 private val Espresso = Color(0xFF2E1E16)
@@ -121,8 +126,8 @@ private val FieldOutline = Color(0xFFDFCBB2)
 private val DarkOutline = Color(0xFF5E4436)
 private val OtpHaloOuterLight = Color(0xFFFBEEDE)
 private val OtpHaloInnerLight = Color(0xFFF6DEC1)
-private val OtpHaloOuterDark = Color(0xFF352318)
-private val OtpHaloInnerDark = Color(0xFF4A3323)
+private val OtpHaloOuterDark = Color(0xFF352216)
+private val OtpHaloInnerDark = Color(0xFF583A21)
 private const val PASSWORD_PLACEHOLDER_REVEAL_FRACTION = 0.36f
 
 internal fun authCursorBrush(
@@ -169,7 +174,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
-                        .padding(top = 14.dp, bottom = 10.dp),
+                        .padding(top = if (resolvedDarkTheme) 20.dp else 14.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AuthFormContent(state, actions, resolvedDarkTheme)
@@ -262,10 +267,10 @@ private fun ColumnScope.EmailVerificationContent(
                 )
             }
         }
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(if (isDarkTheme) 142.dp else 48.dp))
         Box(
             modifier = Modifier
-                .size(124.dp)
+                .size(if (isDarkTheme) 152.dp else 124.dp)
                 .scale(if (state.verificationSuccess) 1.08f else pulse.value)
                 .clip(CircleShape)
                 .background(outerHalo),
@@ -273,7 +278,7 @@ private fun ColumnScope.EmailVerificationContent(
         ) {
             Box(
                 modifier = Modifier
-                    .size(82.dp)
+                    .size(if (isDarkTheme) 96.dp else 82.dp)
                     .clip(CircleShape)
                     .background(innerHalo),
                 contentAlignment = Alignment.Center
@@ -283,12 +288,12 @@ private fun ColumnScope.EmailVerificationContent(
                 )
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(if (isDarkTheme) 0.dp else 20.dp))
         Text(
             stringResource(R.string.auth_otp_title),
             color = MaterialTheme.colorScheme.onBackground,
             style = MaterialTheme.typography.headlineSmall,
-            fontSize = 24.sp,
+            fontSize = if (isDarkTheme) 20.sp else 24.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("auth.otp.title")
@@ -305,7 +310,7 @@ private fun ColumnScope.EmailVerificationContent(
         Spacer(Modifier.height(12.dp))
         OtpStatusMessages(state)
         Spacer(Modifier.height(16.dp))
-        OtpActionButtons(state, actions)
+        OtpActionButtons(state, actions, isDarkTheme)
         if (state.verificationSuccess) {
             Spacer(Modifier.height(14.dp))
             Text("✦  ✓  ✦", color = MaterialTheme.colorScheme.secondary, fontSize = 28.sp)
@@ -450,12 +455,12 @@ private fun OtpStatusMessages(state: AuthUiState) {
 }
 
 @Composable
-private fun OtpActionButtons(state: AuthUiState, actions: AuthScreenActions) {
+private fun OtpActionButtons(state: AuthUiState, actions: AuthScreenActions, isDarkTheme: Boolean) {
     Button(
         onClick = actions.onVerifyEmailOtp,
         enabled = !state.isLoading && !state.verificationSuccess,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(26.dp),
+        modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 44.dp else 52.dp),
+        shape = RoundedCornerShape(if (isDarkTheme) 16.dp else 26.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Espresso)
     ) {
@@ -475,8 +480,10 @@ private fun OtpActionButtons(state: AuthUiState, actions: AuthScreenActions) {
     OutlinedButton(
         onClick = actions.onResendVerification,
         enabled = resendEnabled,
-        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("auth.otp.resend"),
-        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth()
+            .height(if (isDarkTheme) 38.dp else 48.dp)
+            .testTag("auth.otp.resend"),
+        shape = RoundedCornerShape(if (isDarkTheme) 14.dp else 24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -518,10 +525,10 @@ private data class AuthHeroPalette(
 
 private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkTheme) {
     AuthHeroPalette(
-        heroBg = Espresso,
+        heroBg = DarkExtendedColors.espressoHero,
         headlinePrimary = Cream,
         headlineAccent = Amber,
-        pillBg = DarkPageBg,
+        pillBg = Color(0xFF412E24),
         pillBorder = DarkOutline,
         pillText = Cream,
         heroBorder = DarkOutline,
@@ -542,9 +549,47 @@ private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkT
     )
 }
 
+private data class AuthHeroMetrics(
+    val top: Dp,
+    val bottom: Dp,
+    val badge: Dp,
+    val logo: Dp,
+    val brandGap: Dp,
+    val togglePadding: Dp,
+    val headlineLineHeight: TextUnit,
+    val imageHeight: Dp,
+    val imageRadius: Dp
+)
+
+private val DarkAuthHeroMetrics = AuthHeroMetrics(
+    top = 16.dp,
+    bottom = 20.dp,
+    badge = 28.dp,
+    logo = 24.dp,
+    brandGap = 8.dp,
+    togglePadding = 4.dp,
+    headlineLineHeight = 28.sp,
+    imageHeight = 144.dp,
+    imageRadius = 16.dp
+)
+
+private val LightAuthHeroMetrics = AuthHeroMetrics(
+    top = 12.dp,
+    bottom = 18.dp,
+    badge = 38.dp,
+    logo = 28.dp,
+    brandGap = 10.dp,
+    togglePadding = 7.dp,
+    headlineLineHeight = 29.sp,
+    imageHeight = 140.dp,
+    imageRadius = 18.dp
+)
+
 @Composable
 private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
     val palette = authHeroPalette(isDarkTheme)
+    val metrics = if (isDarkTheme) DarkAuthHeroMetrics else LightAuthHeroMetrics
+    val imageShape = RoundedCornerShape(metrics.imageRadius)
     val themeToggleDescription = stringResource(R.string.auth_theme_toggle) + ": " +
         stringResource(palette.themeLabelRes)
     val appName = stringResource(R.string.app_name)
@@ -566,17 +611,22 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
         modifier = Modifier.fillMaxWidth().testTag("auth.hero.header"),
         color = palette.heroBg,
         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
-        shadowElevation = 3.dp
+        shadowElevation = if (isDarkTheme) 0.dp else 3.dp
     ) {
         Column(
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp)
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = metrics.top,
+                    bottom = metrics.bottom
+                )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(metrics.badge)
                         .clip(CircleShape)
                         .background(palette.logoBadgeBg)
                         .then(
@@ -591,13 +641,17 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     Image(
                         painter = painterResource(R.drawable.unisplit_mark_dark),
                         contentDescription = null,
-                        modifier = Modifier.size(28.dp).testTag("auth.brand.logo")
+                        modifier = Modifier.size(metrics.logo).testTag("auth.brand.logo")
                     )
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(metrics.brandGap))
                 Text(
                     text = styledBrandName,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (isDarkTheme) {
+                        MaterialTheme.typography.labelLarge
+                    } else {
+                        MaterialTheme.typography.titleLarge
+                    },
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -615,12 +669,20 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                         }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(
+                            horizontal = 12.dp,
+                            vertical = metrics.togglePadding
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (isDarkTheme) {
-                            AuthThemeSun(palette.pillText)
+                            Icon(
+                                UniSplitIcons.Sun,
+                                contentDescription = null,
+                                tint = palette.pillText,
+                                modifier = Modifier.size(13.dp).testTag("auth.theme.sun")
+                            )
                         } else {
                             Text("☾", color = palette.pillText, fontSize = 14.sp)
                         }
@@ -640,7 +702,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp,
-                lineHeight = 29.sp,
+                lineHeight = metrics.headlineLineHeight,
                 modifier = Modifier.testTag("auth.headline.first")
             )
             Text(
@@ -649,16 +711,16 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                 fontFamily = MaterialTheme.typography.headlineSmall.fontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 24.sp,
-                lineHeight = 29.sp,
+                lineHeight = metrics.headlineLineHeight,
                 modifier = Modifier.testTag("auth.headline.second")
             )
             Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .border(1.dp, palette.heroBorder, RoundedCornerShape(18.dp))
+                    .height(metrics.imageHeight)
+                    .clip(imageShape)
+                    .border(1.dp, palette.heroBorder, imageShape)
             ) {
                 Image(
                     painter = painterResource(R.drawable.login_hero),
@@ -668,33 +730,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                         .testTag("auth.hero.image"),
                     contentScale = ContentScale.Crop
                 )
-                if (isDarkTheme) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0x4D1A110C))
-                    )
-                }
             }
-        }
-    }
-}
-
-@Composable
-private fun AuthThemeSun(tint: Color) {
-    Canvas(Modifier.size(16.dp).testTag("auth.theme.sun")) {
-        val diameter = size.minDimension
-        drawCircle(tint, radius = diameter * 0.23f)
-        repeat(8) { index ->
-            val angle = index * Math.PI / 4.0
-            val ray = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
-            drawLine(
-                color = tint,
-                start = center + ray * (diameter * 0.33f),
-                end = center + ray * (diameter * 0.45f),
-                strokeWidth = 1.2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
         }
     }
 }
@@ -702,7 +738,7 @@ private fun AuthThemeSun(tint: Color) {
 @Composable
 private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDarkTheme: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AuthModeTabs(state.mode, actions.onModeChanged, !state.isLoading)
+        AuthModeTabs(state.mode, actions.onModeChanged, !state.isLoading, isDarkTheme)
         if (state.mode == AuthFormMode.SIGN_UP) {
             AuthInputField(
                 state = state,
@@ -764,23 +800,13 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
                 testTag = "auth.password.confirm"
             )
         }
-        if (state.error != null || state.mode == AuthFormMode.SIGN_IN) {
-            val error = state.error
-            val isVisible = error != null
-            Text(
-                text = stringResource(authErrorMessageRes(error ?: AuthError.InvalidCredentials)),
-                color = if (isVisible) MaterialTheme.colorScheme.error else Color.Transparent,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxWidth().then(
-                    if (isVisible) Modifier else Modifier.clearAndSetSemantics {}
-                )
-            )
-        }
+        AuthFormMessage(state.error, state.mode == AuthFormMode.SIGN_IN)
         Button(
             onClick = actions.onSubmitEmailAuth,
             enabled = !state.isLoading,
-            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("auth.submit"),
-            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 40.dp else 52.dp)
+                .testTag("auth.submit"),
+            shape = RoundedCornerShape(if (isDarkTheme) 20.dp else 26.dp),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Espresso)
         ) {
@@ -800,8 +826,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
         OutlinedButton(
             onClick = actions.onGoogleSignInRequested,
             enabled = false,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 38.dp else 48.dp),
+            shape = RoundedCornerShape(if (isDarkTheme) 19.dp else 24.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -836,29 +862,44 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
 }
 
 @Composable
+private fun AuthFormMessage(error: AuthError?, reserveSpace: Boolean) {
+    if (error == null && !reserveSpace) return
+    Text(
+        text = stringResource(authErrorMessageRes(error ?: AuthError.InvalidCredentials)),
+        color = if (error != null) MaterialTheme.colorScheme.error else Color.Transparent,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.fillMaxWidth().then(
+            if (error != null) Modifier else Modifier.clearAndSetSemantics {}
+        )
+    )
+}
+
+@Composable
 private fun AuthModeTabs(
     mode: AuthFormMode,
     onModeChanged: (AuthFormMode) -> Unit,
-    enabled: Boolean
+    enabled: Boolean,
+    isDarkTheme: Boolean
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(if (isDarkTheme) 20.dp else 28.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
+        val tabHeight = if (isDarkTheme) 32.dp else 42.dp
         Row(Modifier.padding(4.dp)) {
             AuthModeTab(
                 text = stringResource(R.string.auth_switch_to_sign_in_tab),
                 selected = mode == AuthFormMode.SIGN_IN,
                 enabled = enabled,
-                modifier = Modifier.weight(1f).testTag("auth.tab.signIn"),
+                modifier = Modifier.weight(1f).height(tabHeight).testTag("auth.tab.signIn"),
                 onClick = { onModeChanged(AuthFormMode.SIGN_IN) }
             )
             AuthModeTab(
                 text = stringResource(R.string.auth_switch_to_sign_up_tab),
                 selected = mode == AuthFormMode.SIGN_UP,
                 enabled = enabled,
-                modifier = Modifier.weight(1f).testTag("auth.tab.signUp"),
+                modifier = Modifier.weight(1f).height(tabHeight).testTag("auth.tab.signUp"),
                 onClick = { onModeChanged(AuthFormMode.SIGN_UP) }
             )
         }
@@ -883,7 +924,6 @@ private fun AuthModeTab(
     )
     Surface(
         modifier = modifier
-            .height(42.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(enabled = enabled, onClick = onClick),
         color = color,
@@ -953,11 +993,17 @@ private fun AuthInputField(
             (failureProgress?.value ?: 1f) >= PASSWORD_PLACEHOLDER_REVEAL_FRACTION
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val fieldHeight = if (isDarkTheme) 38.dp else 50.dp
+    val fieldShape = RoundedCornerShape(fieldHeight / 2)
+    Column(verticalArrangement = Arrangement.spacedBy(if (isDarkTheme) 4.dp else 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (isDarkTheme) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.labelLarge
+                },
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.weight(1f))
@@ -976,13 +1022,13 @@ private fun AuthInputField(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(25.dp))
+                    .height(fieldHeight)
+                    .clip(fieldShape)
                     .background(MaterialTheme.colorScheme.surface)
                     .border(
                         1.dp,
                         if (isPassword) passwordBorderColor else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(25.dp)
+                        fieldShape
                     )
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
