@@ -272,6 +272,8 @@ class AuthScreenTest {
         }
         compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
+        compose.onAllNodesWithText("Enter your password", useUnmergedTree = true)
+            .assertCountEquals(0)
         assertEquals("", state.value.password)
         compose.onAllNodesWithTag("auth.password.visibility").assertCountEquals(0)
         assertEquals(emailBeforeFailure, email.getBoundsInRoot())
@@ -319,6 +321,7 @@ class AuthScreenTest {
         assertEquals(submitBeforeFailure, submit.getBoundsInRoot())
         compose.onNodeWithTag("auth.password.failure.underline", useUnmergedTree = true)
             .assertExists()
+        compose.onNodeWithText("Enter your password", useUnmergedTree = true).assertIsDisplayed()
         compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
         val middleImage = compose.onRoot().captureToImage()
         val middleUnderlineRow = middleImage.terracottaUnderlineRow(underlineBounds, rootBounds)
@@ -610,6 +613,10 @@ class AuthScreenTest {
         compose.onRoot().saveCiScreenshot("auth-light.png")
         compose.runOnIdle { darkTheme.value = true }
         compose.waitForIdle()
+        val sun = compose.onNodeWithTag("auth.theme.sun", useUnmergedTree = true)
+            .captureToImage().toPixelMap()
+        assertTrue("The sun should use the cream theme label color", sun.containsCream())
+        assertTrue("The sun should not have amber pixels", !sun.containsAmber())
         compose.onRoot().saveCiScreenshot("auth-dark.png")
     }
 

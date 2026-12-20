@@ -62,6 +62,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,6 +123,7 @@ private val OtpHaloOuterLight = Color(0xFFFBEEDE)
 private val OtpHaloInnerLight = Color(0xFFF6DEC1)
 private val OtpHaloOuterDark = Color(0xFF352318)
 private val OtpHaloInnerDark = Color(0xFF4A3323)
+private const val PASSWORD_PLACEHOLDER_REVEAL_FRACTION = 0.36f
 
 internal fun authCursorBrush(
     isPassword: Boolean,
@@ -510,8 +513,6 @@ private data class AuthHeroPalette(
     val pillText: Color,
     val heroBorder: Color,
     val logoBadgeBg: Color,
-    val themeIcon: String,
-    val themeIconTint: Color,
     val themeLabelRes: Int
 )
 
@@ -525,8 +526,6 @@ private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkT
         pillText = Cream,
         heroBorder = DarkOutline,
         logoBadgeBg = DarkPageBg,
-        themeIcon = "☀",
-        themeIconTint = Amber,
         themeLabelRes = R.string.auth_theme_light
     )
 } else {
@@ -539,8 +538,6 @@ private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkT
         pillText = Espresso,
         heroBorder = FieldOutline,
         logoBadgeBg = Espresso,
-        themeIcon = "☾",
-        themeIconTint = Espresso,
         themeLabelRes = R.string.auth_theme_dark
     )
 }
@@ -622,11 +619,11 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = palette.themeIcon,
-                            color = palette.themeIconTint,
-                            fontSize = 14.sp
-                        )
+                        if (isDarkTheme) {
+                            AuthThemeSun(palette.pillText)
+                        } else {
+                            Text("☾", color = palette.pillText, fontSize = 14.sp)
+                        }
                         Text(
                             text = stringResource(palette.themeLabelRes),
                             color = palette.pillText,
@@ -679,6 +676,25 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthThemeSun(tint: Color) {
+    Canvas(Modifier.size(16.dp).testTag("auth.theme.sun")) {
+        val diameter = size.minDimension
+        drawCircle(tint, radius = diameter * 0.23f)
+        repeat(8) { index ->
+            val angle = index * Math.PI / 4.0
+            val ray = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+            drawLine(
+                color = tint,
+                start = center + ray * (diameter * 0.33f),
+                end = center + ray * (diameter * 0.45f),
+                strokeWidth = 1.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
         }
     }
 }
@@ -921,6 +937,22 @@ private fun AuthInputField(
     val showPasswordVisibility =
         isPassword && trailingText != null && value.isNotEmpty() && !state.passwordSuccess
     val showPlainPassword = isPassword && passwordVisible && !state.passwordSuccess
+    val failureProgress = if (testTag == "auth.password" && state.failedPasswordLength > 0) {
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(state.failedPasswordLength) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(durationMillis = 880, easing = LinearEasing))
+            actions.onPasswordErrorAnimationComplete()
+        }
+        progress.asState()
+    } else {
+        null
+    }
+    val showPasswordPlaceholder by remember(failureProgress) {
+        derivedStateOf {
+            (failureProgress?.value ?: 1f) >= PASSWORD_PLACEHOLDER_REVEAL_FRACTION
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -991,7 +1023,7 @@ private fun AuthInputField(
                                     passwordVisible = showPlainPassword,
                                     state = state,
                                     tagPrefix = testTag ?: "auth.password",
-                                    placeholder = placeholder
+                                    placeholder = placeholder.takeIf { showPasswordPlaceholder }
                                 ),
                                 innerTextField = innerTextField
                             )
@@ -1035,11 +1067,11 @@ private fun AuthInputField(
                     }
                 }
             }
-            if (testTag == "auth.password" && state.failedPasswordLength > 0) {
+            if (failureProgress != null) {
                 PasswordFailureMotion(
                     state.failedPasswordLength,
-                    testTag,
-                    actions.onPasswordErrorAnimationComplete,
+                    testTag.orEmpty(),
+                    failureProgress,
                     Modifier.matchParentSize().padding(horizontal = 10.dp)
                 )
             }
@@ -1101,7 +1133,7 @@ private data class PasswordFieldData(
     val passwordVisible: Boolean,
     val state: AuthUiState,
     val tagPrefix: String,
-    val placeholder: String
+    val placeholder: String?
 )
 
 @Composable
@@ -1135,7 +1167,7 @@ private fun PasswordFieldDecoration(
                 innerTextField()
             }
         } else {
-            if (value.isEmpty()) {
+            if (value.isEmpty() && placeholder != null) {
                 Text(
                     placeholder,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1220,16 +1252,9 @@ private fun passwordBallColors(): List<Color> =
 private fun PasswordFailureMotion(
     passwordLength: Int,
     tag: String,
-    onComplete: () -> Unit,
+    progress: State<Float>,
     modifier: Modifier = Modifier
 ) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(passwordLength) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 880, easing = LinearEasing))
-        onComplete()
-    }
-
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val dotColors = passwordBallColors()
     val stroke = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
