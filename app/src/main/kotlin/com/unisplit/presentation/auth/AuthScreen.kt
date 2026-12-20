@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,6 +63,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -108,6 +112,7 @@ import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.theme.DarkExtendedColors
+import kotlin.math.roundToInt
 
 private val Espresso = Color(0xFF2E1E16)
 private val DarkPageBg = Color(0xFF231711)
@@ -123,6 +128,7 @@ private val OtpHaloOuterLight = Color(0xFFFBEEDE)
 private val OtpHaloInnerLight = Color(0xFFF6DEC1)
 private val OtpHaloOuterDark = Color(0xFF352216)
 private val OtpHaloInnerDark = Color(0xFF583A21)
+private const val PASSWORD_PLACEHOLDER_REVEAL_FRACTION = 0.36f
 
 internal fun authCursorBrush(
     isPassword: Boolean,
@@ -514,8 +520,6 @@ private data class AuthHeroPalette(
     val pillText: Color,
     val heroBorder: Color,
     val logoBadgeBg: Color,
-    val themeIcon: String,
-    val themeIconTint: Color,
     val themeLabelRes: Int
 )
 
@@ -529,8 +533,6 @@ private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkT
         pillText = Cream,
         heroBorder = DarkOutline,
         logoBadgeBg = DarkPageBg,
-        themeIcon = "☀",
-        themeIconTint = Amber,
         themeLabelRes = R.string.auth_theme_light
     )
 } else {
@@ -543,8 +545,6 @@ private fun authHeroPalette(isDarkTheme: Boolean): AuthHeroPalette = if (isDarkT
         pillText = Espresso,
         heroBorder = FieldOutline,
         logoBadgeBg = Espresso,
-        themeIcon = "☾",
-        themeIconTint = Espresso,
         themeLabelRes = R.string.auth_theme_dark
     )
 }
@@ -684,11 +684,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                                 modifier = Modifier.size(13.dp).testTag("auth.theme.sun")
                             )
                         } else {
-                            Text(
-                                text = palette.themeIcon,
-                                color = palette.themeIconTint,
-                                fontSize = 14.sp
-                            )
+                            Text("☾", color = palette.pillText, fontSize = 14.sp)
                         }
                         Text(
                             text = stringResource(palette.themeLabelRes),
@@ -766,7 +762,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
             onValueChange = actions.onEmailChanged,
             enabled = !state.isLoading,
             keyboardType = KeyboardType.Email,
-            isDarkTheme = isDarkTheme
+            isDarkTheme = isDarkTheme,
+            testTag = "auth.email"
         )
         AuthInputField(
             state = state,
@@ -803,11 +800,12 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
                 testTag = "auth.password.confirm"
             )
         }
-        AuthFormMessage(state.error, isDarkTheme && state.mode == AuthFormMode.SIGN_IN)
+        AuthFormMessage(state.error, state.mode == AuthFormMode.SIGN_IN)
         Button(
             onClick = actions.onSubmitEmailAuth,
             enabled = !state.isLoading,
-            modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 40.dp else 52.dp),
+            modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 40.dp else 52.dp)
+                .testTag("auth.submit"),
             shape = RoundedCornerShape(if (isDarkTheme) 20.dp else 26.dp),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Espresso)
@@ -970,8 +968,6 @@ private fun AuthInputField(
     val passwordBorderColor by animateColorAsState(
         targetValue = when {
             isPassword && state.passwordSuccess -> Color(0xFF4E7A51)
-            isPassword && state.error == AuthError.InvalidCredentials && value.isNotEmpty() ->
-                MaterialTheme.colorScheme.error
             isPassword && value.isNotEmpty() -> Amber
             else -> MaterialTheme.colorScheme.outline
         },
@@ -981,6 +977,22 @@ private fun AuthInputField(
     val showPasswordVisibility =
         isPassword && trailingText != null && value.isNotEmpty() && !state.passwordSuccess
     val showPlainPassword = isPassword && passwordVisible && !state.passwordSuccess
+    val failureProgress = if (testTag == "auth.password" && state.failedPasswordLength > 0) {
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(state.failedPasswordLength) {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(durationMillis = 880, easing = LinearEasing))
+            actions.onPasswordErrorAnimationComplete()
+        }
+        progress.asState()
+    } else {
+        null
+    }
+    val showPasswordPlaceholder by remember(failureProgress) {
+        derivedStateOf {
+            (failureProgress?.value ?: 1f) >= PASSWORD_PLACEHOLDER_REVEAL_FRACTION
+        }
+    }
     val fieldHeight = if (isDarkTheme) 38.dp else 50.dp
     val fieldShape = RoundedCornerShape(fieldHeight / 2)
     Column(verticalArrangement = Arrangement.spacedBy(if (isDarkTheme) 4.dp else 6.dp)) {
@@ -1006,99 +1018,108 @@ private fun AuthInputField(
                 )
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(fieldHeight)
-                .clip(fieldShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(
-                    1.dp,
-                    if (isPassword) passwordBorderColor else MaterialTheme.colorScheme.outline,
-                    fieldShape
-                )
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                visualTransformation = if (isPassword && !showPlainPassword) {
-                    PasswordVisualTransformation()
-                } else {
-                    VisualTransformation.None
-                },
-                cursorBrush = authCursorBrush(
-                    isPassword = isPassword,
-                    hasText = value.isNotEmpty(),
-                    passwordVisible = showPlainPassword,
-                    passwordSuccess = state.passwordSuccess,
-                    cursorColor = MaterialTheme.colorScheme.onSurface
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = if (isPassword && !showPlainPassword) {
-                        Color.Transparent
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(fieldHeight)
+                    .clip(fieldShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(
+                        1.dp,
+                        if (isPassword) passwordBorderColor else MaterialTheme.colorScheme.outline,
+                        fieldShape
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    visualTransformation = if (isPassword && !showPlainPassword) {
+                        PasswordVisualTransformation()
                     } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                ),
-                modifier = Modifier.weight(1f).then(
-                    if (testTag != null) Modifier.testTag(testTag) else Modifier
-                ),
-                decorationBox = { innerTextField ->
-                    if (isPassword) {
-                        PasswordFieldDecoration(
-                            field = PasswordFieldData(
-                                value = value,
-                                passwordVisible = showPlainPassword,
-                                state = state,
-                                tagPrefix = testTag ?: "auth.password",
-                                placeholder = placeholder
-                            ),
-                            innerTextField = innerTextField,
-                            onFailureAnimationComplete = actions.onPasswordErrorAnimationComplete
-                        )
-                    } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty()) {
-                                Text(
-                                    placeholder,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                        alpha = 0.72f
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                        VisualTransformation.None
+                    },
+                    cursorBrush = authCursorBrush(
+                        isPassword = isPassword,
+                        hasText = value.isNotEmpty(),
+                        passwordVisible = showPlainPassword,
+                        passwordSuccess = state.passwordSuccess,
+                        cursorColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = if (isPassword && !showPlainPassword) {
+                            Color.Transparent
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    ),
+                    modifier = Modifier.weight(1f).then(
+                        if (testTag != null) Modifier.testTag(testTag) else Modifier
+                    ),
+                    decorationBox = { innerTextField ->
+                        if (isPassword) {
+                            PasswordFieldDecoration(
+                                field = PasswordFieldData(
+                                    value = value,
+                                    passwordVisible = showPlainPassword,
+                                    state = state,
+                                    tagPrefix = testTag ?: "auth.password",
+                                    placeholder = placeholder.takeIf { showPasswordPlaceholder }
+                                ),
+                                innerTextField = innerTextField
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                                if (value.isEmpty()) {
+                                    Text(
+                                        placeholder,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = 0.72f
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
                             }
-                            innerTextField()
+                        }
+                    }
+                )
+                if (showPasswordVisibility) {
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = fadeIn(tween(140)) + scaleIn(tween(140)),
+                        modifier = Modifier.padding(start = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("${testTag ?: "auth.password"}.visibility")
+                                .clickable { passwordVisible = !passwordVisible }
+                                .semantics { contentDescription = trailingText.orEmpty() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PasswordVisibilityIcon(
+                                isVisible = passwordVisible,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
-            )
-            if (showPasswordVisibility) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(tween(140)) + scaleIn(tween(140)),
-                    modifier = Modifier.padding(start = 8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("${testTag ?: "auth.password"}.visibility")
-                            .clickable { passwordVisible = !passwordVisible }
-                            .semantics { contentDescription = trailingText.orEmpty() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PasswordVisibilityIcon(
-                            isVisible = passwordVisible,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            }
+            if (failureProgress != null) {
+                PasswordFailureMotion(
+                    state.failedPasswordLength,
+                    testTag.orEmpty(),
+                    failureProgress,
+                    Modifier.matchParentSize().padding(horizontal = 10.dp)
+                )
             }
         }
     }
@@ -1158,67 +1179,41 @@ private data class PasswordFieldData(
     val passwordVisible: Boolean,
     val state: AuthUiState,
     val tagPrefix: String,
-    val placeholder: String
+    val placeholder: String?
 )
 
 @Composable
 private fun PasswordFieldDecoration(
     field: PasswordFieldData,
-    innerTextField: @Composable () -> Unit,
-    onFailureAnimationComplete: () -> Unit
+    innerTextField: @Composable () -> Unit
 ) {
     val value = field.value
     val passwordVisible = field.passwordVisible
     val state = field.state
     val tagPrefix = field.tagPrefix
     val placeholder = field.placeholder
-    val failureProgress = remember { Animatable(0f) }
-    LaunchedEffect(state.passwordErrorSequence, value) {
-        if (shouldAnimatePasswordFailure(field)) {
-            failureProgress.snapTo(0f)
-            failureProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(380, easing = FastOutSlowInEasing)
-            )
-            onFailureAnimationComplete()
-        } else {
-            failureProgress.snapTo(0f)
-        }
-    }
     val mergeProgress by animateFloatAsState(
         targetValue = if (state.passwordSuccess) 1f else 0f,
         animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "password-balls-merge"
     )
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val ballColors = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-        listOf(
-            MaterialTheme.colorScheme.onSurface,
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.onPrimaryContainer
-        )
-    } else {
-        listOf(Color(0xFF6D4C38), Espresso, Color(0xFF1A0F0A))
-    }
+    val ballColors = passwordBallColors()
     BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(28.dp).testTag("$tagPrefix.balls"),
+        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("$tagPrefix.balls"),
         contentAlignment = Alignment.CenterStart
     ) {
         if (passwordVisible && !state.passwordSuccess) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        translationY = failureProgress.value * 18.dp.toPx()
-                        alpha = 1f - failureProgress.value
-                    }
                     .testTag("$tagPrefix.visible.text"),
                 contentAlignment = Alignment.CenterStart
             ) {
                 innerTextField()
             }
         } else {
-            if (value.isEmpty()) {
+            if (value.isEmpty() && placeholder != null) {
                 Text(
                     placeholder,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1251,10 +1246,9 @@ private fun PasswordFieldDecoration(
                                 .size(dotSize)
                                 .graphicsLayer {
                                     translationX = targetX * mergeProgress * if (isRtl) -1f else 1f
-                                    translationY = failureProgress.value * 18.dp.toPx()
                                     scaleX = pulse
                                     scaleY = pulse
-                                    alpha = (1f - failureProgress.value) * successFade
+                                    alpha = successFade
                                 }
                                 .background(
                                     brush = Brush.radialGradient(
@@ -1288,9 +1282,76 @@ private fun PasswordFieldDecoration(
     }
 }
 
-private fun shouldAnimatePasswordFailure(field: PasswordFieldData): Boolean =
-    field.value.isNotEmpty() && field.state.passwordErrorSequence > 0 &&
-        field.state.error == AuthError.InvalidCredentials
+@Composable
+private fun passwordBallColors(): List<Color> =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        listOf(
+            MaterialTheme.colorScheme.onSurface,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+    } else {
+        listOf(Color(0xFF6D4C38), Espresso, Color(0xFF1A0F0A))
+    }
+
+@Composable
+private fun PasswordFailureMotion(
+    passwordLength: Int,
+    tag: String,
+    progress: State<Float>,
+    modifier: Modifier = Modifier
+) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dotColors = passwordBallColors()
+    val stroke = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        MaterialTheme.colorScheme.error
+    } else {
+        Terracotta
+    }
+    BoxWithConstraints(modifier) {
+        val fraction = progress.value
+        val tilt = (fraction / 0.24f).coerceAtMost(1f)
+        val fade = ((1f - fraction) / 0.12f).coerceAtMost(1f)
+        val baseline = maxHeight - 1.dp
+        val rampDrop = 24.dp * tilt
+        Canvas(Modifier.fillMaxSize().testTag("$tag.failure.underline")) {
+            drawLine(
+                color = stroke,
+                start = Offset(if (rtl) size.width else 0f, baseline.toPx()),
+                end = Offset(if (rtl) 0f else size.width, (baseline + rampDrop).toPx()),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                alpha = fade
+            )
+        }
+
+        val dotSize = 8.dp
+        val spacing = 12.dp
+        val dotCount = passwordLength.coerceAtMost(
+            ((maxWidth - 20.dp) / spacing).toInt().coerceAtLeast(1)
+        )
+        val slide = ((fraction - 0.08f) / 0.80f).coerceIn(0f, 1f)
+        val travel = (maxWidth + dotSize) * (slide * slide)
+        repeat(dotCount) { index ->
+            val position = index.toFloat() / (dotCount - 1).coerceAtLeast(1)
+            val descent = ((fraction - (0.19f - 0.15f * position)) / 0.22f).coerceIn(0f, 1f)
+            val x = 10.dp + spacing * index + travel
+            val alongRamp = (x / maxWidth).coerceIn(0f, 1f)
+            val initialY = (maxHeight - dotSize) / 2
+            val rampY = baseline + rampDrop * alongRamp - dotSize
+            val y = initialY + (rampY - initialY) * descent
+            val edgeFade = ((maxWidth + dotSize - x) / 20.dp).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .offset { IntOffset(x.toPx().roundToInt(), y.toPx().roundToInt()) }
+                    .size(dotSize)
+                    .graphicsLayer { alpha = edgeFade * fade }
+                    .background(Brush.radialGradient(dotColors), CircleShape)
+                    .testTag("$tag.failure.ball.$index")
+            )
+        }
+    }
+}
 
 @Composable
 private fun PrivacyFooter() {
