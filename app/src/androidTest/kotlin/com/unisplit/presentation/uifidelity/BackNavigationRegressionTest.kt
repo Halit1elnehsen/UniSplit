@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -102,7 +101,7 @@ class BackNavigationRegressionTest {
         // Root start screen (DASHBOARD) allows system exit.
         assertFalse(hasEnabledBackCallbacks())
 
-        composeRule.onNodeWithContentDescription(str(R.string.ui_dash_quick_expense))
+        composeRule.onNodeWithText(str(R.string.ui_dash_quick_expense))
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
