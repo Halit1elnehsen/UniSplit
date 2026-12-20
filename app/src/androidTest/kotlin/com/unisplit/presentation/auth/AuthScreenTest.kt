@@ -664,8 +664,10 @@ class AuthScreenTest {
         rootBounds: DpRect
     ): Float? {
         val pixels = toPixelMap()
-        val scaleX = width / rootBounds.width.value
-        val scaleY = height / rootBounds.height.value
+        val rootWidth = rootBounds.right.value - rootBounds.left.value
+        val rootHeight = rootBounds.bottom.value - rootBounds.top.value
+        val scaleX = width / rootWidth
+        val scaleY = height / rootHeight
         val canvasWidth = canvasBounds.right.value - canvasBounds.left.value
         val canvasLeft = canvasBounds.left.value - rootBounds.left.value
         val left = (canvasLeft + canvasWidth * 0.72f) * scaleX
