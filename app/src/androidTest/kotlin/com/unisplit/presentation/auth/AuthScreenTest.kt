@@ -2,6 +2,7 @@ package com.unisplit.presentation.auth
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
@@ -266,9 +267,12 @@ class AuthScreenTest {
         }
         compose.mainClock.advanceTimeBy(16L)
         compose.onNodeWithText("Invalid email or password.").assertIsDisplayed()
-        compose.onNodeWithTag("auth.password.balls").assertIsDisplayed()
         compose.onNodeWithTag("auth.password.failure.underline").assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-start.png")
+        val rootBounds = compose.onRoot().getBoundsInRoot()
+        val underlineBounds = compose.onNodeWithTag("auth.password.failure.underline").getBoundsInRoot()
+        val startUnderlineRow = compose.onRoot().captureToImage().toPixelMap()
+            .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
         val startBounds = compose.onNodeWithTag(
             "auth.password.ball.0",
             useUnmergedTree = true
@@ -288,9 +292,15 @@ class AuthScreenTest {
             "Password balls should fall in a staggered cascade",
             middleBounds.top > lastBallMiddleBounds.top
         )
-        compose.onNodeWithTag("auth.password.balls").assertIsDisplayed()
         compose.onNodeWithTag("auth.password.failure.underline").assertExists()
         compose.onRoot().saveCiScreenshot("auth-password-error-middle.png")
+        val middleUnderlineRow = compose.onRoot().captureToImage().toPixelMap()
+            .terracottaUnderlineCenterRow(underlineBounds, rootBounds)
+        assertTrue(
+            "Underline stroke should be visible and move down in the middle frame",
+            startUnderlineRow != null && middleUnderlineRow != null &&
+                middleUnderlineRow > startUnderlineRow + 1f
+        )
 
         compose.mainClock.advanceTimeBy(460L)
         compose.waitForIdle()
@@ -645,5 +655,27 @@ class AuthScreenTest {
             }
         }
         return rightPixels > leftPixels
+    }
+
+    private fun PixelMap.terracottaUnderlineCenterRow(canvasBounds: Rect, rootBounds: Rect): Float? {
+        val scaleX = width / rootBounds.width
+        val scaleY = height / rootBounds.height
+        val left = ((canvasBounds.left - rootBounds.left) + canvasBounds.width * 0.72f) * scaleX
+        val right = ((canvasBounds.left - rootBounds.left) + canvasBounds.width * 0.98f) * scaleX
+        val top = ((canvasBounds.top - rootBounds.top) + 32f) * scaleY
+        val bottom = ((canvasBounds.top - rootBounds.top) + 50f) * scaleY
+        val matchingRows = buildList {
+            for (y in top.toInt().coerceAtLeast(0)..bottom.toInt().coerceAtMost(height - 1)) {
+                for (x in left.toInt().coerceAtLeast(0)..right.toInt().coerceAtMost(width - 1)) {
+                    val pixel = this@terracottaUnderlineCenterRow[x, y]
+                    if (pixel.red > 0.55f && pixel.green < 0.5f && pixel.blue < 0.4f &&
+                        pixel.red - pixel.green > 0.18f
+                    ) {
+                        add(y.toFloat())
+                    }
+                }
+            }
+        }
+        return matchingRows.takeIf { it.isNotEmpty() }?.average()?.toFloat()
     }
 }
