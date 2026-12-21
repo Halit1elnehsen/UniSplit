@@ -228,7 +228,7 @@ class DashboardViewModelRealtimeTest {
             assertEquals("Electricity", session.viewModel.state.value.expenseDescription)
             assertTrue(session.viewModel.state.value.error == null)
             assertEquals(DashboardLoadError.NETWORK, session.viewModel.state.value.actionError)
-            assertEquals(DashboardFeedback.ACTION_FAILED, session.viewModel.state.value.feedback)
+            assertEquals(DashboardFeedback.REFRESH_FAILED, session.viewModel.state.value.feedback)
 
             session.viewModel.clear()
             advanceUntilIdle()

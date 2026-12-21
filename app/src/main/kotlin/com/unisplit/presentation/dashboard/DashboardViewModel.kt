@@ -70,7 +70,8 @@ enum class DashboardFeedback {
     PAYMENT_CONFIRMED,
     PAYMENT_REJECTED,
     PAYMENT_CANCELLED,
-    ACTION_FAILED
+    ACTION_FAILED,
+    REFRESH_FAILED
 }
 
 data class DashboardUiState(
@@ -247,7 +248,7 @@ class DashboardViewModel @Inject constructor(
                             },
                             actionError = if (notifyFailure) loadError else old.actionError,
                             feedback = if (notifyFailure) {
-                                DashboardFeedback.ACTION_FAILED
+                                DashboardFeedback.REFRESH_FAILED
                             } else {
                                 old.feedback
                             }
@@ -412,7 +413,7 @@ class DashboardViewModel @Inject constructor(
                 },
                 actionError = if (failed && notifyFailure) failureError else old.actionError,
                 feedback = if (failed && notifyFailure) {
-                    DashboardFeedback.ACTION_FAILED
+                    DashboardFeedback.REFRESH_FAILED
                 } else {
                     old.feedback
                 }

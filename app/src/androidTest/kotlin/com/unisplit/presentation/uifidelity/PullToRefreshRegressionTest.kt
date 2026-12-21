@@ -64,7 +64,7 @@ class PullToRefreshRegressionTest {
             uiState = uiState.copy(
                 isRefreshing = false,
                 actionError = DashboardLoadError.NETWORK,
-                feedback = DashboardFeedback.ACTION_FAILED
+                feedback = DashboardFeedback.REFRESH_FAILED
             )
         }
         composeRule.waitForIdle()

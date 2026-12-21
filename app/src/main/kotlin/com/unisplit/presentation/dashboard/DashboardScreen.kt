@@ -1346,7 +1346,8 @@ private fun feedbackLabel(feedback: DashboardFeedback): Int = when (feedback) {
     DashboardFeedback.PAYMENT_CONFIRMED -> R.string.feedback_payment_confirmed
     DashboardFeedback.PAYMENT_REJECTED -> R.string.feedback_payment_rejected
     DashboardFeedback.PAYMENT_CANCELLED -> R.string.feedback_payment_cancelled
-    DashboardFeedback.ACTION_FAILED -> R.string.dashboard_error_general
+    DashboardFeedback.ACTION_FAILED,
+    DashboardFeedback.REFRESH_FAILED -> R.string.dashboard_error_general
 }
 
 private fun String.initials(): String = trim().split(Regex("\\s+")).take(2).mapNotNull {
