@@ -12,12 +12,13 @@
   1. PostgreSQL RPCs (`create_expense`, `join_household`, `request_settlement`, `confirm_settlement`, `reject_settlement`) atomically insert rows into `public.notifications` with `UNIQUE (recipient_member_id, event_key)`.
   2. `supabase/migrations/20261221233000_t11_notifications_and_fcm.sql` adds:
      - `public.device_push_tokens` (RLS + `FORCE ROW LEVEL SECURITY`, zero direct `authenticated` grants, `UNIQUE (token)` for atomic account reassignment on shared devices).
-     - `register_push_token`, `unregister_push_token`, `list_my_notifications`, `mark_notification_read`, `mark_all_notifications_read`.
+     - `public.notification_push_deliveries` + `public.claim_push_delivery` (`service_role` only, persistent delivery deduplication & bounded retry ledger).
+     - `register_push_token`, `unregister_push_token`, `list_my_notifications`, `mark_notification_read` (returns `newly_marked` for accurate paginated unread counts), `mark_all_notifications_read`.
      - `member_joined` notification emission in `join_household` (preserving T09-INVITE-08 8-char & legacy 64-hex support).
-     - `public.notifications` added to `supabase_realtime` publication (`device_push_tokens` is intentionally excluded).
+     - `public.notifications` added to `supabase_realtime` publication (`device_push_tokens` and `notification_push_deliveries` are intentionally excluded).
   3. Supabase Database Webhook (`INSERT` on `public.notifications`) triggers Edge Function `supabase/functions/send-push-notification/index.ts`.
-  4. Edge Function verifies `X-UniSplit-Webhook-Secret` (constant-time), checks recipient is still an active member of `household_id`, resolves `device_push_tokens`, and sends localized TR/EN/AR messages via **FCM HTTP v1** (free Spark plan) with `tag = notification.id` deduplication and automatic cleanup of `UNREGISTERED` tokens.
-  5. Android uses approved **UniSplit Logo 02** (`ic_notification_unisplit.xml`), handles foreground/background/terminated delivery, deep-links on tap, ignores cross-household push targets, connects `NotificationsFidelityScreen` to real backend data, and unregisters + deletes the FCM token on sign-out before clearing the Auth session.
+  4. Edge Function verifies `X-UniSplit-Webhook-Secret` (constant-time), checks recipient is still an active member of `household_id`, claims `(notification_id, token_id)` via `claim_push_delivery` (persistent deduplication), sends **data-only** FCM HTTP v1 messages with bounded exponential backoff retries for transient errors (429/5xx/network), cleans up `UNREGISTERED` tokens, and returns HTTP 502 (`ok: false`) if any claimed delivery fails.
+  5. Android uses approved **UniSplit Logo 02** (`ic_notification_unisplit.xml`), receives data-only FCM in foreground/background/terminated states via `UniSplitFirebaseMessagingService`, verifies `active_user_id == recipient_user_id` via `NotificationSessionStore` (fail-closed on offline sign-out, account switch, or token refresh while signed out), deep-links on tap, ignores cross-household push targets, connects `NotificationsFidelityScreen` to real backend data with accurate paginated unread counts, and immediately clears session + unregisters/deletes the FCM token on sign-out.
 
 ## Security & Public Repository Rules
 

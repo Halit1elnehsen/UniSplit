@@ -13,7 +13,7 @@ class UnconfiguredNotificationRepository : NotificationRepository {
     ): NotificationResult<NotificationFeed> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 
-    override suspend fun markRead(notificationId: String): NotificationResult<Unit> =
+    override suspend fun markRead(notificationId: String): NotificationResult<Boolean> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 
     override suspend fun markAllRead(householdId: String): NotificationResult<Int> =

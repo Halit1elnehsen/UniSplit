@@ -18,6 +18,8 @@ object NotificationDeepLink {
     const val EXTRA_EVENT_TYPE = "event_type"
     const val EXTRA_ENTITY_ID = "entity_id"
     const val EXTRA_HOUSEHOLD_ID = "household_id"
+    const val EXTRA_RECIPIENT_USER_ID = "recipient_user_id"
+    const val EXTRA_LOCALE = "locale"
     const val EXTRA_ROUTE = "route"
 
     fun fromItem(item: NotificationItem): NotificationNavigationTarget = fromEvent(

@@ -4,7 +4,6 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.unisplit.domain.notification.NotificationRepository
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,16 +19,22 @@ class UniSplitFirebaseMessagingService : FirebaseMessagingService() {
     @Inject
     lateinit var pushNotificationManager: PushNotificationManager
 
+    @Inject
+    lateinit var sessionStore: NotificationSessionStore
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val trimmed = token.trim()
         if (trimmed.isEmpty()) return
-        val locale = Locale.getDefault().language
-            .lowercase()
-            .takeIf { it in SUPPORTED_LOCALES }
-            ?: "tr"
+        if (!NotificationDeliveryPolicy.shouldRegisterRefreshedToken(
+                sessionStore.getActiveUserId()
+            )
+        ) {
+            return
+        }
+        val locale = sessionStore.getActiveLocale()
         serviceScope.launch {
             notificationRepository.registerPushToken(
                 token = trimmed,
@@ -51,9 +56,5 @@ class UniSplitFirebaseMessagingService : FirebaseMessagingService() {
     override fun onDestroy() {
         serviceScope.cancel()
         super.onDestroy()
-    }
-
-    private companion object {
-        val SUPPORTED_LOCALES = setOf("tr", "en", "ar")
     }
 }

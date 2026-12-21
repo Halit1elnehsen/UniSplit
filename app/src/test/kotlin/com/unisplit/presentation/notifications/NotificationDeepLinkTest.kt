@@ -91,4 +91,26 @@ class NotificationDeepLinkTest {
         // n-1 was evicted when n-3 entered with maxEntries = 2
         assertTrue(dedup.shouldDisplay("n-1"))
     }
+
+    @Test
+    fun deliveryPolicyBlocksOldAccountOfflineSignOutAndUnauthenticatedTokenRefresh() {
+        // Offline sign-out: activeUserId is null -> drop incoming push
+        assertFalse(NotificationDeliveryPolicy.shouldAcceptRemoteMessage(null, "user-a"))
+        assertFalse(NotificationDeliveryPolicy.shouldAcceptRemoteMessage("", "user-a"))
+
+        // Account switched to user-b: drop push addressed to user-a
+        assertFalse(NotificationDeliveryPolicy.shouldAcceptRemoteMessage("user-b", "user-a"))
+
+        // Missing recipient_user_id in payload -> fail-closed
+        assertFalse(NotificationDeliveryPolicy.shouldAcceptRemoteMessage("user-a", null))
+        assertFalse(NotificationDeliveryPolicy.shouldAcceptRemoteMessage("user-a", "   "))
+
+        // Matching active session and recipient -> accept
+        assertTrue(NotificationDeliveryPolicy.shouldAcceptRemoteMessage("user-a", "user-a"))
+
+        // Token refresh must only register when an active user session exists
+        assertFalse(NotificationDeliveryPolicy.shouldRegisterRefreshedToken(null))
+        assertFalse(NotificationDeliveryPolicy.shouldRegisterRefreshedToken("   "))
+        assertTrue(NotificationDeliveryPolicy.shouldRegisterRefreshedToken("user-a"))
+    }
 }

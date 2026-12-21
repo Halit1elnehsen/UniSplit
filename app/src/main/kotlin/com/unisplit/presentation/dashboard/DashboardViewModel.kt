@@ -518,11 +518,13 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    suspend fun unregisterPushTokenBeforeSignOut(token: String? = null) {
+    suspend fun unregisterPushTokenBeforeSignOut(token: String? = null): Boolean {
         val candidate = (token ?: activePushToken)?.trim().orEmpty()
         activePushToken = null
-        if (candidate.isNotEmpty()) {
-            notificationRepository.unregisterPushToken(candidate)
+        return if (candidate.isNotEmpty()) {
+            notificationRepository.unregisterPushToken(candidate) is NotificationResult.Success
+        } else {
+            true
         }
     }
 
@@ -531,19 +533,32 @@ class DashboardViewModel @Inject constructor(
         if (trimmed.isEmpty()) return
         val existing = mutableState.value.notifications.firstOrNull { it.id == trimmed }
         if (existing != null && existing.isRead) return
-        val nowIso = AppTime.today().toString()
-        mutableState.update { old ->
-            val updated = old.notifications.map { item ->
-                if (item.id == trimmed && !item.isRead) item.copy(readAt = nowIso) else item
+        val optimisticallyDecremented = existing != null && !existing.isRead
+        if (optimisticallyDecremented) {
+            val nowIso = AppTime.today().toString()
+            mutableState.update { old ->
+                val updated = old.notifications.map { item ->
+                    if (item.id == trimmed && !item.isRead) item.copy(readAt = nowIso) else item
+                }
+                old.copy(
+                    notifications = updated,
+                    unreadNotificationsCount = (old.unreadNotificationsCount - 1).coerceAtLeast(0)
+                )
             }
-            old.copy(
-                notifications = updated,
-                unreadNotificationsCount = updated.count { !it.isRead }
-            )
         }
         viewModelScope.launch {
-            if (notificationRepository.markRead(trimmed) is NotificationResult.Failure) {
-                refresh()
+            when (val result = notificationRepository.markRead(trimmed)) {
+                is NotificationResult.Success -> {
+                    if (!optimisticallyDecremented && result.value) {
+                        mutableState.update { old ->
+                            old.copy(
+                                unreadNotificationsCount =
+                                (old.unreadNotificationsCount - 1).coerceAtLeast(0)
+                            )
+                        }
+                    }
+                }
+                is NotificationResult.Failure -> refresh()
             }
         }
     }
@@ -1065,7 +1080,7 @@ private object NoOpNotificationRepository : NotificationRepository {
     ): NotificationResult<NotificationFeed> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 
-    override suspend fun markRead(notificationId: String): NotificationResult<Unit> =
+    override suspend fun markRead(notificationId: String): NotificationResult<Boolean> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 
     override suspend fun markAllRead(householdId: String): NotificationResult<Int> =

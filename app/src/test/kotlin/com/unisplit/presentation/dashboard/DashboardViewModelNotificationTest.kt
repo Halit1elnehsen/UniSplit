@@ -109,6 +109,60 @@ class DashboardViewModelNotificationTest {
         assertEquals(listOf(token), fakeNotifRepo.unregisteredTokens)
     }
 
+    @Test
+    fun paginatedUnreadCountDecrementsAccuratelyOnLoadedAndOffPageReads() = runTest {
+        val fakeNotifRepo = FakeNotificationRepository(
+            initialItems = listOf(
+                NotificationItem(
+                    id = "n-1",
+                    householdId = "h-1",
+                    eventType = NotificationEventType.EXPENSE_CREATED,
+                    entityId = "e-1",
+                    eventKey = "expense_created:e-1",
+                    createdAt = "2026-12-21T20:00:00Z",
+                    readAt = null
+                ),
+                NotificationItem(
+                    id = "n-2",
+                    householdId = "h-1",
+                    eventType = NotificationEventType.MEMBER_JOINED,
+                    entityId = "m-2",
+                    eventKey = "member_joined:m-2",
+                    createdAt = "2026-12-21T19:00:00Z",
+                    readAt = null
+                )
+            ),
+            initialTotalUnread = 55,
+            offPageUnreadIds = mutableSetOf("n-off-page-99")
+        )
+        val vm = createViewModel(fakeNotifRepo)
+        vm.start("user-1", "alice@example.edu")
+        advanceUntilIdle()
+
+        // Total unread across all pages is 55 even though only 2 items are on page 1.
+        assertEquals(55, vm.state.value.unreadNotificationsCount)
+
+        // Marking 1 loaded item read decrements 55 -> 54 (NOT 1).
+        vm.markNotificationRead("n-1")
+        advanceUntilIdle()
+        assertEquals(54, vm.state.value.unreadNotificationsCount)
+
+        // Re-marking the same item does not double-decrement.
+        vm.markNotificationRead("n-1")
+        advanceUntilIdle()
+        assertEquals(54, vm.state.value.unreadNotificationsCount)
+
+        // Marking an off-page unread notification (e.g. from system push) decrements 54 -> 53.
+        vm.markNotificationRead("n-off-page-99")
+        advanceUntilIdle()
+        assertEquals(53, vm.state.value.unreadNotificationsCount)
+
+        // Re-marking the same off-page notification returns newly_marked=false -> stays 53.
+        vm.markNotificationRead("n-off-page-99")
+        advanceUntilIdle()
+        assertEquals(53, vm.state.value.unreadNotificationsCount)
+    }
+
     private fun createViewModel(notifRepo: NotificationRepository): DashboardViewModel {
         val snapshot = HouseholdSnapshot(
             householdId = "h-1",
@@ -148,9 +202,13 @@ class DashboardViewModelNotificationTest {
         )
     }
 
-    private class FakeNotificationRepository(initialItems: List<NotificationItem>) :
-        NotificationRepository {
+    private class FakeNotificationRepository(
+        initialItems: List<NotificationItem>,
+        initialTotalUnread: Int? = null,
+        private val offPageUnreadIds: MutableSet<String> = mutableSetOf()
+    ) : NotificationRepository {
         private var items = initialItems
+        private var totalUnread = initialTotalUnread ?: initialItems.count { !it.isRead }
         val markedReadIds = mutableListOf<String>()
         val markedAllHouseholds = mutableListOf<String>()
         val registeredTokens = mutableListOf<Pair<String, String>>()
@@ -161,20 +219,38 @@ class DashboardViewModelNotificationTest {
             limit: Int,
             offset: Int
         ): NotificationResult<NotificationFeed> = NotificationResult.Success(
-            NotificationFeed(unreadCount = items.count { !it.isRead }, items = items)
+            NotificationFeed(unreadCount = totalUnread, items = items)
         )
 
-        override suspend fun markRead(notificationId: String): NotificationResult<Unit> {
+        override suspend fun markRead(notificationId: String): NotificationResult<Boolean> {
             markedReadIds += notificationId
-            items = items.map {
-                if (it.id == notificationId) it.copy(readAt = "2026-12-21T20:10:00Z") else it
+            val existing = items.firstOrNull { it.id == notificationId }
+            val newlyMarked = when {
+                existing != null && !existing.isRead -> {
+                    items = items.map {
+                        if (it.id == notificationId) {
+                            it.copy(readAt = "2026-12-21T20:10:00Z")
+                        } else {
+                            it
+                        }
+                    }
+                    totalUnread = (totalUnread - 1).coerceAtLeast(0)
+                    true
+                }
+                offPageUnreadIds.remove(notificationId) -> {
+                    totalUnread = (totalUnread - 1).coerceAtLeast(0)
+                    true
+                }
+                else -> false
             }
-            return NotificationResult.Success(Unit)
+            return NotificationResult.Success(newlyMarked)
         }
 
         override suspend fun markAllRead(householdId: String): NotificationResult<Int> {
             markedAllHouseholds += householdId
-            val unread = items.count { !it.isRead }
+            val unread = totalUnread
+            totalUnread = 0
+            offPageUnreadIds.clear()
             items = items.map { it.copy(readAt = it.readAt ?: "2026-12-21T20:10:00Z") }
             return NotificationResult.Success(unread)
         }

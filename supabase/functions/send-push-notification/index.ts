@@ -1,11 +1,17 @@
 // UniSplit T11-NOTIFICATIONS: Supabase Edge Function for Firebase Cloud Messaging (FCM HTTP v1).
 // Triggered by a Supabase Database Webhook on INSERT into public.notifications.
 // Uses only free-tier services (Supabase Edge Functions + Firebase Spark FCM HTTP v1).
-// Secrets are injected exclusively via Supabase Edge Function environment secrets:
-//   - SUPABASE_URL (provided automatically by Supabase)
-//   - SUPABASE_SERVICE_ROLE_KEY (provided automatically by Supabase)
-//   - PUSH_WEBHOOK_SECRET (shared secret header X-UniSplit-Webhook-Secret)
-//   - FCM_SERVICE_ACCOUNT_JSON (Firebase service account JSON with project_id, client_email, private_key)
+//
+// Security & reliability guarantees:
+// - Constant-time X-UniSplit-Webhook-Secret verification.
+// - Data-only FCM messages (no top-level `notification` block) so Android ALWAYS invokes
+//   UniSplitFirebaseMessagingService.onMessageReceived and verifies active_user_id == recipient_user_id,
+//   preventing old-account leaks after offline sign-out or account switching.
+// - Persistent PostgreSQL delivery deduplication via public.claim_push_delivery +
+//   public.notification_push_deliveries so webhook retries never re-send delivered messages.
+// - Bounded exponential backoff retries for transient FCM failures (429 / 5xx / network).
+// - Never reports failed delivery as HTTP 200 ok:true (returns HTTP 502 with ok:false when any
+//   claimed token fails delivery after retries).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
@@ -32,6 +38,11 @@ interface ServiceAccount {
   private_key: string;
 }
 
+interface SendOutcome {
+  status: "sent" | "unregistered" | "failed";
+  error?: string;
+}
+
 const SUPPORTED_EVENTS = new Set([
   "expense_created",
   "member_joined",
@@ -39,6 +50,9 @@ const SUPPORTED_EVENTS = new Set([
   "settlement_confirmed",
   "settlement_rejected",
 ]);
+
+const MAX_TRANSIENT_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 300;
 
 function constantTimeEquals(a: string, b: string): boolean {
   const enc = new TextEncoder();
@@ -67,88 +81,20 @@ function routeForEvent(eventType: string): string {
   }
 }
 
-function localizedCopy(
-  locale: string,
-  eventType: string
-): { title: string; body: string } {
-  const lang = locale === "en" || locale === "ar" ? locale : "tr";
-  const table: Record<string, Record<string, { title: string; body: string }>> = {
-    tr: {
-      expense_created: {
-        title: "Yeni gider eklendi",
-        body: "Evinde yeni bir ortak gider kaydedildi.",
-      },
-      member_joined: {
-        title: "Eve yeni üye katıldı",
-        body: "Ortak evine yeni bir üye katıldı.",
-      },
-      settlement_requested: {
-        title: "Ödeme talebi geldi",
-        body: "Onayını bekleyen yeni bir ödeme talebi var.",
-      },
-      settlement_confirmed: {
-        title: "Ödeme onaylandı",
-        body: "Gönderdiğin ödeme talebi onaylandı.",
-      },
-      settlement_rejected: {
-        title: "Ödeme reddedildi",
-        body: "Gönderdiğin ödeme talebi reddedildi.",
-      },
-    },
-    en: {
-      expense_created: {
-        title: "New expense added",
-        body: "A new shared expense was recorded in your household.",
-      },
-      member_joined: {
-        title: "New member joined",
-        body: "A new roommate joined your household.",
-      },
-      settlement_requested: {
-        title: "Payment request received",
-        body: "You have a new payment request awaiting confirmation.",
-      },
-      settlement_confirmed: {
-        title: "Payment confirmed",
-        body: "Your payment request was confirmed.",
-      },
-      settlement_rejected: {
-        title: "Payment rejected",
-        body: "Your payment request was rejected.",
-      },
-    },
-    ar: {
-      expense_created: {
-        title: "تمت إضافة مصروف جديد",
-        body: "تم تسجيل مصروف مشترك جديد في منزلك.",
-      },
-      member_joined: {
-        title: "انضم عضو جديد",
-        body: "انضم عضو جديد إلى منزلك المشترك.",
-      },
-      settlement_requested: {
-        title: "طلب دفع جديد",
-        body: "لديك طلب دفع جديد بانتظار التأكيد.",
-      },
-      settlement_confirmed: {
-        title: "تم تأكيد الدفع",
-        body: "تم تأكيد طلب الدفع الخاص بك.",
-      },
-      settlement_rejected: {
-        title: "تم رفض الدفع",
-        body: "تم رفض طلب الدفع الخاص بك.",
-      },
-    },
-  };
-  return table[lang][eventType] ?? { title: "UniSplit", body: "" };
-}
-
 function base64UrlEncode(input: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < input.length; i++) {
     binary += String.fromCharCode(input[i]);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function isTransientStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function createGoogleOAuthToken(sa: ServiceAccount): Promise<string> {
@@ -204,6 +150,50 @@ async function createGoogleOAuthToken(sa: ServiceAccount): Promise<string> {
   return data.access_token as string;
 }
 
+async function sendWithTransientRetry(
+  endpoint: string,
+  accessToken: string,
+  fcmPayload: Record<string, unknown>
+): Promise<SendOutcome> {
+  let lastError = "unknown_error";
+  for (let attempt = 1; attempt <= MAX_TRANSIENT_ATTEMPTS; attempt++) {
+    try {
+      const fcmRes = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(fcmPayload),
+      });
+
+      if (fcmRes.ok) {
+        return { status: "sent" };
+      }
+
+      const errBody = await fcmRes.text();
+      if (fcmRes.status === 404 || errBody.includes("UNREGISTERED")) {
+        return { status: "unregistered", error: `http_${fcmRes.status}_unregistered` };
+      }
+
+      lastError = `http_${fcmRes.status}`;
+      if (!isTransientStatus(fcmRes.status) || attempt === MAX_TRANSIENT_ATTEMPTS) {
+        return { status: "failed", error: lastError };
+      }
+    } catch {
+      lastError = "network_error";
+      if (attempt === MAX_TRANSIENT_ATTEMPTS) {
+        return { status: "failed", error: lastError };
+      }
+    }
+
+    const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(3, attempt - 1);
+    const jitterMs = Math.floor(Math.random() * 100);
+    await sleep(backoffMs + jitterMs);
+  }
+  return { status: "failed", error: lastError };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
@@ -243,91 +233,106 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false },
   });
 
-  // Verify recipient is still an active member of the exact household (prevents cross-household/stale delivery).
-  const { data: member, error: memberErr } = await supabase
-    .from("household_members")
-    .select("user_id")
-    .eq("id", record.recipient_member_id)
-    .eq("household_id", record.household_id)
-    .is("left_at", null)
-    .maybeSingle();
+  // Resolve active recipient user and Android push tokens via service_role-only RPC.
+  const { data: targetInfo, error: targetErr } = await supabase.rpc(
+    "get_push_targets_for_notification",
+    {
+      p_notification_id: record.id,
+      p_platform: "android",
+    }
+  );
 
-  if (memberErr || !member?.user_id) {
+  if (targetErr) {
+    return Response.json({ ok: false, error: "target_lookup_failed" }, { status: 500 });
+  }
+  if (!targetInfo?.active || !targetInfo?.user_id) {
     return Response.json({ ok: true, skipped: "inactive_recipient" });
   }
 
-  const { data: tokens, error: tokenErr } = await supabase
-    .from("device_push_tokens")
-    .select("id, token, locale")
-    .eq("user_id", member.user_id)
-    .eq("platform", "android");
-
-  if (tokenErr || !tokens || tokens.length === 0) {
-    return Response.json({ ok: true, sent: 0 });
+  const tokens: Array<{ id: string; token: string; locale: string }> =
+    Array.isArray(targetInfo.tokens) ? targetInfo.tokens : [];
+  if (tokens.length === 0) {
+    return Response.json({ ok: true, sent: 0, failed: 0 });
   }
 
-  const sa: ServiceAccount = JSON.parse(fcmJson);
-  const accessToken = await createGoogleOAuthToken(sa);
+  let sa: ServiceAccount;
+  let accessToken: string;
+  try {
+    sa = JSON.parse(fcmJson);
+    accessToken = await createGoogleOAuthToken(sa);
+  } catch {
+    return Response.json({ ok: false, error: "fcm_auth_failed" }, { status: 502 });
+  }
+
   const fcmEndpoint = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
   const route = routeForEvent(record.event_type);
 
   let sent = 0;
-  const staleTokenIds: string[] = [];
+  let failed = 0;
+  let skippedDuplicates = 0;
+  let cleanedStaleTokens = 0;
 
   for (const row of tokens) {
-    const copy = localizedCopy(row.locale, record.event_type);
+    const { data: claim, error: claimErr } = await supabase.rpc("claim_push_delivery", {
+      p_notification_id: record.id,
+      p_token_id: row.id,
+    });
+    if (claimErr) {
+      failed += 1;
+      continue;
+    }
+    if (!claim?.claimed) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    // Data-only payload: Android ALWAYS invokes UniSplitFirebaseMessagingService.onMessageReceived
+    // to verify active_user_id == recipient_user_id before displaying a localized Logo 02 notification.
     const fcmPayload = {
       message: {
         token: row.token,
-        notification: {
-          title: copy.title,
-          body: copy.body,
-        },
         android: {
           priority: "HIGH",
-          notification: {
-            channel_id: "unisplit_household_updates",
-            icon: "ic_notification_unisplit",
-            tag: record.id,
-            click_action: "UNISPLIT_OPEN_NOTIFICATION",
-          },
         },
         data: {
           notification_id: record.id,
           event_type: record.event_type,
           household_id: record.household_id,
           entity_id: record.entity_id ?? "",
+          recipient_user_id: targetInfo.user_id as string,
+          locale: row.locale ?? "tr",
           route,
         },
       },
     };
 
-    const fcmRes = await fetch(fcmEndpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(fcmPayload),
+    const outcome = await sendWithTransientRetry(fcmEndpoint, accessToken, fcmPayload);
+
+    await supabase.rpc("complete_push_delivery", {
+      p_notification_id: record.id,
+      p_token_id: row.id,
+      p_status: outcome.status,
+      p_last_error: outcome.error ?? null,
     });
 
-    if (fcmRes.ok) {
+    if (outcome.status === "sent") {
       sent += 1;
+    } else if (outcome.status === "unregistered") {
+      cleanedStaleTokens += 1;
     } else {
-      const errBody = await fcmRes.text();
-      if (fcmRes.status === 404 || errBody.includes("UNREGISTERED")) {
-        staleTokenIds.push(row.id);
-      }
+      failed += 1;
     }
   }
 
-  if (staleTokenIds.length > 0) {
-    await supabase.from("device_push_tokens").delete().in("id", staleTokenIds);
-  }
-
-  return Response.json({
-    ok: true,
-    sent,
-    cleaned_stale_tokens: staleTokenIds.length,
-  });
+  const ok = failed === 0;
+  return Response.json(
+    {
+      ok,
+      sent,
+      failed,
+      skipped_duplicates: skippedDuplicates,
+      cleaned_stale_tokens: cleanedStaleTokens,
+    },
+    { status: ok ? 200 : 502 }
+  );
 });

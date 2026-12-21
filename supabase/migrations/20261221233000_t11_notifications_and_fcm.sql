@@ -1,9 +1,11 @@
--- T11-NOTIFICATIONS: Device push token registry, notification read/list RPCs,
--- member_joined notification emission, and Realtime publication for notifications.
+-- T11-NOTIFICATIONS: Private device push token registry, persistent delivery deduplication,
+-- notification read/list RPCs, member_joined notification emission, and Realtime publication.
 -- Free-tier architecture: Supabase PostgreSQL + Database Webhook -> Edge Function -> FCM HTTP v1.
+-- Private tables live in unisplit_security (outside PostgREST public schema) and are accessed
+-- strictly through SECURITY DEFINER RPCs.
 
--- 1. Device push tokens table (private; accessed only via SECURITY DEFINER RPCs and service_role).
-CREATE TABLE IF NOT EXISTS public.device_push_tokens (
+-- 1. Device push tokens table (private in unisplit_security; zero direct client access).
+CREATE TABLE IF NOT EXISTS unisplit_security.device_push_tokens (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     token text NOT NULL,
@@ -18,14 +20,207 @@ CREATE TABLE IF NOT EXISTS public.device_push_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_push_tokens_user_id
-    ON public.device_push_tokens (user_id);
+    ON unisplit_security.device_push_tokens (user_id);
 
-ALTER TABLE public.device_push_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.device_push_tokens FORCE ROW LEVEL SECURITY;
+ALTER TABLE unisplit_security.device_push_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE unisplit_security.device_push_tokens FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE unisplit_security.device_push_tokens FROM PUBLIC, anon, authenticated;
 
-REVOKE ALL ON TABLE public.device_push_tokens FROM PUBLIC, anon, authenticated;
+-- 1b. Persistent push delivery deduplication and retry ledger (service_role RPCs only).
+CREATE TABLE IF NOT EXISTS unisplit_security.notification_push_deliveries (
+    notification_id uuid NOT NULL REFERENCES public.notifications(id) ON DELETE CASCADE,
+    token_id uuid NOT NULL REFERENCES unisplit_security.device_push_tokens(id) ON DELETE CASCADE,
+    status text NOT NULL DEFAULT 'processing',
+    attempt_count integer NOT NULL DEFAULT 1,
+    last_error text,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (notification_id, token_id),
+    CONSTRAINT notification_push_deliveries_status_check CHECK (
+        status IN ('processing', 'sent', 'failed', 'unregistered')
+    ),
+    CONSTRAINT notification_push_deliveries_attempt_check CHECK (attempt_count >= 1)
+);
 
--- 2. Register or atomically reassign a device push token to the authenticated user.
+ALTER TABLE unisplit_security.notification_push_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE unisplit_security.notification_push_deliveries FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE unisplit_security.notification_push_deliveries FROM PUBLIC, anon, authenticated;
+
+-- 2. Service-role-only RPCs for the Edge Function worker.
+CREATE OR REPLACE FUNCTION public.get_push_targets_for_notification(
+    p_notification_id uuid,
+    p_platform text DEFAULT 'android'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_user_id uuid;
+    v_tokens jsonb := '[]'::jsonb;
+BEGIN
+    IF p_notification_id IS NULL THEN
+        RETURN jsonb_build_object('active', false, 'user_id', NULL, 'tokens', '[]'::jsonb);
+    END IF;
+
+    SELECT hm.user_id
+      INTO v_user_id
+      FROM public.notifications n
+      JOIN public.household_members hm
+        ON hm.id = n.recipient_member_id
+       AND hm.household_id = n.household_id
+     WHERE n.id = p_notification_id
+       AND hm.left_at IS NULL;
+
+    IF v_user_id IS NULL THEN
+        RETURN jsonb_build_object('active', false, 'user_id', NULL, 'tokens', '[]'::jsonb);
+    END IF;
+
+    SELECT coalesce(
+        jsonb_agg(
+            jsonb_build_object(
+                'id', t.id,
+                'token', t.token,
+                'locale', t.locale
+            )
+            ORDER BY t.updated_at DESC
+        ),
+        '[]'::jsonb
+    )
+      INTO v_tokens
+      FROM unisplit_security.device_push_tokens t
+     WHERE t.user_id = v_user_id
+       AND t.platform = lower(trim(coalesce(p_platform, 'android')));
+
+    RETURN jsonb_build_object(
+        'active', true,
+        'user_id', v_user_id,
+        'tokens', v_tokens
+    );
+END;
+$$;
+
+ALTER FUNCTION public.get_push_targets_for_notification(uuid, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.get_push_targets_for_notification(uuid, text)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_push_targets_for_notification(uuid, text)
+    TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_push_delivery(
+    p_notification_id uuid,
+    p_token_id uuid,
+    p_lease_seconds integer DEFAULT 60,
+    p_max_attempts integer DEFAULT 5
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_attempts integer;
+    v_now timestamptz := clock_timestamp();
+BEGIN
+    IF p_notification_id IS NULL
+       OR p_token_id IS NULL
+       OR p_lease_seconds IS NULL OR p_lease_seconds < 1
+       OR p_max_attempts IS NULL OR p_max_attempts < 1 THEN
+        RETURN jsonb_build_object('claimed', false, 'attempt_count', 0);
+    END IF;
+
+    INSERT INTO unisplit_security.notification_push_deliveries AS d (
+        notification_id,
+        token_id,
+        status,
+        attempt_count,
+        last_error,
+        updated_at
+    )
+    VALUES (
+        p_notification_id,
+        p_token_id,
+        'processing',
+        1,
+        NULL,
+        v_now
+    )
+    ON CONFLICT (notification_id, token_id) DO UPDATE
+        SET status = 'processing',
+            attempt_count = d.attempt_count + 1,
+            last_error = NULL,
+            updated_at = v_now
+        WHERE d.attempt_count < p_max_attempts
+          AND (
+              d.status = 'failed'
+              OR (
+                  d.status = 'processing'
+                  AND d.updated_at <= v_now - make_interval(secs => p_lease_seconds)
+              )
+          )
+    RETURNING attempt_count INTO v_attempts;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('claimed', false, 'attempt_count', 0);
+    END IF;
+
+    RETURN jsonb_build_object('claimed', true, 'attempt_count', v_attempts);
+END;
+$$;
+
+ALTER FUNCTION public.claim_push_delivery(uuid, uuid, integer, integer) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.claim_push_delivery(uuid, uuid, integer, integer)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_push_delivery(uuid, uuid, integer, integer)
+    TO service_role;
+
+CREATE OR REPLACE FUNCTION public.complete_push_delivery(
+    p_notification_id uuid,
+    p_token_id uuid,
+    p_status text,
+    p_last_error text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_status text := lower(trim(coalesce(p_status, '')));
+    v_deleted boolean := false;
+BEGIN
+    IF p_notification_id IS NULL
+       OR p_token_id IS NULL
+       OR v_status NOT IN ('sent', 'failed', 'unregistered') THEN
+        RETURN jsonb_build_object('ok', false);
+    END IF;
+
+    UPDATE unisplit_security.notification_push_deliveries
+       SET status = v_status,
+           last_error = left(coalesce(p_last_error, ''), 200),
+           updated_at = clock_timestamp()
+     WHERE notification_id = p_notification_id
+       AND token_id = p_token_id;
+
+    IF v_status = 'unregistered' THEN
+        DELETE FROM unisplit_security.device_push_tokens
+         WHERE id = p_token_id;
+        v_deleted := FOUND;
+    END IF;
+
+    RETURN jsonb_build_object('ok', true, 'token_deleted', v_deleted);
+END;
+$$;
+
+ALTER FUNCTION public.complete_push_delivery(uuid, uuid, text, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
+    TO service_role;
+
+-- 3. Register or atomically reassign a device push token to the authenticated user.
 -- Reassignment on conflict guarantees that signing in as a new account on the same
 -- device immediately stops push delivery for any previous account on that token.
 CREATE OR REPLACE FUNCTION public.register_push_token(
@@ -55,7 +250,7 @@ BEGIN
         RETURN unisplit_security.household_error('INVALID_INPUT');
     END IF;
 
-    INSERT INTO public.device_push_tokens (
+    INSERT INTO unisplit_security.device_push_tokens (
         user_id,
         token,
         platform,
@@ -92,7 +287,7 @@ ALTER FUNCTION public.register_push_token(text, text, text) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.register_push_token(text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.register_push_token(text, text, text) TO authenticated;
 
--- 3. Unregister a device push token belonging to the authenticated user (called on sign-out).
+-- 4. Unregister a device push token belonging to the authenticated user (called on sign-out).
 CREATE OR REPLACE FUNCTION public.unregister_push_token(p_token text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -113,7 +308,7 @@ BEGIN
         RETURN unisplit_security.household_error('INVALID_INPUT');
     END IF;
 
-    DELETE FROM public.device_push_tokens
+    DELETE FROM unisplit_security.device_push_tokens
     WHERE user_id = v_user
       AND token = v_token;
 
@@ -130,7 +325,7 @@ ALTER FUNCTION public.unregister_push_token(text) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.unregister_push_token(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.unregister_push_token(text) TO authenticated;
 
--- 4. List authenticated active member's notifications in a household with safe metadata.
+-- 5. List authenticated active member's notifications in a household with safe metadata.
 CREATE OR REPLACE FUNCTION public.list_my_notifications(
     p_household_id uuid,
     p_limit integer DEFAULT 50,
@@ -266,7 +461,7 @@ ALTER FUNCTION public.list_my_notifications(uuid, integer, integer) OWNER TO pos
 REVOKE ALL ON FUNCTION public.list_my_notifications(uuid, integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.list_my_notifications(uuid, integer, integer) TO authenticated;
 
--- 5. Mark a single notification as read (only for the recipient active member).
+-- 6. Mark a single notification as read (only for the recipient active member).
 CREATE OR REPLACE FUNCTION public.mark_notification_read(p_notification_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -278,6 +473,7 @@ DECLARE
     v_user uuid := unisplit_security.household_actor();
     v_id uuid;
     v_read_at timestamptz;
+    v_was_unread boolean := false;
 BEGIN
     IF v_user IS NULL OR NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = v_user) THEN
         RETURN unisplit_security.household_error('AUTH_REQUIRED');
@@ -287,25 +483,32 @@ BEGIN
         RETURN unisplit_security.household_error('INVALID_INPUT');
     END IF;
 
-    UPDATE public.notifications n
-       SET read_at = coalesce(n.read_at, clock_timestamp())
-      FROM public.household_members hm
-     WHERE n.id = p_notification_id
-       AND hm.id = n.recipient_member_id
+    SELECT (n.read_at IS NULL)
+      INTO v_was_unread
+      FROM public.notifications n
+      JOIN public.household_members hm
+        ON hm.id = n.recipient_member_id
        AND hm.household_id = n.household_id
+     WHERE n.id = p_notification_id
        AND hm.user_id = v_user
        AND hm.left_at IS NULL
-    RETURNING n.id, n.read_at INTO v_id, v_read_at;
+     FOR UPDATE OF n;
 
     IF NOT FOUND THEN
         RETURN unisplit_security.household_error('NOT_FOUND');
     END IF;
 
+    UPDATE public.notifications n
+       SET read_at = coalesce(n.read_at, clock_timestamp())
+     WHERE n.id = p_notification_id
+    RETURNING n.id, n.read_at INTO v_id, v_read_at;
+
     RETURN jsonb_build_object(
         'ok', true,
         'data', jsonb_build_object(
             'notification_id', v_id,
-            'read_at', v_read_at
+            'read_at', v_read_at,
+            'newly_marked', v_was_unread
         )
     );
 END;
@@ -315,7 +518,7 @@ ALTER FUNCTION public.mark_notification_read(uuid) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.mark_notification_read(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.mark_notification_read(uuid) TO authenticated;
 
--- 6. Mark all unread notifications for the caller's active membership in a household as read.
+-- 7. Mark all unread notifications for the caller's active membership in a household as read.
 CREATE OR REPLACE FUNCTION public.mark_all_notifications_read(p_household_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -360,7 +563,7 @@ ALTER FUNCTION public.mark_all_notifications_read(uuid) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.mark_all_notifications_read(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.mark_all_notifications_read(uuid) TO authenticated;
 
--- 7. Emit member_joined notifications to existing active household members on join_household.
+-- 8. Emit member_joined notifications to existing active household members on join_household.
 -- Preserves 100% of T09-INVITE-08 8-char and legacy 64-hex invitation handling.
 CREATE OR REPLACE FUNCTION public.join_household(p_token text, p_idempotency_key text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
@@ -490,8 +693,8 @@ ALTER FUNCTION public.join_household(text, text) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.join_household(text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.join_household(text, text) TO authenticated;
 
--- 8. Add public.notifications to supabase_realtime publication (RLS already enforces recipient isolation).
--- public.device_push_tokens is intentionally excluded.
+-- 9. Add public.notifications to supabase_realtime publication (RLS already enforces recipient isolation).
+-- Private unisplit_security tables are never published.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN

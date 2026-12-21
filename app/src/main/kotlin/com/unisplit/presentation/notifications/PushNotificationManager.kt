@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,6 +18,7 @@ import com.unisplit.MainActivity
 import com.unisplit.R
 import com.unisplit.domain.notification.NotificationEventType
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -24,7 +26,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 @Singleton
 class PushNotificationManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val sessionStore: NotificationSessionStore
 ) {
     private val deduplicator = NotificationDeduplicator()
 
@@ -46,16 +49,26 @@ class PushNotificationManager @Inject constructor(
         remoteTitle: String?,
         remoteBody: String?
     ) {
+        val recipientUserId = data[NotificationDeepLink.EXTRA_RECIPIENT_USER_ID]
+        val activeUserId = sessionStore.getActiveUserId()
         val notificationId = data[NotificationDeepLink.EXTRA_NOTIFICATION_ID]?.trim()
-        if (!deduplicator.shouldDisplay(notificationId)) return
-        if (!hasNotificationPermission()) return
+        val allowed = NotificationDeliveryPolicy.shouldAcceptRemoteMessage(
+            activeUserId,
+            recipientUserId
+        ) && deduplicator.shouldDisplay(notificationId) && hasNotificationPermission()
+        if (!allowed) return
 
         ensureChannel()
         val eventType = NotificationEventType.fromWire(
             data[NotificationDeepLink.EXTRA_EVENT_TYPE].orEmpty()
         )
-        val title = remoteTitle?.takeIf(String::isNotBlank) ?: fallbackTitle(eventType)
-        val body = remoteBody?.takeIf(String::isNotBlank) ?: fallbackBody(eventType)
+        val localizedContext = localizedContextFor(
+            data[NotificationDeepLink.EXTRA_LOCALE] ?: sessionStore.getActiveLocale()
+        )
+        val title = remoteTitle?.takeIf(String::isNotBlank)
+            ?: fallbackTitle(eventType, localizedContext)
+        val body = remoteBody?.takeIf(String::isNotBlank)
+            ?: fallbackBody(eventType, localizedContext)
         val pendingIntent = buildContentIntent(data, notificationId)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_unisplit)
@@ -126,6 +139,16 @@ class PushNotificationManager @Inject constructor(
         }
     }
 
+    private fun localizedContextFor(localeCode: String): Context {
+        val normalized = localeCode.trim().lowercase().takeIf { it in SUPPORTED_LOCALES } ?: "tr"
+        val locale = Locale.forLanguageTag(normalized)
+        val config = Configuration(context.resources.configuration).apply {
+            setLocale(locale)
+            setLayoutDirection(locale)
+        }
+        return context.createConfigurationContext(config)
+    }
+
     @Suppress("TooGenericExceptionCaught")
     private fun isFirebaseInitialized(): Boolean = try {
         FirebaseApp.getApps(context).isNotEmpty()
@@ -159,39 +182,42 @@ class PushNotificationManager @Inject constructor(
         )
     }
 
-    private fun fallbackTitle(eventType: NotificationEventType): String = when (eventType) {
-        NotificationEventType.EXPENSE_CREATED ->
-            context.getString(R.string.notif_title_expense_created)
-        NotificationEventType.MEMBER_JOINED ->
-            context.getString(R.string.notif_title_member_joined)
-        NotificationEventType.SETTLEMENT_REQUESTED ->
-            context.getString(R.string.notif_title_settlement_requested)
-        NotificationEventType.SETTLEMENT_CONFIRMED ->
-            context.getString(R.string.notif_title_settlement_confirmed)
-        NotificationEventType.SETTLEMENT_REJECTED ->
-            context.getString(R.string.notif_title_settlement_rejected)
-        NotificationEventType.SETTLEMENT_CANCELLED ->
-            context.getString(R.string.notif_title_settlement_cancelled)
-        NotificationEventType.UNKNOWN -> context.getString(R.string.notif_title_generic)
-    }
-
-    private fun fallbackBody(eventType: NotificationEventType): String = when (eventType) {
-        NotificationEventType.EXPENSE_CREATED ->
-            context.getString(R.string.notif_body_expense_created_generic)
-        NotificationEventType.MEMBER_JOINED ->
-            context.getString(R.string.notif_body_member_joined_generic)
-        NotificationEventType.SETTLEMENT_REQUESTED ->
-            context.getString(R.string.notif_body_settlement_requested_generic)
-        NotificationEventType.SETTLEMENT_CONFIRMED ->
-            context.getString(R.string.notif_body_settlement_confirmed_generic)
-        NotificationEventType.SETTLEMENT_REJECTED ->
-            context.getString(R.string.notif_body_settlement_rejected_generic)
-        NotificationEventType.SETTLEMENT_CANCELLED ->
-            context.getString(R.string.notif_body_settlement_cancelled_generic)
-        NotificationEventType.UNKNOWN -> context.getString(R.string.notif_body_generic)
-    }
-
     companion object {
         const val CHANNEL_ID = "unisplit_household_updates"
+        private val SUPPORTED_LOCALES = setOf("tr", "en", "ar")
     }
 }
+
+private fun fallbackTitle(eventType: NotificationEventType, localized: Context): String =
+    when (eventType) {
+        NotificationEventType.EXPENSE_CREATED ->
+            localized.getString(R.string.notif_title_expense_created)
+        NotificationEventType.MEMBER_JOINED ->
+            localized.getString(R.string.notif_title_member_joined)
+        NotificationEventType.SETTLEMENT_REQUESTED ->
+            localized.getString(R.string.notif_title_settlement_requested)
+        NotificationEventType.SETTLEMENT_CONFIRMED ->
+            localized.getString(R.string.notif_title_settlement_confirmed)
+        NotificationEventType.SETTLEMENT_REJECTED ->
+            localized.getString(R.string.notif_title_settlement_rejected)
+        NotificationEventType.SETTLEMENT_CANCELLED ->
+            localized.getString(R.string.notif_title_settlement_cancelled)
+        NotificationEventType.UNKNOWN -> localized.getString(R.string.notif_title_generic)
+    }
+
+private fun fallbackBody(eventType: NotificationEventType, localized: Context): String =
+    when (eventType) {
+        NotificationEventType.EXPENSE_CREATED ->
+            localized.getString(R.string.notif_body_expense_created_generic)
+        NotificationEventType.MEMBER_JOINED ->
+            localized.getString(R.string.notif_body_member_joined_generic)
+        NotificationEventType.SETTLEMENT_REQUESTED ->
+            localized.getString(R.string.notif_body_settlement_requested_generic)
+        NotificationEventType.SETTLEMENT_CONFIRMED ->
+            localized.getString(R.string.notif_body_settlement_confirmed_generic)
+        NotificationEventType.SETTLEMENT_REJECTED ->
+            localized.getString(R.string.notif_body_settlement_rejected_generic)
+        NotificationEventType.SETTLEMENT_CANCELLED ->
+            localized.getString(R.string.notif_body_settlement_cancelled_generic)
+        NotificationEventType.UNKNOWN -> localized.getString(R.string.notif_body_generic)
+    }

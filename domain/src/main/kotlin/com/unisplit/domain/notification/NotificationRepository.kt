@@ -7,7 +7,7 @@ interface NotificationRepository {
         offset: Int = 0
     ): NotificationResult<NotificationFeed>
 
-    suspend fun markRead(notificationId: String): NotificationResult<Unit>
+    suspend fun markRead(notificationId: String): NotificationResult<Boolean>
 
     suspend fun markAllRead(householdId: String): NotificationResult<Int>
 

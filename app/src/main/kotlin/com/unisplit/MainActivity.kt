@@ -39,6 +39,7 @@ import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.notifications.NotificationDeepLink
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
+import com.unisplit.presentation.notifications.NotificationSessionStore
 import com.unisplit.presentation.notifications.PushNotificationManager
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
@@ -55,6 +56,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var pushNotificationManager: PushNotificationManager
 
+    @Inject
+    lateinit var notificationSessionStore: NotificationSessionStore
+
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
 
     override fun onNewIntent(intent: Intent) {
@@ -65,7 +69,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pushNotificationManager.ensureChannel()
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(authState.authState) {
                 val current = authState.authState
                 if (current is AuthState.Authenticated) {
+                    notificationSessionStore.setActiveUserId(current.session.user.id)
                     dashboardViewModel.start(current.session.user.id, current.session.user.email)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(
@@ -121,20 +126,29 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     pushNotificationManager.fetchFcmToken()?.let { token ->
+                        notificationSessionStore.setPendingUnregisterToken(null)
                         dashboardViewModel.registerPushToken(token)
                     }
                 } else {
+                    notificationSessionStore.setActiveUserId(null)
+                    pushNotificationManager.clearDisplayedNotifications()
                     pendingNotificationTarget = null
                     dashboardViewModel.clear()
                 }
             }
             val handleSignOut: () -> Unit = {
+                // Immediately fail-closed before any network call so offline sign-out
+                // cannot display notifications belonging to the signed-out account.
+                notificationSessionStore.setActiveUserId(null)
+                pushNotificationManager.clearDisplayedNotifications()
+                pendingNotificationTarget = null
                 activityScope.launch {
                     val token = pushNotificationManager.fetchFcmToken()
-                    dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                    val unregistered = dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                    if (!unregistered && !token.isNullOrBlank()) {
+                        notificationSessionStore.setPendingUnregisterToken(token)
+                    }
                     pushNotificationManager.deleteFcmToken()
-                    pushNotificationManager.clearDisplayedNotifications()
-                    pendingNotificationTarget = null
                     authViewModel.signOut()
                 }
             }
@@ -195,7 +209,10 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                onLocaleChanged = dashboardViewModel::setLocale,
+                onLocaleChanged = { locale ->
+                    notificationSessionStore.setActiveLocale(locale)
+                    dashboardViewModel.setLocale(locale)
+                },
                 onPullToRefresh = dashboardViewModel::pullToRefresh,
                 onMarkNotificationRead = dashboardViewModel::markNotificationRead,
                 onMarkAllNotificationsRead = dashboardViewModel::markAllNotificationsRead

@@ -131,11 +131,21 @@ class RemoteNotificationRepositoryTest {
 
     @Test
     fun markReadAndMarkAllReadReturnExpectedResults() = runTest {
+        var markReadCalls = 0
         val repository = RemoteNotificationRepository { name, _ ->
             when (name) {
-                "mark_notification_read" -> buildJsonObject {
-                    put("ok", true)
-                    put("data", buildJsonObject { put("notification_id", "n-1") })
+                "mark_notification_read" -> {
+                    markReadCalls += 1
+                    buildJsonObject {
+                        put("ok", true)
+                        put(
+                            "data",
+                            buildJsonObject {
+                                put("notification_id", "n-1")
+                                put("newly_marked", markReadCalls == 1)
+                            }
+                        )
+                    }
                 }
                 "mark_all_notifications_read" -> buildJsonObject {
                     put("ok", true)
@@ -145,7 +155,8 @@ class RemoteNotificationRepositoryTest {
             }
         }
 
-        assertEquals(NotificationResult.Success(Unit), repository.markRead("n-1"))
+        assertEquals(NotificationResult.Success(true), repository.markRead("n-1"))
+        assertEquals(NotificationResult.Success(false), repository.markRead("n-1"))
         assertEquals(NotificationResult.Success(4), repository.markAllRead("h-1"))
     }
 }

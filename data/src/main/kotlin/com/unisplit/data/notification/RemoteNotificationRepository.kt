@@ -44,12 +44,14 @@ class RemoteNotificationRepository(private val gateway: NotificationGateway) :
         NotificationFeed(unreadCount = unread.coerceAtLeast(0), items = items)
     }
 
-    override suspend fun markRead(notificationId: String): NotificationResult<Unit> = callRpc(
+    override suspend fun markRead(notificationId: String): NotificationResult<Boolean> = callRpc(
         name = RPC_MARK_READ,
         params = buildJsonObject {
             put("p_notification_id", notificationId.trim())
         }
-    ) { Unit }
+    ) { data ->
+        data["newly_marked"]?.jsonPrimitive?.booleanOrNull ?: true
+    }
 
     override suspend fun markAllRead(householdId: String): NotificationResult<Int> = callRpc(
         name = RPC_MARK_ALL_READ,
