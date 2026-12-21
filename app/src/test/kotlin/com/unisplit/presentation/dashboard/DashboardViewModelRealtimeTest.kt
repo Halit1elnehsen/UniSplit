@@ -27,6 +27,7 @@ import com.unisplit.domain.settlement.SettlementResult
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -216,7 +217,7 @@ class DashboardViewModelRealtimeTest {
             assertEquals("Transfer note", session.viewModel.state.value.paymentReason)
             assertEquals(initialBalance, session.viewModel.state.value.balance)
 
-            // Pull to refresh encounters network error: still preserves existing data & form inputs.
+            // Pull to refresh encounters network error: preserves data & notifies user.
             failNext = true
             session.viewModel.pullToRefresh()
             advanceUntilIdle()
@@ -226,8 +227,74 @@ class DashboardViewModelRealtimeTest {
             assertEquals(initialBalance, session.viewModel.state.value.balance)
             assertEquals("Electricity", session.viewModel.state.value.expenseDescription)
             assertTrue(session.viewModel.state.value.error == null)
+            assertEquals(DashboardLoadError.NETWORK, session.viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.ACTION_FAILED, session.viewModel.state.value.feedback)
 
             session.viewModel.clear()
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `pendingResync queued during active sync executes immediately after completion`() =
+        runTest(dispatcher) {
+            val hub = FakeRealtimeHub()
+            val house = sampleHouse1Snapshot()
+            val gate = CompletableDeferred<Unit>()
+            var callCount = 0
+            var currentExpenses = emptyList<ExpenseSummary>()
+            val householdRepo = mockk<HouseholdRepository>()
+            val balanceRepo = mockk<HouseholdBalanceRepository>()
+            val expenseRepo = mockk<ExpenseRepository>()
+            val settlementRepo = mockk<SettlementRepository>()
+            val tokenGenerator = mockk<InvitationTokenGenerator>()
+            coEvery { householdRepo.getMyHousehold() } coAnswers {
+                callCount += 1
+                if (callCount == 2) gate.await()
+                HouseholdResult.Success(house)
+            }
+            coEvery { balanceRepo.getBalances(any()) } returns BalanceResult.Success(
+                HouseholdBalance("house-1", emptyList(), emptyList())
+            )
+            coEvery { balanceRepo.getPeriodBalances(any(), any()) } returns BalanceResult.Success(
+                HouseholdPeriodBalance("house-1", BalancePeriod(2026, 12), emptyList(), emptyList())
+            )
+            coEvery { expenseRepo.listHouseholdExpenses(any(), any(), any()) } coAnswers {
+                ExpenseResult.Success(currentExpenses)
+            }
+            coEvery { expenseRepo.listCategories(any()) } returns ExpenseResult.Success(
+                listOf(ExpenseCategory("cat-1", "food", "Food"))
+            )
+            coEvery { settlementRepo.listHouseholdSettlements(any(), any(), any()) } returns
+                SettlementResult.Success(emptyList())
+
+            val vm = DashboardViewModel(
+                householdRepo,
+                balanceRepo,
+                expenseRepo,
+                settlementRepo,
+                tokenGenerator,
+                hub
+            )
+            vm.start("user-b", "b@example.invalid")
+            advanceUntilIdle()
+            assertEquals(1, callCount)
+
+            // Start sync #2 (suspended on gate) and queue pendingResync while it is active.
+            vm.pullToRefresh()
+            advanceTimeBy(10L)
+            assertEquals(2, callCount)
+            currentExpenses = listOf(sampleExpense())
+            hub.emit("house-1", HouseholdRealtimeEvent.RECONNECTED)
+            advanceTimeBy(10L)
+
+            // Release sync #2; queued sync #3 must execute instead of being dropped.
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(3, callCount)
+            assertEquals(1, vm.state.value.expenses.size)
+            assertEquals(30_000L, vm.state.value.expenses.first().currentRevision.amount.value)
+            vm.clear()
             advanceUntilIdle()
         }
 

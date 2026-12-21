@@ -145,7 +145,8 @@ fun FidelityApplication(
             DashboardFeedback.PAYMENT_CANCELLED ->
                 R.string.feedback_payment_cancelled to FidelityToastType.INFO
             DashboardFeedback.ACTION_FAILED ->
-                R.string.dashboard_error_general to FidelityToastType.ERROR
+                (state.actionError?.messageResource() ?: R.string.dashboard_error_general) to
+                    FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     }

@@ -189,29 +189,34 @@ class DashboardViewModel @Inject constructor(
             return
         }
         activeSyncJob = viewModelScope.launch {
-            if (showInitialLoading) {
-                mutableState.update { it.copy(isLoading = true, error = null) }
-            } else if (showPullRefresh) {
-                mutableState.update { it.copy(isRefreshing = true, error = null) }
-            }
+            var nextInitial = showInitialLoading
+            var nextPull = showPullRefresh
             try {
-                syncOnce(preserveExistingOnFailure = !showInitialLoading)
-            } finally {
-                mutableState.update {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false
+                while (true) {
+                    if (nextInitial) {
+                        mutableState.update { it.copy(isLoading = true, error = null) }
+                    } else if (nextPull) {
+                        mutableState.update {
+                            it.copy(isRefreshing = true, actionError = null, feedback = null)
+                        }
+                    }
+                    syncOnce(
+                        preserveExistingOnFailure = !nextInitial,
+                        notifyFailure = nextPull
                     )
-                }
-                if (pendingResync && mutableState.value.userId.isNotBlank()) {
+                    mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
+                    if (!pendingResync || mutableState.value.userId.isBlank()) break
                     pendingResync = false
-                    launchSync(showInitialLoading = false, showPullRefresh = false)
+                    nextInitial = false
+                    nextPull = false
                 }
+            } finally {
+                mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
         }
     }
 
-    private suspend fun syncOnce(preserveExistingOnFailure: Boolean) {
+    private suspend fun syncOnce(preserveExistingOnFailure: Boolean, notifyFailure: Boolean) {
         when (val home = householdRepository.getMyHousehold()) {
             is HouseholdResult.Failure -> {
                 if (home.error == HouseholdError.NotFound) {
@@ -230,6 +235,7 @@ class DashboardViewModel @Inject constructor(
                         )
                     }
                 } else {
+                    val loadError = home.error.toLoadError()
                     mutableState.update { old ->
                         old.copy(
                             isLoading = false,
@@ -237,7 +243,13 @@ class DashboardViewModel @Inject constructor(
                             error = if (preserveExistingOnFailure && old.household != null) {
                                 old.error
                             } else {
-                                home.error.toLoadError()
+                                loadError
+                            },
+                            actionError = if (notifyFailure) loadError else old.actionError,
+                            feedback = if (notifyFailure) {
+                                DashboardFeedback.ACTION_FAILED
+                            } else {
+                                old.feedback
                             }
                         )
                     }
@@ -245,7 +257,7 @@ class DashboardViewModel @Inject constructor(
             }
             is HouseholdResult.Success -> {
                 ensureRealtimeSubscription(home.value.householdId)
-                loadHouseholdData(home.value, preserveExistingOnFailure)
+                loadHouseholdData(home.value, preserveExistingOnFailure, notifyFailure)
             }
         }
     }
@@ -290,7 +302,8 @@ class DashboardViewModel @Inject constructor(
 
     private suspend fun loadHouseholdData(
         household: HouseholdSnapshot,
-        preserveExistingOnFailure: Boolean
+        preserveExistingOnFailure: Boolean,
+        notifyFailure: Boolean
     ) {
         applyHouseholdSnapshot(household)
         val balanceTask = viewModelScope.async {
@@ -314,7 +327,8 @@ class DashboardViewModel @Inject constructor(
             expenses = expensesTask.await(),
             categories = categoriesTask.await(),
             settlements = settlementsTask.await(),
-            preserveExistingOnFailure = preserveExistingOnFailure
+            preserveExistingOnFailure = preserveExistingOnFailure,
+            notifyFailure = notifyFailure
         )
     }
 
@@ -348,14 +362,11 @@ class DashboardViewModel @Inject constructor(
         expenses: ExpenseResult<List<ExpenseSummary>>,
         categories: ExpenseResult<List<ExpenseCategory>>,
         settlements: SettlementResult<List<SettlementRecord>>,
-        preserveExistingOnFailure: Boolean
+        preserveExistingOnFailure: Boolean,
+        notifyFailure: Boolean
     ) {
-        val failed = listOf(
-            balance is BalanceResult.Success,
-            expenses is ExpenseResult.Success,
-            categories is ExpenseResult.Success,
-            settlements is SettlementResult.Success
-        ).any { !it }
+        val failureError = firstResourceLoadError(balance, expenses, categories, settlements)
+        val failed = failureError != null
         mutableState.update { old ->
             val loadedCategories = resolveOrPreserve(
                 (categories as? ExpenseResult.Success)?.value,
@@ -395,13 +406,29 @@ class DashboardViewModel @Inject constructor(
                     preserveExistingOnFailure
                 ),
                 error = if (failed && !preserveExistingOnFailure) {
-                    DashboardLoadError.GENERAL
+                    failureError
                 } else {
                     null
+                },
+                actionError = if (failed && notifyFailure) failureError else old.actionError,
+                feedback = if (failed && notifyFailure) {
+                    DashboardFeedback.ACTION_FAILED
+                } else {
+                    old.feedback
                 }
             )
         }
     }
+
+    private fun firstResourceLoadError(
+        balance: BalanceResult<HouseholdBalance>,
+        expenses: ExpenseResult<List<ExpenseSummary>>,
+        categories: ExpenseResult<List<ExpenseCategory>>,
+        settlements: SettlementResult<List<SettlementRecord>>
+    ): DashboardLoadError? = (balance as? BalanceResult.Failure)?.error?.toLoadError()
+        ?: (expenses as? ExpenseResult.Failure)?.error?.toLoadError()
+        ?: (categories as? ExpenseResult.Failure)?.error?.toLoadError()
+        ?: (settlements as? SettlementResult.Failure)?.error?.toLoadError()
 
     private fun <T> resolveOrPreserve(loaded: T?, existing: T, fallback: T, preserve: Boolean): T =
         loaded ?: if (preserve) existing else fallback

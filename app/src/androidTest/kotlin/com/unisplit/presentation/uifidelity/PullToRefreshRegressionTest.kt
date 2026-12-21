@@ -19,6 +19,8 @@ import com.unisplit.domain.household.HouseholdMember
 import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.model.MinorAmount
 import com.unisplit.presentation.dashboard.DashboardActions
+import com.unisplit.presentation.dashboard.DashboardFeedback
+import com.unisplit.presentation.dashboard.DashboardLoadError
 import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import org.junit.Assert.assertTrue
@@ -56,7 +58,21 @@ class PullToRefreshRegressionTest {
         composeRule.runOnUiThread { uiState = uiState.copy(isRefreshing = true) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dashboard-net-balance-amount").assertIsDisplayed()
-        composeRule.runOnUiThread { uiState = uiState.copy(isRefreshing = false) }
+
+        // When manual refresh fails, existing data stays visible and error toast is displayed.
+        composeRule.runOnUiThread {
+            uiState = uiState.copy(
+                isRefreshing = false,
+                actionError = DashboardLoadError.NETWORK,
+                feedback = DashboardFeedback.ACTION_FAILED
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard-net-balance-amount").assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.dashboard_error_network)).assertIsDisplayed()
+        composeRule.runOnUiThread {
+            uiState = uiState.copy(actionError = null, feedback = null)
+        }
         composeRule.waitForIdle()
 
         // 2. Expenses tab has pull-to-refresh.

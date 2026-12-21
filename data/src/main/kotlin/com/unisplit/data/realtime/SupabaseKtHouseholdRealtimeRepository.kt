@@ -16,9 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) :
@@ -33,7 +35,7 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
             val tracker = ReconnectTracker()
             launchChangeCollectors(channel, trimmedId)
             launchStatusCollectors(channel, tracker)
-            subscribeSafely(channel, tracker)
+            launch { subscribeWithRetry(channel, tracker) }
 
             awaitClose {
                 cleanupScope.launch {
@@ -79,23 +81,36 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
         }
     }
 
-    private suspend fun subscribeSafely(channel: RealtimeChannel, tracker: ReconnectTracker) {
-        try {
-            channel.subscribe(blockUntilSubscribed = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            tracker.markDisconnected()
+    private suspend fun ProducerScope<HouseholdRealtimeEvent>.subscribeWithRetry(
+        channel: RealtimeChannel,
+        tracker: ReconnectTracker
+    ) {
+        var attempt = 0
+        while (isActive) {
+            try {
+                channel.subscribe(blockUntilSubscribed = true)
+                if (attempt > 0) {
+                    tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED)
+                    trySend(HouseholdRealtimeEvent.RECONNECTED)
+                }
+                return
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                tracker.markDisconnected()
+                attempt += 1
+                delay(RealtimeRetryPolicy.retryDelayMs(attempt))
+            }
         }
     }
 
-    private class ReconnectTracker {
+    internal class ReconnectTracker {
         private var wasSubscribed = false
         private var sawDisconnect = false
 
         fun onChannelStatus(status: RealtimeChannel.Status): Boolean = when (status) {
             RealtimeChannel.Status.SUBSCRIBED -> {
-                val reconnected = wasSubscribed && sawDisconnect
+                val reconnected = sawDisconnect
                 wasSubscribed = true
                 sawDisconnect = false
                 reconnected
@@ -113,15 +128,29 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
                 false
             }
             Realtime.Status.CONNECTED -> {
-                val reconnected = wasSubscribed && sawDisconnect
-                if (reconnected) sawDisconnect = false
+                val reconnected = sawDisconnect
+                if (reconnected) {
+                    wasSubscribed = true
+                    sawDisconnect = false
+                }
                 reconnected
             }
             else -> false
         }
 
         fun markDisconnected() {
-            if (wasSubscribed) sawDisconnect = true
+            sawDisconnect = true
+        }
+    }
+
+    internal object RealtimeRetryPolicy {
+        private const val BASE_DELAY_MS = 1_000L
+        private const val MAX_DELAY_MS = 15_000L
+        private const val MAX_SHIFT = 4
+
+        fun retryDelayMs(attempt: Int): Long {
+            val clampedShift = (attempt - 1).coerceIn(0, MAX_SHIFT)
+            return (BASE_DELAY_MS shl clampedShift).coerceAtMost(MAX_DELAY_MS)
         }
     }
 
