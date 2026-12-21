@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +67,7 @@ import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
+import com.unisplit.presentation.uifidelity.components.WarmPullToRefreshBox
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
 import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
@@ -87,7 +89,9 @@ fun ExpensesListFidelityScreen(
     onSelectCategory: (String) -> Unit,
     onOpenExpenseDetail: (String) -> Unit,
     onOpenAddExpense: () -> Unit,
-    onNavigateTab: (FidelityRoute) -> Unit
+    onNavigateTab: (FidelityRoute) -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     val ext = LocalUniSplitColors.current
     val filtered = if (selectedCategoryCode == "all") {
@@ -155,138 +159,148 @@ fun ExpensesListFidelityScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = UniSplitIcons.Inbox,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = stringResource(R.string.ui_exp_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+            WarmPullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = UniSplitIcons.Inbox,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.ui_exp_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 14.dp,
-                        bottom = 92.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filtered, key = { it.expenseId }) { expense ->
-                        WarmCardContainer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .warmSpringClickable { onOpenExpenseDetail(expense.expenseId) },
-                            color = ext.surfaceFlat,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 14.dp,
+                            bottom = 92.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(filtered, key = { it.expenseId }) { expense ->
+                            WarmCardContainer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .warmSpringClickable { onOpenExpenseDetail(expense.expenseId) },
+                                color = ext.surfaceFlat,
+                                shape = RoundedCornerShape(18.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = UniSplitCategoryColors.forCode(
-                                                    expense.categoryCode
-                                                )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(
-                                                    text = expense.categoryLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
-                                                    modifier = Modifier.padding(
-                                                        horizontal = 7.dp,
-                                                        vertical = 2.dp
-                                                    )
-                                                )
-                                            }
-                                            if (expense.isCancelled) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = ext.errorBg
+                                                    color = UniSplitCategoryColors.forCode(
+                                                        expense.categoryCode
+                                                    )
                                                 ) {
                                                     Text(
-                                                        text = stringResource(
-                                                            R.string.ui_status_cancelled
-                                                        ),
+                                                        text = expense.categoryLabel,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.error,
+                                                        color = Color.White,
                                                         modifier = Modifier.padding(
                                                             horizontal = 7.dp,
                                                             vertical = 2.dp
                                                         )
                                                     )
                                                 }
+                                                if (expense.isCancelled) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = ext.errorBg
+                                                    ) {
+                                                        Text(
+                                                            text = stringResource(
+                                                                R.string.ui_status_cancelled
+                                                            ),
+                                                            style =
+                                                            MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.padding(
+                                                                horizontal = 7.dp,
+                                                                vertical = 2.dp
+                                                            )
+                                                        )
+                                                    }
+                                                }
                                             }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = expense.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                textDecoration = if (expense.isCancelled) {
+                                                    TextDecoration.LineThrough
+                                                } else {
+                                                    TextDecoration.None
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        Spacer(Modifier.height(4.dp))
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = expense.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textDecoration = if (expense.isCancelled) {
-                                                TextDecoration.LineThrough
-                                            } else {
-                                                TextDecoration.None
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = FidelityMoneyFormatter.formatTry(
+                                                expense.amountMinor
+                                            ),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = FidelityMoneyFormatter.formatTry(
-                                            expense.amountMinor
-                                        ),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.ui_exp_paid_by_label,
-                                            expense.payerName
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = expense.dateLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.ui_exp_paid_by_label,
+                                                expense.payerName
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = expense.dateLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }

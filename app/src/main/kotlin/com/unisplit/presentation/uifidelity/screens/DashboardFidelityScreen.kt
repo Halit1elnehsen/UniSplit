@@ -49,6 +49,7 @@ import com.unisplit.presentation.uifidelity.components.WarmAnimatedMinorAmountTe
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
+import com.unisplit.presentation.uifidelity.components.WarmPullToRefreshBox
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityDashboardSummaryUi
@@ -73,7 +74,9 @@ fun DashboardFidelityScreen(
     onOpenAllExpenses: () -> Unit,
     onOpenExpenseDetail: (String) -> Unit,
     onOpenAddExpense: () -> Unit,
-    onNavigateTab: (FidelityRoute) -> Unit
+    onNavigateTab: (FidelityRoute) -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     val ext = LocalUniSplitColors.current
     val isNetPositive = summary.netBalanceMinor?.let { it >= 0L }
@@ -162,273 +165,281 @@ fun DashboardFidelityScreen(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            WarmPullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.weight(1f).fillMaxWidth()
             ) {
-                // Hero Net Balance Card
-                item {
-                    WarmCardContainer(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Hero Net Balance Card
+                    item {
+                        WarmCardContainer(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.ui_dash_net_balance),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = when (isNetPositive) {
+                                            true -> ext.successBg
+                                            false -> ext.errorBg
+                                            null -> MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                when (isNetPositive) {
+                                                    true -> R.string.ui_dash_badge_creditor
+                                                    false -> R.string.ui_dash_badge_debtor
+                                                    null -> R.string.ui_dash_badge_unknown
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when (isNetPositive) {
+                                                true -> ext.success
+                                                false -> MaterialTheme.colorScheme.error
+                                                null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(
+                                                horizontal = 10.dp,
+                                                vertical = 3.dp
+                                            )
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                WarmAnimatedMinorAmountText(
+                                    amountMinor = summary.netBalanceMinor,
+                                    formatter = FidelityMoneyFormatter::formatSignedTry,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontSize = 30.sp,
+                                        lineHeight = 36.sp,
+                                        textDirection = TextDirection.Ltr
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("dashboard-net-balance-amount")
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    BalanceMiniCard(
+                                        label = stringResource(R.string.ui_dash_total_debt),
+                                        amountMinor = summary.totalDebtMinor,
+                                        amountTestTag = "dashboard-total-debt-amount",
+                                        arrow = "↗",
+                                        backgroundColor = ext.errorBg,
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                        onClick = onOpenDebtsOwe,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    BalanceMiniCard(
+                                        label = stringResource(R.string.ui_dash_total_receivable),
+                                        amountMinor = summary.totalReceivableMinor,
+                                        amountTestTag = "dashboard-total-receivable-amount",
+                                        arrow = "↙",
+                                        backgroundColor = ext.successBg,
+                                        contentColor = ext.success,
+                                        onClick = onOpenDebtsOwed,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Monthly House Total & My Share
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            WarmCardContainer(
+                                modifier = Modifier.weight(1f),
+                                color = ext.surfaceFlat,
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.ui_dash_monthly_house_total),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    WarmAnimatedMinorAmountText(
+                                        amountMinor = summary.monthlyHouseTotalMinor,
+                                        formatter = FidelityMoneyFormatter::formatTry,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            textDirection = TextDirection.Ltr
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag(
+                                            "dashboard-monthly-total-amount"
+                                        )
+                                    )
+                                }
+                            }
+                            WarmCardContainer(
+                                modifier = Modifier.weight(1f),
+                                color = ext.surfaceFlat,
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.ui_dash_my_share),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    WarmAnimatedMinorAmountText(
+                                        amountMinor = summary.myShareMinor,
+                                        formatter = FidelityMoneyFormatter::formatTry,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            textDirection = TextDirection.Ltr
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("dashboard-my-share-amount")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Action: Record Payment
+                    item {
+                        WarmOutlinedButton(
+                            text = stringResource(R.string.ui_dash_record_payment),
+                            leadingIcon = UniSplitIcons.Check,
+                            onClick = onOpenRecordPayment,
+                            modifier = Modifier.fillMaxWidth().then(
+                                if (ext.isDark) Modifier.height(38.dp) else Modifier
+                            )
+                        )
+                    }
+
+                    // Pending Payments Banner (always clickable)
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .warmSpringClickable(onClick = onOpenPayments),
+                            shape = RoundedCornerShape(18.dp),
+                            color = ext.warningBg
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ext.warning),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = summary.pendingPaymentsCount.toString(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.ui_dash_pending_payments),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ext.warning
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ui_dash_pending_desc),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.warning.copy(alpha = 0.85f)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = UniSplitIcons.ArrowRight,
+                                    contentDescription = null,
+                                    tint = ext.warning,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Recent Activity
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = stringResource(R.string.ui_dash_net_balance),
+                                    text = stringResource(R.string.ui_dash_recent_activity),
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = when (isNetPositive) {
-                                        true -> ext.successBg
-                                        false -> ext.errorBg
-                                        null -> MaterialTheme.colorScheme.surfaceVariant
-                                    }
+                                Text(
+                                    text = stringResource(R.string.ui_dash_see_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .warmSpringClickable(onClick = onOpenAllExpenses)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            if (recentExpenses.isEmpty()) {
+                                WarmCardContainer(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = ext.surfaceFlat,
+                                    shape = RoundedCornerShape(18.dp)
                                 ) {
                                     Text(
-                                        text = stringResource(
-                                            when (isNetPositive) {
-                                                true -> R.string.ui_dash_badge_creditor
-                                                false -> R.string.ui_dash_badge_debtor
-                                                null -> R.string.ui_dash_badge_unknown
-                                            }
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = when (isNetPositive) {
-                                            true -> ext.success
-                                            false -> MaterialTheme.colorScheme.error
-                                            null -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(
-                                            horizontal = 10.dp,
-                                            vertical = 3.dp
-                                        )
+                                        text = stringResource(R.string.ui_dash_no_recent_expenses),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
                                     )
                                 }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            WarmAnimatedMinorAmountText(
-                                amountMinor = summary.netBalanceMinor,
-                                formatter = FidelityMoneyFormatter::formatSignedTry,
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 30.sp,
-                                    lineHeight = 36.sp,
-                                    textDirection = TextDirection.Ltr
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("dashboard-net-balance-amount")
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                BalanceMiniCard(
-                                    label = stringResource(R.string.ui_dash_total_debt),
-                                    amountMinor = summary.totalDebtMinor,
-                                    amountTestTag = "dashboard-total-debt-amount",
-                                    arrow = "↗",
-                                    backgroundColor = ext.errorBg,
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                    onClick = onOpenDebtsOwe,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                BalanceMiniCard(
-                                    label = stringResource(R.string.ui_dash_total_receivable),
-                                    amountMinor = summary.totalReceivableMinor,
-                                    amountTestTag = "dashboard-total-receivable-amount",
-                                    arrow = "↙",
-                                    backgroundColor = ext.successBg,
-                                    contentColor = ext.success,
-                                    onClick = onOpenDebtsOwed,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Monthly House Total & My Share
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        WarmCardContainer(
-                            modifier = Modifier.weight(1f),
-                            color = ext.surfaceFlat,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = stringResource(R.string.ui_dash_monthly_house_total),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                WarmAnimatedMinorAmountText(
-                                    amountMinor = summary.monthlyHouseTotalMinor,
-                                    formatter = FidelityMoneyFormatter::formatTry,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        textDirection = TextDirection.Ltr
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.testTag("dashboard-monthly-total-amount")
-                                )
-                            }
-                        }
-                        WarmCardContainer(
-                            modifier = Modifier.weight(1f),
-                            color = ext.surfaceFlat,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = stringResource(R.string.ui_dash_my_share),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                WarmAnimatedMinorAmountText(
-                                    amountMinor = summary.myShareMinor,
-                                    formatter = FidelityMoneyFormatter::formatTry,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        textDirection = TextDirection.Ltr
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.testTag("dashboard-my-share-amount")
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Quick Action: Record Payment
-                item {
-                    WarmOutlinedButton(
-                        text = stringResource(R.string.ui_dash_record_payment),
-                        leadingIcon = UniSplitIcons.Check,
-                        onClick = onOpenRecordPayment,
-                        modifier = Modifier.fillMaxWidth().then(
-                            if (ext.isDark) Modifier.height(38.dp) else Modifier
-                        )
-                    )
-                }
-
-                // Pending Payments Banner (always clickable so payment history is reachable even at 0)
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .warmSpringClickable(onClick = onOpenPayments),
-                        shape = RoundedCornerShape(18.dp),
-                        color = ext.warningBg
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ext.warning),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = summary.pendingPaymentsCount.toString(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.ui_dash_pending_payments),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = ext.warning
-                                )
-                                Text(
-                                    text = stringResource(R.string.ui_dash_pending_desc),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.warning.copy(alpha = 0.85f)
-                                )
-                            }
-                            Icon(
-                                imageVector = UniSplitIcons.ArrowRight,
-                                contentDescription = null,
-                                tint = ext.warning,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Recent Activity
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.ui_dash_recent_activity),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = stringResource(R.string.ui_dash_see_all),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .warmSpringClickable(onClick = onOpenAllExpenses)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        if (recentExpenses.isEmpty()) {
-                            WarmCardContainer(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = ext.surfaceFlat,
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.ui_dash_no_recent_expenses),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
-                        } else {
-                            WarmCardContainer(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = ext.surfaceFlat,
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Column {
-                                    recentExpenses.take(3).forEachIndexed { index, expense ->
-                                        RecentExpenseRow(
-                                            expense = expense,
-                                            onClick = { onOpenExpenseDetail(expense.expenseId) }
-                                        )
-                                        if (index != recentExpenses.take(3).lastIndex) {
-                                            HorizontalDivider(
-                                                color = MaterialTheme.colorScheme.outline
+                            } else {
+                                WarmCardContainer(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = ext.surfaceFlat,
+                                    shape = RoundedCornerShape(18.dp)
+                                ) {
+                                    Column {
+                                        recentExpenses.take(3).forEachIndexed { index, expense ->
+                                            RecentExpenseRow(
+                                                expense = expense,
+                                                onClick = { onOpenExpenseDetail(expense.expenseId) }
                                             )
+                                            if (index != recentExpenses.take(3).lastIndex) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outline
+                                                )
+                                            }
                                         }
                                     }
                                 }

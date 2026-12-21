@@ -207,7 +207,8 @@ data class DashboardActions(
     val onLoadExpenseRevisions: (String) -> Unit = {},
     val onCopyInvitation: (String) -> Unit = {},
     val onShareInvitation: (String) -> Unit = {},
-    val onLocaleChanged: (String) -> Unit = {}
+    val onLocaleChanged: (String) -> Unit = {},
+    val onPullToRefresh: () -> Unit = {}
 )
 
 private val bottomRoutes = setOf(
