@@ -151,7 +151,8 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
             "expenses",
             "expense_revisions",
             "settlements",
-            "settlement_reversals"
+            "settlement_reversals",
+            "notifications"
         )
         val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }

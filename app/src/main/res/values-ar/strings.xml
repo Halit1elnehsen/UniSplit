@@ -142,4 +142,25 @@
     <string name="dashboard_signout">تسجيل الخروج</string>
     <string name="dashboard_balance_unavailable">الرصيد غير متاح.</string>
     <string name="household_name">اسم المنزل</string>
+    <string name="notif_channel_household_name">إشعارات المنزل</string>
+    <string name="notif_channel_household_desc">إشعارات للمصروفات الجديدة والأعضاء الجدد وطلبات الدفع.</string>
+    <string name="notif_title_expense_created">تمت إضافة مصروف جديد</string>
+    <string name="notif_body_expense_created_detail">أضاف %1$s مصروف %2$s بمبلغ %3$s.</string>
+    <string name="notif_body_expense_created_generic">تم تسجيل مصروف مشترك جديد في منزلك.</string>
+    <string name="notif_title_member_joined">انضم عضو جديد</string>
+    <string name="notif_body_member_joined_detail">انضم %1$s إلى منزلك المشترك.</string>
+    <string name="notif_body_member_joined_generic">انضم عضو جديد إلى منزلك المشترك.</string>
+    <string name="notif_title_settlement_requested">طلب دفع جديد</string>
+    <string name="notif_body_settlement_requested_detail">طلب %1$s تأكيد دفعة بمبلغ %2$s.</string>
+    <string name="notif_body_settlement_requested_generic">لديك طلب دفع جديد بانتظار التأكيد.</string>
+    <string name="notif_title_settlement_confirmed">تم تأكيد الدفع</string>
+    <string name="notif_body_settlement_confirmed_detail">أكد %1$s دفعتك بمبلغ %2$s.</string>
+    <string name="notif_body_settlement_confirmed_generic">تم تأكيد طلب الدفع الخاص بك.</string>
+    <string name="notif_title_settlement_rejected">تم رفض الدفع</string>
+    <string name="notif_body_settlement_rejected_detail">رفض %1$s طلب الدفع الخاص بك بمبلغ %2$s.</string>
+    <string name="notif_body_settlement_rejected_generic">تم رفض طلب الدفع الخاص بك.</string>
+    <string name="notif_title_settlement_cancelled">تم إلغاء طلب الدفع</string>
+    <string name="notif_body_settlement_cancelled_generic">تم إلغاء طلب دفع معلق.</string>
+    <string name="notif_title_generic">إشعار المنزل</string>
+    <string name="notif_body_generic">يوجد تحديث جديد في منزلك المشترك.</string>
 </resources>
