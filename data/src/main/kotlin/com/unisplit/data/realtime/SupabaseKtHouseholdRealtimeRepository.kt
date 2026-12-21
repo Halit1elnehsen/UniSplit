@@ -89,8 +89,7 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
         while (isActive) {
             try {
                 channel.subscribe(blockUntilSubscribed = true)
-                if (attempt > 0) {
-                    tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED)
+                if (tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED)) {
                     trySend(HouseholdRealtimeEvent.RECONNECTED)
                 }
                 return
@@ -105,41 +104,31 @@ class SupabaseKtHouseholdRealtimeRepository(private val client: SupabaseClient) 
     }
 
     internal class ReconnectTracker {
-        private var wasSubscribed = false
-        private var sawDisconnect = false
+        private var needsSyncOnSubscribed = true
 
         fun onChannelStatus(status: RealtimeChannel.Status): Boolean = when (status) {
             RealtimeChannel.Status.SUBSCRIBED -> {
-                val reconnected = sawDisconnect
-                wasSubscribed = true
-                sawDisconnect = false
-                reconnected
+                val shouldSync = needsSyncOnSubscribed
+                needsSyncOnSubscribed = false
+                shouldSync
             }
-            RealtimeChannel.Status.UNSUBSCRIBED -> {
-                if (wasSubscribed) sawDisconnect = true
+            RealtimeChannel.Status.UNSUBSCRIBED,
+            RealtimeChannel.Status.UNSUBSCRIBING -> {
+                needsSyncOnSubscribed = true
                 false
             }
             else -> false
         }
 
-        fun onSocketStatus(status: Realtime.Status): Boolean = when (status) {
-            Realtime.Status.DISCONNECTED -> {
-                if (wasSubscribed) sawDisconnect = true
-                false
+        fun onSocketStatus(status: Realtime.Status): Boolean {
+            if (status == Realtime.Status.DISCONNECTED) {
+                needsSyncOnSubscribed = true
             }
-            Realtime.Status.CONNECTED -> {
-                val reconnected = sawDisconnect
-                if (reconnected) {
-                    wasSubscribed = true
-                    sawDisconnect = false
-                }
-                reconnected
-            }
-            else -> false
+            return false
         }
 
         fun markDisconnected() {
-            sawDisconnect = true
+            needsSyncOnSubscribed = true
         }
     }
 

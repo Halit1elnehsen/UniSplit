@@ -10,21 +10,42 @@ import org.junit.Test
 class SupabaseKtHouseholdRealtimeRepositoryTest {
 
     @Test
-    fun `initial subscribe failure followed by subscribed triggers reconnect resync`() {
+    fun `initial connect ignores WebSocket CONNECTED alone and syncs once on SUBSCRIBED`() {
         val tracker = SupabaseKtHouseholdRealtimeRepository.ReconnectTracker()
-        tracker.markDisconnected()
 
+        assertFalse(tracker.onSocketStatus(Realtime.Status.CONNECTED))
         assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
         assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
     }
 
     @Test
-    fun `steady subscribe then disconnect and reconnect triggers resync once`() {
+    fun `initial subscribe failure waits for channel SUBSCRIBED rather than socket CONNECTED`() {
         val tracker = SupabaseKtHouseholdRealtimeRepository.ReconnectTracker()
-        assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
-        assertFalse(tracker.onSocketStatus(Realtime.Status.DISCONNECTED))
-        assertTrue(tracker.onSocketStatus(Realtime.Status.CONNECTED))
+        tracker.markDisconnected()
+
         assertFalse(tracker.onSocketStatus(Realtime.Status.CONNECTED))
+        assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+        assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+    }
+
+    @Test
+    fun `reconnect after disconnect ignores socket CONNECTED alone and syncs once on SUBSCRIBED`() {
+        val tracker = SupabaseKtHouseholdRealtimeRepository.ReconnectTracker()
+        assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+
+        assertFalse(tracker.onSocketStatus(Realtime.Status.DISCONNECTED))
+        assertFalse(tracker.onSocketStatus(Realtime.Status.CONNECTED))
+        assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+        assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+    }
+
+    @Test
+    fun `channel unsubscribed followed by resubscribed triggers sync once`() {
+        val tracker = SupabaseKtHouseholdRealtimeRepository.ReconnectTracker()
+        assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+        assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.UNSUBSCRIBED))
+        assertTrue(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
+        assertFalse(tracker.onChannelStatus(RealtimeChannel.Status.SUBSCRIBED))
     }
 
     @Test

@@ -298,6 +298,68 @@ class DashboardViewModelRealtimeTest {
             advanceUntilIdle()
         }
 
+    @Test
+    fun `manual pullToRefresh during automatic sync keeps indicator and reports failure`() =
+        runTest(dispatcher) {
+            val hub = FakeRealtimeHub()
+            val house = sampleHouse1Snapshot()
+            val autoSyncGate = CompletableDeferred<Unit>()
+            val manualSyncGate = CompletableDeferred<Unit>()
+            var callCount = 0
+            val session = createSession(
+                hub = hub,
+                householdProvider = { HouseholdResult.Success(house) },
+                balanceProvider = { BalanceResult.Success(sampleHouse1Balance()) },
+                expensesProvider = { ExpenseResult.Success(listOf(sampleExpense())) },
+                settlementsProvider = { SettlementResult.Success(emptyList()) }
+            )
+            coEvery { session.householdRepo.getMyHousehold() } coAnswers {
+                callCount += 1
+                when (callCount) {
+                    2 -> {
+                        autoSyncGate.await()
+                        HouseholdResult.Success(house)
+                    }
+                    3 -> {
+                        manualSyncGate.await()
+                        HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
+                    }
+                    else -> HouseholdResult.Success(house)
+                }
+            }
+
+            session.viewModel.start("user-b", "b@example.invalid")
+            advanceUntilIdle()
+            assertEquals(1, callCount)
+
+            // Trigger automatic background sync #2 and pause it mid-flight.
+            hub.emit("house-1", HouseholdRealtimeEvent.RECONNECTED)
+            advanceTimeBy(10L)
+            assertEquals(2, callCount)
+            assertFalse(session.viewModel.state.value.isRefreshing)
+
+            // User pulls to refresh while automatic sync #2 is still active.
+            session.viewModel.pullToRefresh()
+            assertTrue(session.viewModel.state.value.isRefreshing)
+
+            // Automatic sync #2 finishes -> indicator stays true while queued manual sync #3 runs.
+            autoSyncGate.complete(Unit)
+            advanceTimeBy(10L)
+            assertEquals(3, callCount)
+            assertTrue(session.viewModel.state.value.isRefreshing)
+
+            // Manual sync #3 fails -> existing data preserved, indicator cleared, error toast shown.
+            manualSyncGate.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(session.viewModel.state.value.isRefreshing)
+            assertEquals(house, session.viewModel.state.value.household)
+            assertEquals(1, session.viewModel.state.value.expenses.size)
+            assertEquals(DashboardLoadError.NETWORK, session.viewModel.state.value.actionError)
+            assertEquals(DashboardFeedback.REFRESH_FAILED, session.viewModel.state.value.feedback)
+            session.viewModel.clear()
+            advanceUntilIdle()
+        }
+
     private data class TestSession(
         val viewModel: DashboardViewModel,
         val householdRepo: HouseholdRepository

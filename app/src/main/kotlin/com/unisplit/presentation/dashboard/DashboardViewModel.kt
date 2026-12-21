@@ -137,6 +137,7 @@ class DashboardViewModel @Inject constructor(
     private var realtimeDebounceJob: Job? = null
     private var activeSyncJob: Job? = null
     private var pendingResync = false
+    private var pendingPullRefresh = false
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
@@ -144,6 +145,7 @@ class DashboardViewModel @Inject constructor(
         activeSyncJob?.cancel()
         activeSyncJob = null
         pendingResync = false
+        pendingPullRefresh = false
         boundUserId = userId
         selectedLocale = systemLocale()
         operationKeys.clear()
@@ -156,6 +158,7 @@ class DashboardViewModel @Inject constructor(
         activeSyncJob?.cancel()
         activeSyncJob = null
         pendingResync = false
+        pendingPullRefresh = false
         boundUserId = null
         operationKeys.clear()
         mutableState.value = DashboardUiState()
@@ -187,6 +190,12 @@ class DashboardViewModel @Inject constructor(
     private fun launchSync(showInitialLoading: Boolean, showPullRefresh: Boolean) {
         if (activeSyncJob?.isActive == true) {
             pendingResync = true
+            if (showPullRefresh) {
+                pendingPullRefresh = true
+                mutableState.update {
+                    it.copy(isRefreshing = true, actionError = null, feedback = null)
+                }
+            }
             return
         }
         activeSyncJob = viewModelScope.launch {
@@ -205,13 +214,20 @@ class DashboardViewModel @Inject constructor(
                         preserveExistingOnFailure = !nextInitial,
                         notifyFailure = nextPull
                     )
-                    mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
-                    if (!pendingResync || mutableState.value.userId.isBlank()) break
+                    if (!pendingResync || mutableState.value.userId.isBlank()) {
+                        mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
+                        break
+                    }
                     pendingResync = false
                     nextInitial = false
-                    nextPull = false
+                    nextPull = pendingPullRefresh
+                    pendingPullRefresh = false
+                    if (!nextPull) {
+                        mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
+                    }
                 }
             } finally {
+                pendingPullRefresh = false
                 mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
         }
@@ -240,7 +256,7 @@ class DashboardViewModel @Inject constructor(
                     mutableState.update { old ->
                         old.copy(
                             isLoading = false,
-                            isRefreshing = false,
+                            isRefreshing = pendingPullRefresh,
                             error = if (preserveExistingOnFailure && old.household != null) {
                                 old.error
                             } else {
@@ -377,7 +393,7 @@ class DashboardViewModel @Inject constructor(
             )
             old.copy(
                 isLoading = false,
-                isRefreshing = false,
+                isRefreshing = pendingPullRefresh,
                 balance = resolveOrPreserve(
                     (balance as? BalanceResult.Success)?.value,
                     old.balance,
