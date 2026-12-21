@@ -86,7 +86,7 @@ class NotificationsRegressionTest {
             composeRule.onNodeWithText("Ödeme talebi geldi").performClick()
             composeRule.waitForIdle()
             assertEquals(listOf("n-set"), markedIds)
-            composeRule.onNodeWithText("Ödemeler").assertIsDisplayed()
+            composeRule.onNodeWithText("Ödeme Yönetimi").assertIsDisplayed()
         } finally {
             Locale.setDefault(originalLocale)
         }
