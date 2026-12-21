@@ -312,7 +312,7 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("Bildirimler").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Henüz bildirim yok").assertIsDisplayed()
+            composeRule.onNodeWithText("Henüz Bildirim Yok").assertIsDisplayed()
             saveReferencePng("ref425-18-notifications-$theme.png")
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
