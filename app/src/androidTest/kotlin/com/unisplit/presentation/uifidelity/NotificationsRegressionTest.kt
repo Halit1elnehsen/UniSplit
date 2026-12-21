@@ -78,7 +78,7 @@ class NotificationsRegressionTest {
             composeRule.onNodeWithText("Ödeme talebi geldi").assertIsDisplayed()
 
             // Click mark all read
-            composeRule.onNodeWithText("Tümünü okundu işaretle").performClick()
+            composeRule.onNodeWithText("Tümünü Okundu İşaretle").performClick()
             composeRule.waitForIdle()
             assertTrue(markAllCalled)
 
