@@ -137,7 +137,8 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                onLocaleChanged = dashboardViewModel::setLocale
+                onLocaleChanged = dashboardViewModel::setLocale,
+                onPullToRefresh = dashboardViewModel::pullToRefresh
             )
             Box(Modifier.fillMaxSize()) {
                 when (authState.authState) {

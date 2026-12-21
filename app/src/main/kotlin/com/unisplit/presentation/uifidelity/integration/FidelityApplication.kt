@@ -146,6 +146,9 @@ fun FidelityApplication(
                 R.string.feedback_payment_cancelled to FidelityToastType.INFO
             DashboardFeedback.ACTION_FAILED ->
                 R.string.dashboard_error_general to FidelityToastType.ERROR
+            DashboardFeedback.REFRESH_FAILED ->
+                (state.actionError?.messageResource() ?: R.string.dashboard_error_general) to
+                    FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     }
@@ -281,7 +284,9 @@ fun FidelityApplication(
                                 navigate(FidelityRoute.EXPENSE_DETAIL)
                             },
                             onOpenAddExpense = { navigate(FidelityRoute.EXPENSE_FORM) },
-                            onNavigateTab = ::navigateTab
+                            onNavigateTab = ::navigateTab,
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = actions.onPullToRefresh
                         )
                         FidelityRoute.EXPENSES -> ExpensesListFidelityScreen(
                             periodLabel = state.periodBalance?.period?.let {
@@ -297,7 +302,9 @@ fun FidelityApplication(
                                 navigate(FidelityRoute.EXPENSE_DETAIL)
                             },
                             onOpenAddExpense = { navigate(FidelityRoute.EXPENSE_FORM) },
-                            onNavigateTab = ::navigateTab
+                            onNavigateTab = ::navigateTab,
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = actions.onPullToRefresh
                         )
                         FidelityRoute.EXPENSE_FORM -> ExpenseFormFidelityScreen(
                             form = ExpenseFormUiState(
@@ -339,7 +346,9 @@ fun FidelityApplication(
                                 selectedDebtId = it
                                 navigate(FidelityRoute.DEBT_DETAIL)
                             },
-                            onNavigateTab = ::navigateTab
+                            onNavigateTab = ::navigateTab,
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = actions.onPullToRefresh
                         )
                         FidelityRoute.DEBT_DETAIL -> currentDebt?.let {
                             DebtDetailFidelityScreen(
@@ -364,7 +373,9 @@ fun FidelityApplication(
                             onConfirmSettlement = actions.onConfirmPayment,
                             onRejectSettlement = actions.onRejectPayment,
                             onCancelSettlement = actions.onCancelPayment,
-                            onOpenCorrection = { navigate(FidelityRoute.PAYMENT_CORRECTION) }
+                            onOpenCorrection = { navigate(FidelityRoute.PAYMENT_CORRECTION) },
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = actions.onPullToRefresh
                         )
                         FidelityRoute.PAYMENT_FORM -> PaymentFormFidelityScreen(
                             creditors = debts.filter { it.iOwe && it.payableMinor > 0L },

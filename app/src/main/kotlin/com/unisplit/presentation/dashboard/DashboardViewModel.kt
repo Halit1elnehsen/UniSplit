@@ -25,6 +25,8 @@ import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.household.InvitationToken
 import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.realtime.HouseholdRealtimeEvent
+import com.unisplit.domain.realtime.HouseholdRealtimeRepository
 import com.unisplit.domain.settlement.RequestSettlementParams
 import com.unisplit.domain.settlement.SettlementError
 import com.unisplit.domain.settlement.SettlementRecord
@@ -33,10 +35,13 @@ import com.unisplit.domain.settlement.SettlementResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -65,7 +70,8 @@ enum class DashboardFeedback {
     PAYMENT_CONFIRMED,
     PAYMENT_REJECTED,
     PAYMENT_CANCELLED,
-    ACTION_FAILED
+    ACTION_FAILED,
+    REFRESH_FAILED
 }
 
 data class DashboardUiState(
@@ -73,6 +79,7 @@ data class DashboardUiState(
     val userEmail: String = "",
     val route: DashboardRoute = DashboardRoute.HOME,
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isSubmitting: Boolean = false,
     val household: HouseholdSnapshot? = null,
     val balance: HouseholdBalance? = null,
@@ -110,22 +117,35 @@ enum class DashboardLoadError {
 }
 
 @HiltViewModel
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class DashboardViewModel @Inject constructor(
     private val householdRepository: HouseholdRepository,
     private val balanceRepository: HouseholdBalanceRepository,
     private val expenseRepository: ExpenseRepository,
     private val settlementRepository: SettlementRepository,
-    private val invitationTokenGenerator: InvitationTokenGenerator
+    private val invitationTokenGenerator: InvitationTokenGenerator,
+    private val realtimeRepository: HouseholdRealtimeRepository =
+        HouseholdRealtimeRepository { emptyFlow() }
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
     private val operationKeys = mutableMapOf<String, String>()
     private var boundUserId: String? = null
     private var selectedLocale: String = java.util.Locale.getDefault().language
+    private var subscribedHouseholdId: String? = null
+    private var realtimeJob: Job? = null
+    private var realtimeDebounceJob: Job? = null
+    private var activeSyncJob: Job? = null
+    private var pendingResync = false
+    private var pendingPullRefresh = false
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
+        stopRealtimeSubscription()
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        pendingResync = false
+        pendingPullRefresh = false
         boundUserId = userId
         selectedLocale = systemLocale()
         operationKeys.clear()
@@ -134,55 +154,180 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun clear() {
+        stopRealtimeSubscription()
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        pendingResync = false
+        pendingPullRefresh = false
         boundUserId = null
         operationKeys.clear()
         mutableState.value = DashboardUiState()
     }
 
+    override fun onCleared() {
+        stopRealtimeSubscription()
+        activeSyncJob?.cancel()
+        super.onCleared()
+    }
+
     fun refresh() {
-        if (mutableState.value.userId.isBlank() || mutableState.value.isLoading) return
-        viewModelScope.launch {
-            mutableState.update { it.copy(isLoading = true, error = null) }
-            when (val home = householdRepository.getMyHousehold()) {
-                is HouseholdResult.Failure -> {
-                    if (home.error == HouseholdError.NotFound) {
+        val current = mutableState.value
+        if (current.userId.isBlank()) return
+        if (current.household == null) {
+            if (current.isLoading) return
+            launchSync(showInitialLoading = true, showPullRefresh = false)
+        } else {
+            launchSync(showInitialLoading = false, showPullRefresh = false)
+        }
+    }
+
+    fun pullToRefresh() {
+        val current = mutableState.value
+        if (current.userId.isBlank() || current.isLoading || current.isRefreshing) return
+        launchSync(showInitialLoading = false, showPullRefresh = true)
+    }
+
+    private fun launchSync(showInitialLoading: Boolean, showPullRefresh: Boolean) {
+        if (activeSyncJob?.isActive == true) {
+            pendingResync = true
+            if (showPullRefresh) {
+                pendingPullRefresh = true
+                mutableState.update {
+                    it.copy(isRefreshing = true, actionError = null, feedback = null)
+                }
+            }
+            return
+        }
+        activeSyncJob = viewModelScope.launch {
+            var nextInitial = showInitialLoading
+            var nextPull = showPullRefresh
+            try {
+                while (true) {
+                    if (nextInitial) {
+                        mutableState.update { it.copy(isLoading = true, error = null) }
+                    } else if (nextPull) {
                         mutableState.update {
-                            it.copy(
-                                isLoading = false,
-                                household = null,
-                                balance = null,
-                                expenses = emptyList(),
-                                categories = emptyList(),
-                                settlements = emptyList(),
-                                error = null
-                            )
-                        }
-                    } else {
-                        mutableState.update {
-                            it.copy(isLoading = false, error = home.error.toLoadError())
+                            it.copy(isRefreshing = true, actionError = null, feedback = null)
                         }
                     }
+                    syncOnce(
+                        preserveExistingOnFailure = !nextInitial,
+                        notifyFailure = nextPull
+                    )
+                    if (!pendingResync || mutableState.value.userId.isBlank()) {
+                        mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
+                        break
+                    }
+                    pendingResync = false
+                    nextInitial = false
+                    nextPull = pendingPullRefresh
+                    pendingPullRefresh = false
+                    if (!nextPull) {
+                        mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
+                    }
                 }
-                is HouseholdResult.Success -> loadHouseholdData(home.value)
+            } finally {
+                pendingPullRefresh = false
+                mutableState.update { it.copy(isLoading = false, isRefreshing = false) }
             }
         }
     }
 
-    private suspend fun loadHouseholdData(household: HouseholdSnapshot) {
-        mutableState.update {
-            it.copy(
-                household = household,
-                error = null,
-                expensePayerMemberId = household.currentMemberId,
-                expenseParticipantIds = household.members.map { member -> member.memberId }.toSet()
-            )
+    private suspend fun syncOnce(preserveExistingOnFailure: Boolean, notifyFailure: Boolean) {
+        when (val home = householdRepository.getMyHousehold()) {
+            is HouseholdResult.Failure -> {
+                if (home.error == HouseholdError.NotFound) {
+                    stopRealtimeSubscription()
+                    mutableState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            household = null,
+                            balance = null,
+                            periodBalance = null,
+                            expenses = emptyList(),
+                            categories = emptyList(),
+                            settlements = emptyList(),
+                            error = null
+                        )
+                    }
+                } else {
+                    val loadError = home.error.toLoadError()
+                    mutableState.update { old ->
+                        old.copy(
+                            isLoading = false,
+                            isRefreshing = pendingPullRefresh,
+                            error = if (preserveExistingOnFailure && old.household != null) {
+                                old.error
+                            } else {
+                                loadError
+                            },
+                            actionError = if (notifyFailure) loadError else old.actionError,
+                            feedback = if (notifyFailure) {
+                                DashboardFeedback.REFRESH_FAILED
+                            } else {
+                                old.feedback
+                            }
+                        )
+                    }
+                }
+            }
+            is HouseholdResult.Success -> {
+                ensureRealtimeSubscription(home.value.householdId)
+                loadHouseholdData(home.value, preserveExistingOnFailure, notifyFailure)
+            }
         }
+    }
+
+    private fun ensureRealtimeSubscription(householdId: String) {
+        if (subscribedHouseholdId == householdId && realtimeJob?.isActive == true) return
+        stopRealtimeSubscription()
+        subscribedHouseholdId = householdId
+        realtimeJob = viewModelScope.launch {
+            realtimeRepository.observeHousehold(householdId).collect { event ->
+                if (subscribedHouseholdId != householdId) return@collect
+                when (event) {
+                    HouseholdRealtimeEvent.DATA_CHANGED -> {
+                        realtimeDebounceJob?.cancel()
+                        realtimeDebounceJob = viewModelScope.launch {
+                            delay(REALTIME_DEBOUNCE_MS)
+                            if (subscribedHouseholdId == householdId &&
+                                mutableState.value.userId.isNotBlank()
+                            ) {
+                                launchSync(showInitialLoading = false, showPullRefresh = false)
+                            }
+                        }
+                    }
+                    HouseholdRealtimeEvent.RECONNECTED -> {
+                        realtimeDebounceJob?.cancel()
+                        if (mutableState.value.userId.isNotBlank()) {
+                            launchSync(showInitialLoading = false, showPullRefresh = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopRealtimeSubscription() {
+        subscribedHouseholdId = null
+        realtimeDebounceJob?.cancel()
+        realtimeDebounceJob = null
+        realtimeJob?.cancel()
+        realtimeJob = null
+    }
+
+    private suspend fun loadHouseholdData(
+        household: HouseholdSnapshot,
+        preserveExistingOnFailure: Boolean,
+        notifyFailure: Boolean
+    ) {
+        applyHouseholdSnapshot(household)
         val balanceTask = viewModelScope.async {
             balanceRepository.getBalances(household.householdId)
         }
-        val currentPeriod = currentPeriod()
         val periodBalanceTask = viewModelScope.async {
-            balanceRepository.getPeriodBalances(household.householdId, currentPeriod)
+            balanceRepository.getPeriodBalances(household.householdId, currentPeriod())
         }
         val expensesTask = viewModelScope.async {
             expenseRepository.listHouseholdExpenses(household.householdId)
@@ -193,31 +338,117 @@ class DashboardViewModel @Inject constructor(
         val settlementsTask = viewModelScope.async {
             settlementRepository.listHouseholdSettlements(household.householdId)
         }
-        val balance = balanceTask.await()
-        val periodBalance = periodBalanceTask.await()
-        val expenses = expensesTask.await()
-        val categories = categoriesTask.await()
-        val settlements = settlementsTask.await()
-        val failed = balance !is BalanceResult.Success ||
-            expenses !is ExpenseResult.Success ||
-            categories !is ExpenseResult.Success ||
-            settlements !is SettlementResult.Success
+        applyLoadedResources(
+            balance = balanceTask.await(),
+            periodBalance = periodBalanceTask.await(),
+            expenses = expensesTask.await(),
+            categories = categoriesTask.await(),
+            settlements = settlementsTask.await(),
+            preserveExistingOnFailure = preserveExistingOnFailure,
+            notifyFailure = notifyFailure
+        )
+    }
+
+    private fun applyHouseholdSnapshot(household: HouseholdSnapshot) {
+        val activeMemberIds = household.members.map { member -> member.memberId }.toSet()
         mutableState.update { old ->
-            val loadedCategories = (categories as? ExpenseResult.Success)?.value.orEmpty()
+            val sameHousehold = old.household?.householdId == household.householdId
+            val nextPayer = if (sameHousehold && old.expensePayerMemberId in activeMemberIds) {
+                old.expensePayerMemberId
+            } else {
+                household.currentMemberId
+            }
+            val nextParticipants = if (sameHousehold && old.expenseParticipantIds.isNotEmpty()) {
+                old.expenseParticipantIds.intersect(activeMemberIds).ifEmpty { activeMemberIds }
+            } else {
+                activeMemberIds
+            }
+            old.copy(
+                household = household,
+                error = null,
+                expensePayerMemberId = nextPayer,
+                expenseParticipantIds = nextParticipants
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun applyLoadedResources(
+        balance: BalanceResult<HouseholdBalance>,
+        periodBalance: BalanceResult<HouseholdPeriodBalance>,
+        expenses: ExpenseResult<List<ExpenseSummary>>,
+        categories: ExpenseResult<List<ExpenseCategory>>,
+        settlements: SettlementResult<List<SettlementRecord>>,
+        preserveExistingOnFailure: Boolean,
+        notifyFailure: Boolean
+    ) {
+        val failureError = firstResourceLoadError(balance, expenses, categories, settlements)
+        val failed = failureError != null
+        mutableState.update { old ->
+            val loadedCategories = resolveOrPreserve(
+                (categories as? ExpenseResult.Success)?.value,
+                old.categories,
+                emptyList(),
+                preserveExistingOnFailure
+            )
             old.copy(
                 isLoading = false,
-                balance = (balance as? BalanceResult.Success)?.value,
-                periodBalance = (periodBalance as? BalanceResult.Success)?.value,
-                expenses = (expenses as? ExpenseResult.Success)?.value.orEmpty(),
+                isRefreshing = pendingPullRefresh,
+                balance = resolveOrPreserve(
+                    (balance as? BalanceResult.Success)?.value,
+                    old.balance,
+                    null,
+                    preserveExistingOnFailure
+                ),
+                periodBalance = resolveOrPreserve(
+                    (periodBalance as? BalanceResult.Success)?.value,
+                    old.periodBalance,
+                    null,
+                    preserveExistingOnFailure
+                ),
+                expenses = resolveOrPreserve(
+                    (expenses as? ExpenseResult.Success)?.value,
+                    old.expenses,
+                    emptyList(),
+                    preserveExistingOnFailure
+                ),
                 categories = loadedCategories,
                 expenseCategoryId = old.expenseCategoryId.ifBlank {
                     loadedCategories.firstOrNull()?.id.orEmpty()
                 },
-                settlements = (settlements as? SettlementResult.Success)?.value.orEmpty(),
-                error = if (failed) DashboardLoadError.GENERAL else null
+                settlements = resolveOrPreserve(
+                    (settlements as? SettlementResult.Success)?.value,
+                    old.settlements,
+                    emptyList(),
+                    preserveExistingOnFailure
+                ),
+                error = if (failed && !preserveExistingOnFailure) {
+                    failureError
+                } else {
+                    null
+                },
+                actionError = if (failed && notifyFailure) failureError else old.actionError,
+                feedback = if (failed && notifyFailure) {
+                    DashboardFeedback.REFRESH_FAILED
+                } else {
+                    old.feedback
+                }
             )
         }
     }
+
+    private fun firstResourceLoadError(
+        balance: BalanceResult<HouseholdBalance>,
+        expenses: ExpenseResult<List<ExpenseSummary>>,
+        categories: ExpenseResult<List<ExpenseCategory>>,
+        settlements: SettlementResult<List<SettlementRecord>>
+    ): DashboardLoadError? = (balance as? BalanceResult.Failure)?.error?.toLoadError()
+        ?: (expenses as? ExpenseResult.Failure)?.error?.toLoadError()
+        ?: (categories as? ExpenseResult.Failure)?.error?.toLoadError()
+        ?: (settlements as? SettlementResult.Failure)?.error?.toLoadError()
+
+    private fun <T> resolveOrPreserve(loaded: T?, existing: T, fallback: T, preserve: Boolean): T =
+        loaded ?: if (preserve) existing else fallback
 
     fun navigate(route: DashboardRoute) {
         mutableState.update { it.copy(route = route, actionError = null, feedback = null) }
@@ -726,5 +957,6 @@ class DashboardViewModel @Inject constructor(
 
     private companion object {
         const val MAX_INVITATION_COLLISION_ATTEMPTS = 3
+        const val REALTIME_DEBOUNCE_MS = 250L
     }
 }

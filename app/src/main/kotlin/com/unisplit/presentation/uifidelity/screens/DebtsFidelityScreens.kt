@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,7 @@ import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
+import com.unisplit.presentation.uifidelity.components.WarmPullToRefreshBox
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityDebtPairUi
@@ -51,12 +54,15 @@ import com.unisplit.presentation.uifidelity.theme.LocalUniSplitColors
 import com.unisplit.presentation.uifidelity.theme.UniSplitAvatarColors
 
 @Composable
+@Suppress("LongParameterList")
 fun DebtsListFidelityScreen(
     showOweTab: Boolean,
     debts: List<FidelityDebtPairUi>,
     onToggleTab: (Boolean) -> Unit,
     onOpenDebtDetail: (String) -> Unit,
-    onNavigateTab: (FidelityRoute) -> Unit
+    onNavigateTab: (FidelityRoute) -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     val ext = LocalUniSplitColors.current
     val filtered = debts.filter { it.iOwe == showOweTab }
@@ -98,114 +104,125 @@ fun DebtsListFidelityScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        if (filtered.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(
-                    horizontal = 24.dp,
-                    vertical = if (ext.isDark) 64.dp else 24.dp
-                ),
-                contentAlignment = if (ext.isDark) Alignment.TopCenter else Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = UniSplitIcons.Leaf,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+        WarmPullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = 24.dp,
+                            vertical = if (ext.isDark) 64.dp else 24.dp
+                        ),
+                    contentAlignment = if (ext.isDark) Alignment.TopCenter else Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = UniSplitIcons.Leaf,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.ui_debts_empty_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.ui_debts_empty_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = stringResource(R.string.ui_debts_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.ui_debts_empty_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(filtered, key = { it.otherMemberId }) { debt ->
-                    val accent = if (debt.iOwe) MaterialTheme.colorScheme.error else ext.success
-                    WarmCardContainer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .warmSpringClickable { onOpenDebtDetail(debt.otherMemberId) },
-                        color = ext.surfaceFlat,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filtered, key = { it.otherMemberId }) { debt ->
+                        val accent = if (debt.iOwe) MaterialTheme.colorScheme.error else ext.success
+                        WarmCardContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .warmSpringClickable { onOpenDebtDetail(debt.otherMemberId) },
+                            color = ext.surfaceFlat,
+                            shape = RoundedCornerShape(18.dp)
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                WarmAvatarCircle(
-                                    initials = debt.otherName.toInitials(),
-                                    backgroundColor = UniSplitAvatarColors.forKey(
-                                        debt.otherMemberId
-                                    ),
-                                    size = 40.dp
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = debt.otherName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WarmAvatarCircle(
+                                        initials = debt.otherName.toInitials(),
+                                        backgroundColor = UniSplitAvatarColors.forKey(
+                                            debt.otherMemberId
+                                        ),
+                                        size = 40.dp
                                     )
-                                    if (debt.note.isNotBlank()) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = debt.note,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = debt.otherName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (debt.note.isNotBlank()) {
+                                            Text(
+                                                text = debt.note,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = FidelityMoneyFormatter.formatTry(debt.totalAmountMinor),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = accent
-                                )
-                                val statusRes = if (debt.iOwe) {
-                                    R.string.ui_debts_owe_label
-                                } else {
-                                    R.string.ui_debts_owed_label
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = FidelityMoneyFormatter.formatTry(
+                                            debt.totalAmountMinor
+                                        ),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accent
+                                    )
+                                    val statusRes = if (debt.iOwe) {
+                                        R.string.ui_debts_owe_label
+                                    } else {
+                                        R.string.ui_debts_owed_label
+                                    }
+                                    Text(
+                                        text = stringResource(statusRes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accent
+                                    )
                                 }
-                                Text(
-                                    text = stringResource(statusRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = accent
-                                )
                             }
                         }
                     }

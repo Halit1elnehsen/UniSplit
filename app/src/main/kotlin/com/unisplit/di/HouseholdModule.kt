@@ -4,8 +4,10 @@ import com.unisplit.data.auth.SupabaseServices
 import com.unisplit.data.household.RemoteHouseholdRepository
 import com.unisplit.data.household.SecureInvitationTokens
 import com.unisplit.data.household.UnconfiguredHouseholdRepository
+import com.unisplit.data.realtime.UnconfiguredHouseholdRealtimeRepository
 import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.InvitationTokenGenerator
+import com.unisplit.domain.realtime.HouseholdRealtimeRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -23,4 +25,11 @@ object HouseholdModule {
 
     @Provides
     fun provideInvitationTokens(): InvitationTokenGenerator = SecureInvitationTokens()
+
+    @Provides
+    @Singleton
+    fun provideHouseholdRealtimeRepository(
+        services: SupabaseServices
+    ): HouseholdRealtimeRepository =
+        services.realtimeRepository() ?: UnconfiguredHouseholdRealtimeRepository()
 }
