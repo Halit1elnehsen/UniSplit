@@ -296,7 +296,9 @@ class FidelityReferenceFlowScreenshotTest {
             composeRule.onNodeWithText("200,00 ₺").assertIsDisplayed()
             composeRule.onNodeWithText("120,00 ₺").assertIsDisplayed()
             saveReferencePng("ref425-15-payment-add-$theme.png")
-            // PaymentForm onBack returns directly to Debts (which has bottom navigation)
+            // PaymentForm onBack returns to Payments, then back once more to Dashboard
+            composeRule.onNodeWithContentDescription("Geri").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("Geri").performClick()
             composeRule.waitForIdle()
 

@@ -2,6 +2,7 @@
 
 package com.unisplit.presentation.branding
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -36,6 +37,7 @@ import com.unisplit.presentation.uifidelity.theme.PlusJakartaFontFamily
 
 @Composable
 internal fun BrandSplashOverlay(isDarkTheme: Boolean = false, onFinished: () -> Unit) {
+    BackHandler(enabled = true) {}
     val joinProgress = remember { Animatable(1f) }
     val opacity = remember { Animatable(1f) }
     val density = LocalDensity.current

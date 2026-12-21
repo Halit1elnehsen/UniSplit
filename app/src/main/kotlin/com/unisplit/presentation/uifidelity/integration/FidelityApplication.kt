@@ -10,6 +10,7 @@
 package com.unisplit.presentation.uifidelity.integration
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,7 +81,9 @@ fun FidelityApplication(
     onToggleTheme: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var route by rememberSaveable { mutableStateOf(FidelityRoute.DASHBOARD.name) }
+    var backStackNames by rememberSaveable {
+        mutableStateOf(listOf(FidelityRoute.DASHBOARD.name))
+    }
     var selectedCategory by rememberSaveable { mutableStateOf("all") }
     var selectedDebtId by rememberSaveable { mutableStateOf("") }
     var selectedExpenseId by rememberSaveable { mutableStateOf("") }
@@ -103,7 +106,15 @@ fun FidelityApplication(
     val localizedContext = remember(baseContext, localizedConfiguration) {
         baseContext.createConfigurationContext(localizedConfiguration)
     }
-    val currentRoute = FidelityRoute.valueOf(route)
+    val rootRoute = when {
+        state.household != null || state.error != null -> FidelityRoute.DASHBOARD
+        state.isLoading && backStackNames.firstOrNull() == FidelityRoute.HOUSE_NONE.name ->
+            FidelityRoute.HOUSE_NONE
+        state.isLoading -> FidelityRoute.DASHBOARD
+        else -> FidelityRoute.HOUSE_NONE
+    }
+    val backStack = FidelityBackStack.deserialize(backStackNames, rootRoute)
+    val currentRoute = backStack.current
     val household = state.household?.let {
         FidelityUiMapper.household(it, state.activeInvitationCode)
     }
@@ -141,25 +152,45 @@ fun FidelityApplication(
 
     LaunchedEffect(state.household?.householdId, state.isLoading, state.error) {
         if (shouldShowNoHousehold(state, currentRoute)) {
-            route = FidelityRoute.HOUSE_NONE.name
+            backStackNames = backStack.replaceRoot(FidelityRoute.HOUSE_NONE).serialize()
         } else if (shouldShowDashboardAfterHouseholdSetup(state, currentRoute)) {
-            route = FidelityRoute.DASHBOARD.name
+            backStackNames = backStack.replaceRoot(FidelityRoute.DASHBOARD).serialize()
         }
     }
 
     LaunchedEffect(state.feedback) {
-        route = when (state.feedback) {
-            DashboardFeedback.EXPENSE_CREATED -> FidelityRoute.EXPENSES.name
-            DashboardFeedback.PAYMENT_REQUESTED -> FidelityRoute.PAYMENTS.name
-            else -> route
+        when (state.feedback) {
+            DashboardFeedback.EXPENSE_CREATED -> {
+                backStackNames = backStack
+                    .replaceAfterSubmit(FidelityRoute.EXPENSES, rootRoute)
+                    .serialize()
+            }
+            DashboardFeedback.PAYMENT_REQUESTED -> {
+                backStackNames = backStack
+                    .replaceAfterSubmit(FidelityRoute.PAYMENTS, rootRoute)
+                    .serialize()
+            }
+            else -> Unit
         }
     }
 
     fun navigate(target: FidelityRoute) {
-        route = target.name
+        backStackNames = backStack.push(target).serialize()
     }
 
-    fun navigateTab(target: FidelityRoute) = navigate(target)
+    fun navigateTab(target: FidelityRoute) {
+        backStackNames = backStack.selectTab(target, rootRoute).serialize()
+    }
+
+    fun navigateBack() {
+        if (!state.isSubmitting && !state.isLoading) {
+            backStackNames = backStack.pop(rootRoute).serialize()
+        }
+    }
+
+    BackHandler(enabled = backStack.canPop(rootRoute) || state.isSubmitting) {
+        navigateBack()
+    }
 
     CompositionLocalProvider(
         LocalContext provides localizedContext,
@@ -196,7 +227,7 @@ fun FidelityApplication(
                                 stringResource(it.messageResource())
                             },
                             onHouseholdNameChanged = actions.onHouseholdNameChanged,
-                            onBack = { navigate(FidelityRoute.HOUSE_NONE) },
+                            onBack = ::navigateBack,
                             onSubmit = actions.onCreateHousehold
                         )
                         FidelityRoute.HOUSE_JOIN -> JoinHouseholdFidelityScreen(
@@ -206,14 +237,14 @@ fun FidelityApplication(
                                 stringResource(it.messageResource())
                             },
                             onTokenChanged = actions.onInvitationTokenChanged,
-                            onBack = { navigate(FidelityRoute.HOUSE_NONE) },
+                            onBack = ::navigateBack,
                             onSubmit = actions.onJoinHousehold
                         )
                         FidelityRoute.HOUSE_MANAGE -> household?.let { model ->
                             HouseholdManageFidelityScreen(
                                 household = model,
                                 isSubmitting = state.isSubmitting,
-                                onBack = { navigate(FidelityRoute.DASHBOARD) },
+                                onBack = ::navigateBack,
                                 onCreateInvitation = actions.onCreateInvitation,
                                 onCopyInvitation = actions.onCopyInvitation,
                                 onShareInvitation = actions.onShareInvitation,
@@ -282,7 +313,7 @@ fun FidelityApplication(
                             ),
                             categories = categories,
                             members = household?.members.orEmpty(),
-                            onBack = { navigate(FidelityRoute.EXPENSES) },
+                            onBack = ::navigateBack,
                             onTitleChanged = actions.onExpenseDescriptionChanged,
                             onAmountChanged = actions.onExpenseAmountChanged,
                             onPayerChanged = actions.onExpensePayerChanged,
@@ -298,10 +329,8 @@ fun FidelityApplication(
                             onSave = actions.onCreateExpense
                         )
                         FidelityRoute.EXPENSE_DETAIL -> currentExpense?.let {
-                            ExpenseDetailFidelityScreen(it, onBack = {
-                                navigate(FidelityRoute.EXPENSES)
-                            })
-                        } ?: UnavailableFidelityScreen()
+                            ExpenseDetailFidelityScreen(it, onBack = ::navigateBack)
+                        } ?: UnavailableFidelityScreen(onBack = ::navigateBack)
                         FidelityRoute.DEBTS -> DebtsListFidelityScreen(
                             showOweTab = oweTab,
                             debts = debts,
@@ -315,17 +344,17 @@ fun FidelityApplication(
                         FidelityRoute.DEBT_DETAIL -> currentDebt?.let {
                             DebtDetailFidelityScreen(
                                 debt = it,
-                                onBack = { navigate(FidelityRoute.DEBTS) },
+                                onBack = ::navigateBack,
                                 onRecordPayment = {
                                     actions.onPreparePayment(it.otherMemberId)
                                     navigate(FidelityRoute.PAYMENT_FORM)
                                 }
                             )
-                        } ?: UnavailableFidelityScreen()
+                        } ?: UnavailableFidelityScreen(onBack = ::navigateBack)
                         FidelityRoute.PAYMENTS -> PaymentsListFidelityScreen(
                             settlements = settlements,
                             isSubmitting = state.isSubmitting,
-                            onBack = { navigate(FidelityRoute.DASHBOARD) },
+                            onBack = ::navigateBack,
                             onOpenRecordPayment = {
                                 debts.firstOrNull { it.iOwe && it.payableMinor > 0L }?.let {
                                     actions.onPreparePayment(it.otherMemberId)
@@ -345,7 +374,7 @@ fun FidelityApplication(
                             amountInput = state.paymentAmount,
                             note = state.paymentReason,
                             isSubmitting = state.isSubmitting,
-                            onBack = { navigate(FidelityRoute.DEBTS) },
+                            onBack = ::navigateBack,
                             onSelectCreditor = actions.onPreparePayment,
                             onModeChanged = { full ->
                                 if (full) {
@@ -364,13 +393,13 @@ fun FidelityApplication(
                         )
                         FidelityRoute.PAYMENT_CORRECTION -> UnavailableFidelityScreen(
                             title = stringResource(R.string.ui_pay_correction_title),
-                            onBack = { navigate(FidelityRoute.PAYMENTS) }
+                            onBack = ::navigateBack
                         )
                         FidelityRoute.REPORTS -> ReportsFidelityScreen(emptyList(), null, {
                         }, ::navigateTab)
                         FidelityRoute.NOTIFICATIONS -> UnavailableFidelityScreen(
                             title = stringResource(R.string.ui_notif_title),
-                            onBack = { navigate(FidelityRoute.DASHBOARD) }
+                            onBack = ::navigateBack
                         )
                         FidelityRoute.PROFILE -> ProfileFidelityScreen(
                             displayName = currentName,
