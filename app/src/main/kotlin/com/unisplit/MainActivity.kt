@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,6 +44,7 @@ import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
+import com.unisplit.presentation.expense.ReceiptImageProcessor
 import com.unisplit.presentation.notifications.NotificationAuthAction
 import com.unisplit.presentation.notifications.NotificationDeepLink
 import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
@@ -55,7 +57,9 @@ import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -96,6 +100,37 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission(),
                 onResult = {}
             )
+            var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+            val receiptGalleryLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                if (uri != null) {
+                    activityScope.launch {
+                        val bytes = withContext(Dispatchers.IO) {
+                            ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
+                        }
+                        if (bytes != null) {
+                            dashboardViewModel.onReceiptSelected(bytes, "image/jpeg")
+                        }
+                    }
+                }
+            }
+            val receiptCameraLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.TakePicture()
+            ) { success ->
+                val uri = pendingCameraUri
+                pendingCameraUri = null
+                if (success && uri != null) {
+                    activityScope.launch {
+                        val bytes = withContext(Dispatchers.IO) {
+                            ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
+                        }
+                        if (bytes != null) {
+                            dashboardViewModel.onReceiptSelected(bytes, "image/jpeg")
+                        }
+                    }
+                }
+            }
             var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
             val brandMotionEnabled = remember {
                 Settings.Global.getFloat(
@@ -279,7 +314,23 @@ class MainActivity : ComponentActivity() {
                 },
                 onPullToRefresh = dashboardViewModel::pullToRefresh,
                 onMarkNotificationRead = dashboardViewModel::markNotificationRead,
-                onMarkAllNotificationsRead = dashboardViewModel::markAllNotificationsRead
+                onMarkAllNotificationsRead = dashboardViewModel::markAllNotificationsRead,
+                onExpenseDateChanged = dashboardViewModel::onExpenseDateChanged,
+                onPrepareAddExpense = dashboardViewModel::prepareAddExpense,
+                onPrepareEditExpense = dashboardViewModel::prepareEditExpense,
+                onCancelEditingExpense = dashboardViewModel::cancelEditingExpense,
+                onPickReceiptFromGallery = {
+                    receiptGalleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onCaptureReceiptFromCamera = {
+                    val captureUri = ReceiptImageProcessor.createCameraCaptureUri(this@MainActivity)
+                    pendingCameraUri = captureUri
+                    receiptCameraLauncher.launch(captureUri)
+                },
+                onClearReceipt = dashboardViewModel::onReceiptCleared,
+                onLoadReceipt = dashboardViewModel::loadReceiptImage
             )
             Box(Modifier.fillMaxSize()) {
                 when (val currentAuth = authState.authState) {

@@ -29,11 +29,16 @@ class SupabaseServices(config: SupabaseAuthConfig) {
         null
     }
 
+    private val url = config.supabaseUrl.trim()
+    private val anonKey = config.supabaseAnonKey.trim()
+
     fun authDataSource(): SupabaseAuthDataSource? = client?.let(::SupabaseKtAuthDataSource)
 
     fun householdGateway(): HouseholdGateway? = client?.let(::SupabaseKtHouseholdGateway)
 
-    fun expenseGateway(): ExpenseGateway? = client?.let(::SupabaseKtExpenseGateway)
+    fun expenseGateway(): ExpenseGateway? = client?.let {
+        SupabaseKtExpenseGateway(it, url, anonKey)
+    }
 
     fun balanceGateway(): BalanceGateway? = client?.let(::SupabaseKtBalanceGateway)
 

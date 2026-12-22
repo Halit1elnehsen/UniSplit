@@ -202,4 +202,17 @@
     <string name="profile_delete_account_title">Delete your account?</string>
     <string name="profile_delete_account_body">Your personal profile and login credentials will be permanently removed. Shared financial history will remain anonymized. Any debts, credits, or pending payments must be settled first, and household owners must transfer ownership first.</string>
     <string name="profile_delete_account_confirm">Delete Account</string>
+    <string name="exp_receipt_gallery">Gallery</string>
+    <string name="exp_receipt_camera">Camera</string>
+    <string name="exp_receipt_remove">Remove</string>
+    <string name="exp_receipt_attached">Receipt attached</string>
+    <string name="exp_receipt_empty_hint">Attach a receipt photo from gallery or camera</string>
+    <string name="exp_paid_title">Paid Expenses</string>
+    <string name="exp_paid_button">Paid</string>
+    <string name="exp_paid_badge">Paid</string>
+    <string name="exp_paid_subtitle">Fully paid expenses are shown here for 7 days and then hidden while preserving financial history.</string>
+    <string name="exp_paid_empty">No fully paid expenses yet.</string>
+    <string name="feedback_expense_updated">Expense updated and debts recalculated.</string>
+    <string name="feedback_expense_cancelled">Expense cancelled.</string>
+    <string name="feedback_receipt_upload_failed">Expense saved, but receipt upload failed. Tap save to retry attaching the receipt.</string>
 </resources>

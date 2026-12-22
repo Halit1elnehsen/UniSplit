@@ -202,4 +202,17 @@
     <string name="profile_delete_account_title">Hesabınızı silmek istiyor musunuz?</string>
     <string name="profile_delete_account_body">Kişisel profiliniz ve giriş bilgileriniz kalıcı olarak kaldırılır. Ortak finansal geçmiş anonimleştirilerek korunur. Borç, alacak veya bekleyen ödeme varsa önce kapatılmalı; ev yöneticisi iseniz önce yetki devredilmelidir.</string>
     <string name="profile_delete_account_confirm">Hesabımı Sil</string>
+    <string name="exp_receipt_gallery">Galeri</string>
+    <string name="exp_receipt_camera">Kamera</string>
+    <string name="exp_receipt_remove">Kaldır</string>
+    <string name="exp_receipt_attached">Fiş eklendi</string>
+    <string name="exp_receipt_empty_hint">Galeriden veya kameradan fiş fotoğrafı ekleyin</string>
+    <string name="exp_paid_title">Ödenmiş Giderler</string>
+    <string name="exp_paid_button">Ödenmişler</string>
+    <string name="exp_paid_badge">Ödendi</string>
+    <string name="exp_paid_subtitle">Tamamen ödenmiş giderler burada 7 gün boyunca görünür, ardından gizlenir; finansal geçmiş kalıcı olarak korunur.</string>
+    <string name="exp_paid_empty">Henüz tamamen ödenmiş gider yok.</string>
+    <string name="feedback_expense_updated">Gider güncellendi ve borçlar yeniden hesaplandı.</string>
+    <string name="feedback_expense_cancelled">Gider iptal edildi.</string>
+    <string name="feedback_receipt_upload_failed">Gider kaydedildi ancak fiş yüklenemedi. Fişi tekrar eklemek için Kaydet düğmesine basın.</string>
 </resources>

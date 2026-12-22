@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -91,7 +93,9 @@ fun ExpensesListFidelityScreen(
     onOpenAddExpense: () -> Unit,
     onNavigateTab: (FidelityRoute) -> Unit,
     isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    paidCount: Int = 0,
+    onOpenPaidExpenses: (() -> Unit)? = null
 ) {
     val ext = LocalUniSplitColors.current
     val filtered = if (selectedCategoryCode == "all") {
@@ -118,17 +122,43 @@ fun ExpensesListFidelityScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (periodLabel.isNotBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = periodLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onOpenPaidExpenses != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ext.successBg,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .warmSpringClickable(onClick = onOpenPaidExpenses)
+                                    .testTag("expenses.paid.button")
+                            ) {
+                                Text(
+                                    text = if (paidCount > 0) {
+                                        "${stringResource(R.string.exp_paid_button)} ($paidCount)"
+                                    } else {
+                                        stringResource(R.string.exp_paid_button)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.success,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (periodLabel.isNotBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = periodLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -375,10 +405,18 @@ fun ExpenseFormFidelityScreen(
     onCustomAmountChanged: (String, String) -> Unit,
     onEditReasonChanged: (String) -> Unit,
     onSave: () -> Unit,
-    onCancelExpense: (() -> Unit)? = null
+    onCancelExpense: (() -> Unit)? = null,
+    onDateChanged: ((String) -> Unit)? = null,
+    pendingReceiptBytes: ByteArray? = null,
+    existingReceiptBytes: ByteArray? = null,
+    hasExistingReceipt: Boolean = false,
+    onPickFromGallery: (() -> Unit)? = null,
+    onCaptureFromCamera: (() -> Unit)? = null,
+    onClearReceipt: (() -> Unit)? = null
 ) {
     val ext = LocalUniSplitColors.current
     var showCancelConfirm by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val parsedAmountMinor = FidelityMoneyFormatter.parseMinor(form.amountInput)
     val orderedSelectedIds = members.map {
@@ -461,7 +499,18 @@ fun ExpenseFormFidelityScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (!form.isSubmitting && onDateChanged != null) {
+                                        Modifier.warmSpringClickable { showDatePicker = true }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("expense.form.date"),
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -827,58 +876,36 @@ fun ExpenseFormFidelityScreen(
 
             // Honest Coming Soon Receipt Card (no fake upload)
             item {
-                WarmCardContainer(
-                    modifier = Modifier.fillMaxWidth().alpha(0.88f),
-                    color = ext.surfaceFlat,
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                if (onPickFromGallery != null && onCaptureFromCamera != null) {
+                    ExpenseReceiptCard(
+                        previewBytes = pendingReceiptBytes ?: existingReceiptBytes,
+                        hasExistingReceipt = hasExistingReceipt,
+                        enabled = !form.isSubmitting,
+                        onPickFromGallery = onPickFromGallery,
+                        onCaptureFromCamera = onCaptureFromCamera,
+                        onClearReceipt = { onClearReceipt?.invoke() }
+                    )
+                } else {
+                    WarmCardContainer(
+                        modifier = Modifier.fillMaxWidth().alpha(0.88f),
+                        color = ext.surfaceFlat,
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = UniSplitIcons.Receipt,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.ui_exp_receipt_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(R.string.ui_exp_future_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
+                            Icon(
+                                imageVector = UniSplitIcons.Receipt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = stringResource(R.string.ui_exp_future_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = stringResource(R.string.ui_exp_receipt_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -912,6 +939,14 @@ fun ExpenseFormFidelityScreen(
         }
     }
 
+    if (showDatePicker && onDateChanged != null) {
+        ExpenseDatePickerDialog(
+            initialDateIso = form.dateIso,
+            onDateSelected = onDateChanged,
+            onDismiss = { showDatePicker = false }
+        )
+    }
+
     if (showCancelConfirm && onCancelExpense != null) {
         WarmConfirmDialog(
             title = stringResource(R.string.ui_exp_cancel_confirm_title),
@@ -932,9 +967,16 @@ fun ExpenseFormFidelityScreen(
 fun ExpenseDetailFidelityScreen(
     expense: FidelityExpenseItemUi,
     onBack: () -> Unit,
-    onEdit: (() -> Unit)? = null
+    onEdit: (() -> Unit)? = null,
+    receiptBytes: ByteArray? = null,
+    onLoadReceipt: ((String) -> Unit)? = null
 ) {
     val ext = LocalUniSplitColors.current
+    LaunchedEffect(expense.receiptPath) {
+        expense.receiptPath?.takeIf(String::isNotBlank)?.let { path ->
+            onLoadReceipt?.invoke(path)
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         WarmTopBar(
             title = stringResource(R.string.ui_exp_detail_title),
@@ -1038,6 +1080,11 @@ fun ExpenseDetailFidelityScreen(
             }
 
             // Share Breakdown
+            if (!expense.receiptPath.isNullOrBlank()) {
+                item {
+                    ExpenseDetailReceiptCard(receiptBytes = receiptBytes)
+                }
+            }
             item {
                 WarmCardContainer(
                     modifier = Modifier.fillMaxWidth(),
