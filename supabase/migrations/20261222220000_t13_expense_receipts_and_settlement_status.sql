@@ -132,6 +132,7 @@ DECLARE
     v_rem bigint;
     v_apply bigint;
     v_closed_at timestamptz;
+    v_opp_eff timestamptz;
     v_i int;
 BEGIN
     FOR v_ev IN
@@ -245,9 +246,12 @@ BEGIN
                     v_apply := LEAST(v_rem, v_lo_cred_rem[v_lo_cred_head]);
                     v_rem := v_rem - v_apply;
                     v_lo_cred_rem[v_lo_cred_head] := v_lo_cred_rem[v_lo_cred_head] - v_apply;
-                    IF v_rem = 0 THEN
-                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at, v_lo_cred_at[v_lo_cred_head]);
-                    END IF;
+                    v_closed_at := GREATEST(
+                        coalesce(v_closed_at, v_ev.effective_at),
+                        v_ev.event_at,
+                        v_ev.effective_at,
+                        v_lo_cred_at[v_lo_cred_head]
+                    );
                     IF v_lo_cred_rem[v_lo_cred_head] = 0 THEN
                         v_lo_cred_head := v_lo_cred_head + 1;
                     END IF;
@@ -256,16 +260,23 @@ BEGIN
                 -- 2. Net ONLY against currently OPEN opposite obligations (hi -> lo)
                 WHILE v_rem > 0 AND v_hi_head <= coalesce(array_length(v_hi_exp, 1), 0) LOOP
                     v_apply := LEAST(v_rem, v_hi_rem[v_hi_head]);
+                    v_opp_eff := v_hi_eff[v_hi_head];
                     v_rem := v_rem - v_apply;
                     v_hi_rem[v_hi_head] := v_hi_rem[v_hi_head] - v_apply;
+                    v_closed_at := GREATEST(
+                        coalesce(v_closed_at, v_ev.effective_at),
+                        v_ev.event_at,
+                        v_ev.effective_at,
+                        v_opp_eff
+                    );
                     IF v_hi_rem[v_hi_head] = 0 THEN
                         v_res_exp := array_append(v_res_exp, v_hi_exp[v_hi_head]);
                         v_res_cov := array_append(v_res_cov, true);
-                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_hi_eff[v_hi_head]));
+                        v_res_at := array_append(
+                            v_res_at,
+                            GREATEST(v_ev.event_at, v_ev.effective_at, v_opp_eff)
+                        );
                         v_hi_head := v_hi_head + 1;
-                    END IF;
-                    IF v_rem = 0 THEN
-                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at);
                     END IF;
                 END LOOP;
 
@@ -284,9 +295,12 @@ BEGIN
                     v_apply := LEAST(v_rem, v_hi_cred_rem[v_hi_cred_head]);
                     v_rem := v_rem - v_apply;
                     v_hi_cred_rem[v_hi_cred_head] := v_hi_cred_rem[v_hi_cred_head] - v_apply;
-                    IF v_rem = 0 THEN
-                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at, v_hi_cred_at[v_hi_cred_head]);
-                    END IF;
+                    v_closed_at := GREATEST(
+                        coalesce(v_closed_at, v_ev.effective_at),
+                        v_ev.event_at,
+                        v_ev.effective_at,
+                        v_hi_cred_at[v_hi_cred_head]
+                    );
                     IF v_hi_cred_rem[v_hi_cred_head] = 0 THEN
                         v_hi_cred_head := v_hi_cred_head + 1;
                     END IF;
@@ -294,16 +308,23 @@ BEGIN
 
                 WHILE v_rem > 0 AND v_lo_head <= coalesce(array_length(v_lo_exp, 1), 0) LOOP
                     v_apply := LEAST(v_rem, v_lo_rem[v_lo_head]);
+                    v_opp_eff := v_lo_eff[v_lo_head];
                     v_rem := v_rem - v_apply;
                     v_lo_rem[v_lo_head] := v_lo_rem[v_lo_head] - v_apply;
+                    v_closed_at := GREATEST(
+                        coalesce(v_closed_at, v_ev.effective_at),
+                        v_ev.event_at,
+                        v_ev.effective_at,
+                        v_opp_eff
+                    );
                     IF v_lo_rem[v_lo_head] = 0 THEN
                         v_res_exp := array_append(v_res_exp, v_lo_exp[v_lo_head]);
                         v_res_cov := array_append(v_res_cov, true);
-                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_lo_eff[v_lo_head]));
+                        v_res_at := array_append(
+                            v_res_at,
+                            GREATEST(v_ev.event_at, v_ev.effective_at, v_opp_eff)
+                        );
                         v_lo_head := v_lo_head + 1;
-                    END IF;
-                    IF v_rem = 0 THEN
-                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at);
                     END IF;
                 END LOOP;
 
