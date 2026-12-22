@@ -12,10 +12,20 @@ object SupabaseAuthErrorMapper {
     private const val HTTP_UNAUTHORIZED = 401
 
     fun map(error: Throwable): AuthError = when (error) {
+        is AccountRpcException -> mapRpcCode(error.code)
         is AuthSessionMissingException -> AuthError.SessionExpired
         is AuthRestException -> mapAuthRestException(error)
         is RestException -> mapRestStatus(error.statusCode)
         is HttpRequestException, is IOException -> AuthError.NetworkUnavailable
+        else -> AuthError.Unknown
+    }
+
+    private fun mapRpcCode(code: String): AuthError = when (code.trim().uppercase()) {
+        "AUTH_REQUIRED" -> AuthError.SessionExpired
+        "INVALID_INPUT" -> AuthError.InvalidDisplayName
+        "ACCOUNT_DELETE_HAS_BALANCE" -> AuthError.AccountDeleteHasBalance
+        "ACCOUNT_DELETE_PENDING_SETTLEMENT" -> AuthError.AccountDeletePendingSettlement
+        "ACCOUNT_DELETE_OWNER_MUST_TRANSFER" -> AuthError.AccountDeleteOwnerMustTransfer
         else -> AuthError.Unknown
     }
 
@@ -35,6 +45,7 @@ object SupabaseAuthErrorMapper {
             }
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun mapAuthCode(code: String, message: String): AuthError? = when {
         code == "email_not_confirmed" || message.contains("email not confirmed") -> {
             AuthError.EmailNotVerified
@@ -47,13 +58,21 @@ object SupabaseAuthErrorMapper {
             AuthError.InvalidCredentials
         }
         code == "anonymous_provider_disabled" -> AuthError.AnonymousSessionRejected
+        code == "same_email" || message.contains("same email") -> AuthError.SameEmail
+        isExpiredVerificationCode(code, message) -> AuthError.VerificationCodeExpired
         isInvalidVerificationCode(code, message) -> AuthError.InvalidVerificationCode
         else -> null
     }
 
+    private fun isExpiredVerificationCode(code: String, message: String): Boolean =
+        code == "otp_expired" ||
+            message.contains("token has expired") ||
+            message.contains("otp expired") ||
+            message.contains("code has expired")
+
     private fun isInvalidVerificationCode(code: String, message: String): Boolean =
-        code.contains("otp") || message.contains("token has expired") ||
-            message.contains("invalid token")
+        code.contains("otp") || message.contains("invalid token") ||
+            message.contains("invalid otp")
 
     private fun mapRestStatus(statusCode: Int): AuthError = when (statusCode) {
         HTTP_TOO_MANY_REQUESTS -> AuthError.RateLimited

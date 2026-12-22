@@ -14,6 +14,12 @@ fun authErrorMessageRes(error: AuthError): Int = when (error) {
     AuthError.InvalidCredentials -> R.string.auth_error_invalid_credentials
     AuthError.EmailNotVerified -> R.string.auth_error_email_not_verified
     AuthError.InvalidVerificationCode -> R.string.auth_error_invalid_verification_code
+    AuthError.VerificationCodeExpired -> R.string.auth_error_verification_code_expired
+    AuthError.SameEmail -> R.string.auth_error_same_email
+    AuthError.GoogleManagedEmail -> R.string.auth_error_google_managed_email
+    AuthError.AccountDeleteHasBalance -> R.string.auth_error_delete_has_balance
+    AuthError.AccountDeletePendingSettlement -> R.string.auth_error_delete_pending_settlement
+    AuthError.AccountDeleteOwnerMustTransfer -> R.string.auth_error_delete_owner_must_transfer
     AuthError.EmailAlreadyRegistered -> R.string.auth_error_email_already_registered
     AuthError.AnonymousSessionRejected -> R.string.auth_error_anonymous_rejected
     AuthError.GoogleSignInNotConfigured -> R.string.auth_error_google_not_configured

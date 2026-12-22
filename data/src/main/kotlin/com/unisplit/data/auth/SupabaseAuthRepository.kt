@@ -6,6 +6,7 @@ import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthSession
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.domain.auth.AuthUser
+import com.unisplit.domain.auth.EmailChangeVerificationOutcome
 import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import java.io.IOException
@@ -104,6 +105,66 @@ class SupabaseAuthRepository(
         AuthResult.Success(Unit)
     }
 
+    override suspend fun requestPasswordReset(email: String): AuthResult<Unit> = executeGuarded {
+        dataSource.requestPasswordReset(email)
+        AuthResult.Success(Unit)
+    }
+
+    override suspend fun verifyPasswordResetOtp(
+        email: String,
+        token: String
+    ): AuthResult<AuthSession> = executeGuarded {
+        val remote = dataSource.verifyPasswordResetOtp(email, token)
+        validatePermanentSession(remote)
+    }
+
+    override suspend fun completePasswordReset(newPassword: String): AuthResult<Unit> =
+        executeGuarded {
+            dataSource.completePasswordReset(newPassword)
+            AuthResult.Success(Unit)
+        }
+
+    override suspend fun updateDisplayName(displayName: String): AuthResult<String> =
+        executeGuarded {
+            AuthResult.Success(dataSource.updateDisplayName(displayName))
+        }
+
+    override suspend fun requestEmailChange(newEmail: String): AuthResult<String> = executeGuarded {
+        dataSource.requestEmailChange(newEmail)
+        AuthResult.Success(newEmail)
+    }
+
+    override suspend fun verifyEmailChangeOtp(
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> = executeGuarded {
+        val remote = dataSource.verifyEmailChangeOtp(emailToVerify, token)
+        when (val sessionResult = validatePermanentSession(remote)) {
+            is AuthResult.Failure -> sessionResult
+            is AuthResult.Success -> {
+                val updatedEmail = sessionResult.value.user.email.trim()
+                if (updatedEmail.equals(expectedNewEmail.trim(), ignoreCase = true)) {
+                    AuthResult.Success(
+                        EmailChangeVerificationOutcome.Completed(sessionResult.value)
+                    )
+                } else {
+                    AuthResult.Success(
+                        EmailChangeVerificationOutcome.RequiresCurrentEmailConfirmation(
+                            currentEmail = updatedEmail,
+                            newEmail = expectedNewEmail.trim()
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> = executeGuarded {
+        dataSource.deleteAccount(idempotencyKey)
+        AuthResult.Success(Unit)
+    }
+
     private suspend fun validatePermanentSession(
         remote: RemoteAuthSession
     ): AuthResult<AuthSession> = if (remote.isAnonymous) {
@@ -143,7 +204,8 @@ class SupabaseAuthRepository(
             id = userId,
             email = email,
             emailVerified = emailVerified,
-            displayName = displayName
+            displayName = displayName,
+            providers = providers
         ),
         expiresAtEpochSeconds = expiresAtEpochSeconds
     )

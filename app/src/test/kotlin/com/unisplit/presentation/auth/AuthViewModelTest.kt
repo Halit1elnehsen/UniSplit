@@ -6,14 +6,17 @@ import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthSession
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.domain.auth.AuthUser
+import com.unisplit.domain.auth.CompletePasswordResetUseCase
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.RequestPasswordResetUseCase
 import com.unisplit.domain.auth.ResendSignupEmailOtpUseCase
 import com.unisplit.domain.auth.SignInWithEmailUseCase
 import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
 import com.unisplit.domain.auth.VerifyEmailOtpUseCase
+import com.unisplit.domain.auth.VerifyPasswordResetOtpUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +64,10 @@ class AuthViewModelTest {
             signOut = SignOutUseCase(repo),
             refreshSession = RefreshSessionUseCase(repo),
             verifyEmailOtp = VerifyEmailOtpUseCase(repo),
-            resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo)
+            resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo),
+            requestPasswordReset = RequestPasswordResetUseCase(repo),
+            verifyPasswordResetOtp = VerifyPasswordResetOtpUseCase(repo),
+            completePasswordReset = CompletePasswordResetUseCase(repo)
         ),
         isGoogleSignInConfigured = googleConfigured
     )

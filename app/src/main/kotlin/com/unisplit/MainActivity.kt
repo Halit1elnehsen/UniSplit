@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.unisplit.domain.auth.AuthState
+import com.unisplit.presentation.account.AccountManagementViewModel
+import com.unisplit.presentation.account.ProfileAccountActions
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
@@ -59,6 +61,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val authViewModel: AuthViewModel by viewModels()
     private val dashboardViewModel: DashboardViewModel by viewModels()
+    private val accountViewModel: AccountManagementViewModel by viewModels()
 
     @Inject
     lateinit var pushNotificationManager: PushNotificationManager
@@ -121,11 +124,13 @@ class MainActivity : ComponentActivity() {
             }
             val authState by authViewModel.state.collectAsState()
             val dashboardState by dashboardViewModel.state.collectAsState()
+            val accountState by accountViewModel.state.collectAsState()
             LaunchedEffect(authState.authState) {
                 when (NotificationDeliveryPolicy.authTransitionAction(authState.authState)) {
                     NotificationAuthAction.PRESERVE_PENDING -> Unit
                     NotificationAuthAction.ACTIVATE_SESSION -> {
                         val current = authState.authState as AuthState.Authenticated
+                        accountViewModel.syncUser(current.session.user.id)
                         notificationSessionStore.setActiveUserId(current.session.user.id)
                         dashboardViewModel.start(
                             current.session.user.id,
@@ -149,6 +154,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     NotificationAuthAction.CLEAR_SESSION -> {
+                        accountViewModel.clear()
                         notificationSessionStore.setActiveUserId(null)
                         pushNotificationManager.clearDisplayedNotifications()
                         pendingNotificationTarget = null
@@ -214,7 +220,17 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onRefreshSession = authViewModel::refreshSession,
-                onSignOut = handleSignOut
+                onSignOut = handleSignOut,
+                onForgotPasswordClicked = authViewModel::openForgotPassword,
+                onPasswordResetEmailChanged = authViewModel::onPasswordResetEmailChanged,
+                onRequestPasswordReset = authViewModel::submitPasswordResetEmail,
+                onPasswordResetCodeChanged = authViewModel::onPasswordResetCodeChanged,
+                onVerifyPasswordResetOtp = authViewModel::verifyPasswordResetOtp,
+                onResendPasswordResetCode = authViewModel::resendPasswordResetCode,
+                onNewPasswordChanged = authViewModel::onNewPasswordChanged,
+                onNewPasswordConfirmationChanged = authViewModel::onNewPasswordConfirmationChanged,
+                onCompletePasswordReset = authViewModel::completePasswordReset,
+                onCancelPasswordReset = authViewModel::cancelPasswordReset
             )
             val dashboardActions = DashboardActions(
                 onNavigate = dashboardViewModel::navigate,
@@ -266,16 +282,51 @@ class MainActivity : ComponentActivity() {
                 onMarkAllNotificationsRead = dashboardViewModel::markAllNotificationsRead
             )
             Box(Modifier.fillMaxSize()) {
-                when (authState.authState) {
-                    is AuthState.Authenticated -> FidelityApplication(
-                        state = dashboardState,
-                        actions = dashboardActions,
-                        isDarkTheme = isDarkTheme,
-                        onToggleTheme = { darkThemeOverride = !isDarkTheme },
-                        onSignOut = handleSignOut,
-                        pendingNotificationTarget = pendingNotificationTarget,
-                        onNotificationTargetConsumed = { pendingNotificationTarget = null }
-                    )
+                when (val currentAuth = authState.authState) {
+                    is AuthState.Authenticated -> {
+                        val currentUser = currentAuth.session.user
+                        val profileAccountActions = ProfileAccountActions(
+                            onUpdateDisplayName = { newName, onSuccess ->
+                                accountViewModel.updateDisplayName(newName) {
+                                    dashboardViewModel.refresh()
+                                    onSuccess()
+                                }
+                            },
+                            onRequestEmailChange = { newEmail ->
+                                accountViewModel.requestEmailChange(
+                                    newEmail = newEmail,
+                                    currentEmail = accountState.emailOverride
+                                        ?: currentUser.email,
+                                    isGoogleOnlyAccount = currentUser.isGoogleOnlyAccount
+                                )
+                            },
+                            onVerifyEmailChangeOtp = { code, onSuccess ->
+                                accountViewModel.verifyEmailChangeOtp(code) {
+                                    authViewModel.refreshSession()
+                                    onSuccess()
+                                }
+                            },
+                            onCancelEmailChange = accountViewModel::cancelPendingEmailChange,
+                            onDeleteAccount = {
+                                accountViewModel.deleteAccount(onDeleted = handleSignOut)
+                            },
+                            onClearErrors = accountViewModel::clearErrors,
+                            onFeedbackShown = accountViewModel::consumeFeedback
+                        )
+                        FidelityApplication(
+                            state = dashboardState,
+                            actions = dashboardActions,
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = { darkThemeOverride = !isDarkTheme },
+                            onSignOut = handleSignOut,
+                            pendingNotificationTarget = pendingNotificationTarget,
+                            onNotificationTargetConsumed = { pendingNotificationTarget = null },
+                            accountState = accountState,
+                            accountActions = profileAccountActions,
+                            isGoogleOnlyAccount = currentUser.isGoogleOnlyAccount,
+                            hasGoogleProvider = currentUser.hasGoogleProvider
+                        )
+                    }
                     else -> com.unisplit.presentation.designsystem.UniSplitTheme(
                         darkTheme = isDarkTheme
                     ) {

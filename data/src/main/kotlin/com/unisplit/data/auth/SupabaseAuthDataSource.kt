@@ -8,8 +8,11 @@ data class RemoteAuthSession(
     val emailVerified: Boolean,
     val displayName: String?,
     val expiresAtEpochSeconds: Long?,
-    val isAnonymous: Boolean
+    val isAnonymous: Boolean,
+    val providers: Set<String> = emptySet()
 )
+
+class AccountRpcException(val code: String) : IllegalStateException("Account RPC failed: $code")
 
 sealed interface RemoteSessionStatus {
     data object Loading : RemoteSessionStatus
@@ -25,6 +28,7 @@ sealed interface RemoteAuthSignUpOutcome {
     data class ConfirmationRequired(val email: String) : RemoteAuthSignUpOutcome
 }
 
+@Suppress("TooManyFunctions")
 interface SupabaseAuthDataSource {
     val sessionStatus: Flow<RemoteSessionStatus>
 
@@ -45,4 +49,18 @@ interface SupabaseAuthDataSource {
     suspend fun refreshSession(): RemoteAuthSession
 
     suspend fun signOut()
+
+    suspend fun requestPasswordReset(email: String)
+
+    suspend fun verifyPasswordResetOtp(email: String, token: String): RemoteAuthSession
+
+    suspend fun completePasswordReset(newPassword: String)
+
+    suspend fun updateDisplayName(displayName: String): String
+
+    suspend fun requestEmailChange(newEmail: String)
+
+    suspend fun verifyEmailChangeOtp(newEmail: String, token: String): RemoteAuthSession
+
+    suspend fun deleteAccount(idempotencyKey: String)
 }

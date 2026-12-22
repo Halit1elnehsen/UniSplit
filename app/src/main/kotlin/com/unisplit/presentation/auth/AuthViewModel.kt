@@ -5,14 +5,17 @@ import androidx.lifecycle.viewModelScope
 import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthState
+import com.unisplit.domain.auth.CompletePasswordResetUseCase
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.RequestPasswordResetUseCase
 import com.unisplit.domain.auth.ResendSignupEmailOtpUseCase
 import com.unisplit.domain.auth.SignInWithEmailUseCase
 import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
 import com.unisplit.domain.auth.VerifyEmailOtpUseCase
+import com.unisplit.domain.auth.VerifyPasswordResetOtpUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import javax.inject.Named
@@ -27,6 +30,13 @@ import kotlinx.coroutines.launch
 enum class AuthFormMode {
     SIGN_IN,
     SIGN_UP
+}
+
+enum class PasswordResetStep {
+    NONE,
+    ENTER_EMAIL,
+    VERIFY_OTP,
+    NEW_PASSWORD
 }
 
 data class AuthUiState(
@@ -46,7 +56,13 @@ data class AuthUiState(
     val verificationSuccess: Boolean = false,
     val failedPasswordLength: Int = 0,
     val passwordSuccess: Boolean = false,
-    val isGoogleSignInConfigured: Boolean = false
+    val isGoogleSignInConfigured: Boolean = false,
+    val passwordResetStep: PasswordResetStep = PasswordResetStep.NONE,
+    val passwordResetEmail: String = "",
+    val passwordResetCode: String = "",
+    val newPassword: String = "",
+    val newPasswordConfirmation: String = "",
+    val passwordResetSuccessNotice: Boolean = false
 )
 
 data class AuthUseCases(
@@ -57,15 +73,20 @@ data class AuthUseCases(
     val signOut: SignOutUseCase,
     val refreshSession: RefreshSessionUseCase,
     val verifyEmailOtp: VerifyEmailOtpUseCase,
-    val resendSignupEmailOtp: ResendSignupEmailOtpUseCase
+    val resendSignupEmailOtp: ResendSignupEmailOtpUseCase,
+    val requestPasswordReset: RequestPasswordResetUseCase,
+    val verifyPasswordResetOtp: VerifyPasswordResetOtpUseCase,
+    val completePasswordReset: CompletePasswordResetUseCase
 )
 
 @HiltViewModel
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class AuthViewModel @Inject constructor(
     private val useCases: AuthUseCases,
     @Named(GOOGLE_SIGN_IN_CONFIGURED_QUALIFIER)
-    isGoogleSignInConfigured: Boolean
+    isGoogleSignInConfigured: Boolean,
+    private val recoverySessionStore: PasswordRecoverySessionStore =
+        InMemoryPasswordRecoverySessionStore()
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AuthUiState(isGoogleSignInConfigured = isGoogleSignInConfigured)
@@ -77,6 +98,9 @@ class AuthViewModel @Inject constructor(
     private var verificationInFlight = false
     private var signInInFlight = false
     private var signOutInFlight = false
+    private var passwordRecoveryInFlight = recoverySessionStore.isRecoveryPending()
+    private var recoverySessionActive = recoverySessionStore.isRecoveryPending()
+    private var recoveryRevocationInFlight = false
     private var activeAuthJob: Job? = null
     private var authOperationGeneration = 0L
     private var activeGoogleSignInRequestId: Long? = null
@@ -85,6 +109,12 @@ class AuthViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
+                val recoveryBlocked =
+                    passwordRecoveryInFlight || recoverySessionStore.isRecoveryPending()
+                if (recoveryBlocked) {
+                    handleRecoveryGuardedAuthEmission(nextAuthState)
+                    return@collect
+                }
                 val authTransitionInFlight = verificationInFlight || signInInFlight
                 if (!(authTransitionInFlight && nextAuthState is AuthState.Authenticated)) {
                     val previousAuthState = mutableState.value.authState
@@ -597,6 +627,281 @@ class AuthViewModel @Inject constructor(
             }
             is AuthResult.Failure -> mutableState.update {
                 it.copy(isLoading = false, error = result.error)
+            }
+        }
+    }
+
+    fun openForgotPassword() {
+        if (mutableState.value.isLoading) return
+        mutableState.update { current ->
+            current.copy(
+                passwordResetStep = PasswordResetStep.ENTER_EMAIL,
+                passwordResetEmail = current.email,
+                passwordResetCode = "",
+                newPassword = "",
+                newPasswordConfirmation = "",
+                passwordResetSuccessNotice = false,
+                error = null
+            )
+        }
+    }
+
+    fun onPasswordResetEmailChanged(value: String) {
+        mutableState.update { it.copy(passwordResetEmail = value, error = null) }
+    }
+
+    fun onPasswordResetCodeChanged(value: String) {
+        val digits = value.filter { it in '0'..'9' }.take(EMAIL_OTP_LENGTH)
+        mutableState.update { it.copy(passwordResetCode = digits, error = null) }
+    }
+
+    fun onNewPasswordChanged(value: String) {
+        mutableState.update { it.copy(newPassword = value, error = null) }
+    }
+
+    fun onNewPasswordConfirmationChanged(value: String) {
+        mutableState.update { it.copy(newPasswordConfirmation = value, error = null) }
+    }
+
+    fun submitPasswordResetEmail() {
+        val current = mutableState.value
+        if (current.isLoading) return
+        mutableState.update { it.copy(isLoading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                when (val result = useCases.requestPasswordReset(current.passwordResetEmail)) {
+                    is AuthResult.Success -> {
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                passwordResetStep = PasswordResetStep.VERIFY_OTP,
+                                passwordResetCode = "",
+                                error = null
+                            )
+                        }
+                        startResendCountdown()
+                    }
+                    is AuthResult.Failure -> {
+                        mutableState.update { it.copy(isLoading = false, error = result.error) }
+                    }
+                }
+            } finally {
+                mutableState.update { if (it.isLoading) it.copy(isLoading = false) else it }
+            }
+        }
+    }
+
+    fun resendPasswordResetCode() {
+        val current = mutableState.value
+        if (current.isLoading || current.isResendingVerification ||
+            current.resendCooldownSeconds > 0
+        ) {
+            return
+        }
+        mutableState.update {
+            it.copy(isResendingVerification = true, resendConfirmationVisible = false, error = null)
+        }
+        viewModelScope.launch {
+            try {
+                when (val result = useCases.requestPasswordReset(current.passwordResetEmail)) {
+                    is AuthResult.Success -> {
+                        mutableState.update {
+                            it.copy(
+                                isResendingVerification = false,
+                                resendConfirmationVisible = true,
+                                error = null
+                            )
+                        }
+                        startResendCountdown()
+                    }
+                    is AuthResult.Failure -> {
+                        mutableState.update {
+                            it.copy(isResendingVerification = false, error = result.error)
+                        }
+                    }
+                }
+            } finally {
+                mutableState.update {
+                    if (it.isResendingVerification) {
+                        it.copy(isResendingVerification = false)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    fun verifyPasswordResetOtp() {
+        val current = mutableState.value
+        if (current.isLoading) return
+        passwordRecoveryInFlight = true
+        recoverySessionStore.setRecoveryPending(true)
+        mutableState.update { it.copy(isLoading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                when (
+                    val result = useCases.verifyPasswordResetOtp(
+                        current.passwordResetEmail,
+                        current.passwordResetCode
+                    )
+                ) {
+                    is AuthResult.Success -> {
+                        recoverySessionActive = true
+                        clearVerificationState()
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                passwordResetStep = PasswordResetStep.NEW_PASSWORD,
+                                passwordResetCode = "",
+                                newPassword = "",
+                                newPasswordConfirmation = "",
+                                error = null
+                            )
+                        }
+                    }
+                    is AuthResult.Failure -> {
+                        passwordRecoveryInFlight = false
+                        recoverySessionStore.setRecoveryPending(false)
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = result.error,
+                                verificationErrorSequence = it.verificationErrorSequence + 1
+                            )
+                        }
+                    }
+                }
+            } finally {
+                mutableState.update { if (it.isLoading) it.copy(isLoading = false) else it }
+            }
+        }
+    }
+
+    fun completePasswordReset() {
+        val current = mutableState.value
+        if (current.isLoading) return
+        mutableState.update { it.copy(isLoading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                when (
+                    val result = useCases.completePasswordReset(
+                        current.newPassword,
+                        current.newPasswordConfirmation
+                    )
+                ) {
+                    is AuthResult.Success -> {
+                        val signOutResult = useCases.signOut()
+                        val revoked = signOutResult is AuthResult.Success
+                        if (revoked) {
+                            recoverySessionStore.setRecoveryPending(false)
+                            recoverySessionActive = false
+                            passwordRecoveryInFlight = false
+                        }
+                        clearVerificationState()
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                mode = AuthFormMode.SIGN_IN,
+                                email = it.passwordResetEmail.trim(),
+                                password = "",
+                                passwordResetStep = PasswordResetStep.NONE,
+                                passwordResetCode = "",
+                                newPassword = "",
+                                newPasswordConfirmation = "",
+                                passwordResetSuccessNotice = true,
+                                authState = AuthState.Unauthenticated,
+                                error = null
+                            )
+                        }
+                    }
+                    is AuthResult.Failure -> {
+                        mutableState.update { it.copy(isLoading = false, error = result.error) }
+                    }
+                }
+            } finally {
+                mutableState.update { if (it.isLoading) it.copy(isLoading = false) else it }
+            }
+        }
+    }
+
+    fun cancelPasswordReset() {
+        val hadRecoverySession =
+            recoverySessionActive || recoverySessionStore.isRecoveryPending()
+        clearVerificationState()
+        mutableState.update {
+            it.copy(
+                isLoading = false,
+                passwordResetStep = PasswordResetStep.NONE,
+                passwordResetCode = "",
+                newPassword = "",
+                newPasswordConfirmation = "",
+                passwordResetSuccessNotice = false,
+                authState = AuthState.Unauthenticated,
+                error = null
+            )
+        }
+        if (hadRecoverySession) {
+            revokeAbandonedRecoverySession()
+        } else {
+            recoverySessionActive = false
+            passwordRecoveryInFlight = false
+        }
+    }
+
+    private fun handleRecoveryGuardedAuthEmission(nextAuthState: AuthState) {
+        when (nextAuthState) {
+            AuthState.Loading -> {
+                // Keep recovery guard armed while SDK is still loading persisted session from disk.
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
+                    mutableState.update { it.copy(authState = AuthState.Loading) }
+                }
+            }
+            is AuthState.Authenticated -> {
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
+                    mutableState.update {
+                        it.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    }
+                    revokeAbandonedRecoverySession()
+                }
+            }
+            AuthState.Unauthenticated -> {
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE &&
+                    !recoveryRevocationInFlight
+                ) {
+                    recoverySessionStore.setRecoveryPending(false)
+                    recoverySessionActive = false
+                    passwordRecoveryInFlight = false
+                    mutableState.update {
+                        it.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    }
+                }
+            }
+            is AuthState.AwaitingEmailVerification -> Unit
+        }
+    }
+
+    private fun revokeAbandonedRecoverySession() {
+        if (recoveryRevocationInFlight) return
+        recoveryRevocationInFlight = true
+        passwordRecoveryInFlight = true
+        viewModelScope.launch {
+            try {
+                val signOutResult = useCases.signOut()
+                if (signOutResult is AuthResult.Success) {
+                    recoverySessionStore.setRecoveryPending(false)
+                    recoverySessionActive = false
+                    passwordRecoveryInFlight = false
+                }
+                mutableState.update { current ->
+                    if (current.authState is AuthState.Authenticated) {
+                        current.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    } else {
+                        current
+                    }
+                }
+            } finally {
+                recoveryRevocationInFlight = false
             }
         }
     }
