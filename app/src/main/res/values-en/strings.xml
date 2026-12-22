@@ -142,4 +142,25 @@
     <string name="feedback_payment_confirmed">Payment confirmed.</string>
     <string name="feedback_payment_rejected">Payment request rejected.</string>
     <string name="feedback_payment_cancelled">Payment request cancelled.</string>
+    <string name="notif_channel_household_name">Household Updates</string>
+    <string name="notif_channel_household_desc">Notifications for new expenses, members, and payment requests.</string>
+    <string name="notif_title_expense_created">New expense added</string>
+    <string name="notif_body_expense_created_detail">%1$s added %2$s (%3$s).</string>
+    <string name="notif_body_expense_created_generic">A new shared expense was recorded in your household.</string>
+    <string name="notif_title_member_joined">New member joined</string>
+    <string name="notif_body_member_joined_detail">%1$s joined your household.</string>
+    <string name="notif_body_member_joined_generic">A new roommate joined your household.</string>
+    <string name="notif_title_settlement_requested">Payment request received</string>
+    <string name="notif_body_settlement_requested_detail">%1$s requested confirmation for %2$s.</string>
+    <string name="notif_body_settlement_requested_generic">You have a new payment request awaiting confirmation.</string>
+    <string name="notif_title_settlement_confirmed">Payment confirmed</string>
+    <string name="notif_body_settlement_confirmed_detail">%1$s confirmed your %2$s payment.</string>
+    <string name="notif_body_settlement_confirmed_generic">Your payment request was confirmed.</string>
+    <string name="notif_title_settlement_rejected">Payment rejected</string>
+    <string name="notif_body_settlement_rejected_detail">%1$s rejected your %2$s payment request.</string>
+    <string name="notif_body_settlement_rejected_generic">Your payment request was rejected.</string>
+    <string name="notif_title_settlement_cancelled">Payment request cancelled</string>
+    <string name="notif_body_settlement_cancelled_generic">A pending payment request was cancelled.</string>
+    <string name="notif_title_generic">Household notification</string>
+    <string name="notif_body_generic">There is a new update in your household.</string>
 </resources>

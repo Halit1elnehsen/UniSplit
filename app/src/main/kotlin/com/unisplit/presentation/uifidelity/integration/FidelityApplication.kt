@@ -1,5 +1,6 @@
 @file:Suppress(
     "LongMethod",
+    "LongParameterList",
     "ComplexMethod",
     "MaxLineLength",
     "FunctionNaming",
@@ -46,6 +47,8 @@ import com.unisplit.presentation.dashboard.DashboardLoadError
 import com.unisplit.presentation.dashboard.DashboardUiState
 import com.unisplit.presentation.dashboard.ExpenseEntryMode
 import com.unisplit.presentation.dashboard.MoneyText
+import com.unisplit.presentation.notifications.NotificationDeepLink
+import com.unisplit.presentation.notifications.NotificationNavigationTarget
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmSkeletonDashboard
 import com.unisplit.presentation.uifidelity.components.WarmToastBanner
@@ -66,6 +69,7 @@ import com.unisplit.presentation.uifidelity.screens.ExpensesListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.HouseholdManageFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.JoinHouseholdFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.NoHouseholdFidelityScreen
+import com.unisplit.presentation.uifidelity.screens.NotificationsFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaymentFormFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaymentsListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
@@ -79,7 +83,9 @@ fun FidelityApplication(
     actions: DashboardActions,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    pendingNotificationTarget: NotificationNavigationTarget? = null,
+    onNotificationTargetConsumed: () -> Unit = {}
 ) {
     var backStackNames by rememberSaveable {
         mutableStateOf(listOf(FidelityRoute.DASHBOARD.name))
@@ -121,6 +127,7 @@ fun FidelityApplication(
     val categories = FidelityUiMapper.categories(state)
     val expenses = FidelityUiMapper.expenses(state, state.expenseRevisionHistory)
     val settlements = FidelityUiMapper.settlements(state)
+    val notifications = FidelityUiMapper.notifications(state, localizedContext)
     val debts = FidelityUiMapper.debts(state, state.periodBalance)
     val summary = FidelityUiMapper.dashboardSummary(state)
     val currentDebt = debts.firstOrNull { it.otherMemberId == selectedDebtId }
@@ -179,6 +186,37 @@ fun FidelityApplication(
 
     fun navigate(target: FidelityRoute) {
         backStackNames = backStack.push(target).serialize()
+    }
+
+    fun openNotificationTarget(target: NotificationNavigationTarget) {
+        val activeHouseholdId = state.household?.householdId ?: return
+        if (target.householdId != null && target.householdId != activeHouseholdId) {
+            return
+        }
+        target.notificationId?.let(actions.onMarkNotificationRead)
+        when (target.route) {
+            FidelityRoute.EXPENSE_DETAIL -> {
+                val expenseId = target.entityId
+                if (!expenseId.isNullOrBlank() && expenses.any { it.expenseId == expenseId }) {
+                    selectedExpenseId = expenseId
+                    actions.onLoadExpenseRevisions(expenseId)
+                    navigate(FidelityRoute.EXPENSE_DETAIL)
+                } else {
+                    navigate(FidelityRoute.EXPENSES)
+                }
+            }
+            FidelityRoute.HOUSE_MANAGE -> navigate(FidelityRoute.HOUSE_MANAGE)
+            FidelityRoute.PAYMENTS -> navigate(FidelityRoute.PAYMENTS)
+            FidelityRoute.EXPENSES -> navigate(FidelityRoute.EXPENSES)
+            else -> navigate(FidelityRoute.NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(pendingNotificationTarget, state.household?.householdId, state.isLoading) {
+        val target = pendingNotificationTarget ?: return@LaunchedEffect
+        if (state.isLoading || state.household == null) return@LaunchedEffect
+        openNotificationTarget(target)
+        onNotificationTargetConsumed()
     }
 
     fun navigateTab(target: FidelityRoute) {
@@ -408,9 +446,20 @@ fun FidelityApplication(
                         )
                         FidelityRoute.REPORTS -> ReportsFidelityScreen(emptyList(), null, {
                         }, ::navigateTab)
-                        FidelityRoute.NOTIFICATIONS -> UnavailableFidelityScreen(
-                            title = stringResource(R.string.ui_notif_title),
-                            onBack = ::navigateBack
+                        FidelityRoute.NOTIFICATIONS -> NotificationsFidelityScreen(
+                            notifications = notifications,
+                            onBack = ::navigateBack,
+                            onMarkAllRead = actions.onMarkAllNotificationsRead,
+                            onNotificationClick = { notificationId ->
+                                val item = state.notifications.firstOrNull {
+                                    it.id == notificationId
+                                }
+                                if (item != null) {
+                                    openNotificationTarget(NotificationDeepLink.fromItem(item))
+                                } else {
+                                    actions.onMarkNotificationRead(notificationId)
+                                }
+                            }
                         )
                         FidelityRoute.PROFILE -> ProfileFidelityScreen(
                             displayName = currentName,

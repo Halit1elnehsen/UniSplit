@@ -6,6 +6,8 @@ import com.unisplit.data.expense.ExpenseGateway
 import com.unisplit.data.expense.SupabaseKtExpenseGateway
 import com.unisplit.data.household.HouseholdGateway
 import com.unisplit.data.household.SupabaseKtHouseholdGateway
+import com.unisplit.data.notification.NotificationGateway
+import com.unisplit.data.notification.SupabaseKtNotificationGateway
 import com.unisplit.data.realtime.SupabaseKtHouseholdRealtimeRepository
 import com.unisplit.data.settlement.SettlementGateway
 import com.unisplit.data.settlement.SupabaseKtSettlementGateway
@@ -36,6 +38,8 @@ class SupabaseServices(config: SupabaseAuthConfig) {
     fun balanceGateway(): BalanceGateway? = client?.let(::SupabaseKtBalanceGateway)
 
     fun settlementGateway(): SettlementGateway? = client?.let(::SupabaseKtSettlementGateway)
+
+    fun notificationGateway(): NotificationGateway? = client?.let(::SupabaseKtNotificationGateway)
 
     fun realtimeRepository(): HouseholdRealtimeRepository? =
         client?.let(::SupabaseKtHouseholdRealtimeRepository)

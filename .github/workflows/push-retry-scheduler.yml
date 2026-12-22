@@ -1,0 +1,43 @@
+name: Push Retry Scheduler
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-retry-scheduler
+  cancel-in-progress: false
+
+jobs:
+  retry-failed-pushes:
+    name: Retry failed and expired push deliveries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Edge Function RETRY_FAILED sweep
+        env:
+          SUPABASE_PUSH_FUNCTION_URL: ${{ secrets.SUPABASE_PUSH_FUNCTION_URL }}
+          PUSH_WEBHOOK_SECRET: ${{ secrets.PUSH_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_PUSH_FUNCTION_URL}" ] || [ -z "${PUSH_WEBHOOK_SECRET}" ]; then
+            echo "Push retry secrets are not configured yet; skipping sweep."
+            exit 0
+          fi
+
+          http_code=$(curl -sS -o /tmp/retry_response.json -w "%{http_code}" \
+            -X POST "${SUPABASE_PUSH_FUNCTION_URL}" \
+            -H "Content-Type: application/json" \
+            -H "X-UniSplit-Webhook-Secret: ${PUSH_WEBHOOK_SECRET}" \
+            --max-time 30 \
+            -d '{"type":"RETRY_FAILED"}')
+
+          echo "Edge Function HTTP status: ${http_code}"
+          if [ "${http_code}" -lt 200 ] || [ "${http_code}" -ge 300 ]; then
+            echo "Push retry sweep reported failure (HTTP ${http_code})."
+            exit 1
+          fi

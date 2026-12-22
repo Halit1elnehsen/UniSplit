@@ -1,13 +1,18 @@
 package com.unisplit
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -18,10 +23,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.auth.AuthScreen
@@ -30,20 +37,53 @@ import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
+import com.unisplit.presentation.notifications.NotificationAuthAction
+import com.unisplit.presentation.notifications.NotificationDeepLink
+import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
+import com.unisplit.presentation.notifications.NotificationNavigationTarget
+import com.unisplit.presentation.notifications.NotificationSessionStore
+import com.unisplit.presentation.notifications.PushNotificationManager
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
 import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val authViewModel: AuthViewModel by viewModels()
     private val dashboardViewModel: DashboardViewModel by viewModels()
 
-    @Suppress("LongMethod")
+    @Inject
+    lateinit var pushNotificationManager: PushNotificationManager
+
+    @Inject
+    lateinit var notificationSessionStore: NotificationSessionStore
+
+    private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        NotificationDeepLink.fromIntent(intent)?.let { target ->
+            pendingNotificationTarget = target
+        }
+    }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pushNotificationManager.ensureChannel()
+        if (savedInstanceState == null) {
+            pendingNotificationTarget = NotificationDeepLink.fromIntent(intent)
+        }
         setContent {
+            val activityScope = rememberCoroutineScope()
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission(),
+                onResult = {}
+            )
             var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
             val brandMotionEnabled = remember {
                 Settings.Global.getFloat(
@@ -73,11 +113,54 @@ class MainActivity : ComponentActivity() {
             val authState by authViewModel.state.collectAsState()
             val dashboardState by dashboardViewModel.state.collectAsState()
             LaunchedEffect(authState.authState) {
-                val current = authState.authState
-                if (current is AuthState.Authenticated) {
-                    dashboardViewModel.start(current.session.user.id, current.session.user.email)
-                } else {
-                    dashboardViewModel.clear()
+                when (NotificationDeliveryPolicy.authTransitionAction(authState.authState)) {
+                    NotificationAuthAction.PRESERVE_PENDING -> Unit
+                    NotificationAuthAction.ACTIVATE_SESSION -> {
+                        val current = authState.authState as AuthState.Authenticated
+                        notificationSessionStore.setActiveUserId(current.session.user.id)
+                        dashboardViewModel.start(
+                            current.session.user.id,
+                            current.session.user.email
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS
+                            )
+                        }
+                        val token = pushNotificationManager.fetchFcmToken()
+                        val pending = notificationSessionStore.getPendingUnregisterToken()
+                        val resolved = dashboardViewModel.syncPushTokens(token, pending)
+                        if (resolved && !pending.isNullOrBlank()) {
+                            notificationSessionStore.setPendingUnregisterToken(null)
+                        }
+                    }
+                    NotificationAuthAction.CLEAR_SESSION -> {
+                        notificationSessionStore.setActiveUserId(null)
+                        pushNotificationManager.clearDisplayedNotifications()
+                        pendingNotificationTarget = null
+                        dashboardViewModel.clear()
+                    }
+                }
+            }
+            val handleSignOut: () -> Unit = {
+                // Immediately fail-closed before any network call so offline sign-out
+                // cannot display notifications belonging to the signed-out account.
+                notificationSessionStore.setActiveUserId(null)
+                pushNotificationManager.clearDisplayedNotifications()
+                pendingNotificationTarget = null
+                activityScope.launch {
+                    val token = pushNotificationManager.fetchFcmToken()
+                    val unregistered = dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                    if (!unregistered && !token.isNullOrBlank()) {
+                        notificationSessionStore.setPendingUnregisterToken(token)
+                    }
+                    pushNotificationManager.deleteFcmToken()
+                    authViewModel.signOut()
                 }
             }
             val authActions = AuthScreenActions(
@@ -137,8 +220,13 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                onLocaleChanged = dashboardViewModel::setLocale,
-                onPullToRefresh = dashboardViewModel::pullToRefresh
+                onLocaleChanged = { locale ->
+                    notificationSessionStore.setActiveLocale(locale)
+                    dashboardViewModel.setLocale(locale)
+                },
+                onPullToRefresh = dashboardViewModel::pullToRefresh,
+                onMarkNotificationRead = dashboardViewModel::markNotificationRead,
+                onMarkAllNotificationsRead = dashboardViewModel::markAllNotificationsRead
             )
             Box(Modifier.fillMaxSize()) {
                 when (authState.authState) {
@@ -147,7 +235,9 @@ class MainActivity : ComponentActivity() {
                         actions = dashboardActions,
                         isDarkTheme = isDarkTheme,
                         onToggleTheme = { darkThemeOverride = !isDarkTheme },
-                        onSignOut = authViewModel::signOut
+                        onSignOut = handleSignOut,
+                        pendingNotificationTarget = pendingNotificationTarget,
+                        onNotificationTargetConsumed = { pendingNotificationTarget = null }
                     )
                     else -> com.unisplit.presentation.designsystem.UniSplitTheme(
                         darkTheme = isDarkTheme

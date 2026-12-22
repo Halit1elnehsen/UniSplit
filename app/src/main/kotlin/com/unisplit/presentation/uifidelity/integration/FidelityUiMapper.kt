@@ -1,13 +1,18 @@
 package com.unisplit.presentation.uifidelity.integration
 
+import android.content.Context
+import com.unisplit.R
 import com.unisplit.domain.balance.BalancePeriod
 import com.unisplit.domain.balance.HouseholdBalance
 import com.unisplit.domain.balance.HouseholdPeriodBalance
 import com.unisplit.domain.expense.ExpenseRevision
 import com.unisplit.domain.household.HouseholdSnapshot
+import com.unisplit.domain.notification.NotificationEventType
+import com.unisplit.domain.notification.NotificationItem
 import com.unisplit.domain.settlement.SettlementRecord
 import com.unisplit.presentation.dashboard.AppTime
 import com.unisplit.presentation.dashboard.DashboardUiState
+import com.unisplit.presentation.dashboard.MoneyText
 import com.unisplit.presentation.uifidelity.model.FidelityCategoryUi
 import com.unisplit.presentation.uifidelity.model.FidelityDashboardSummaryUi
 import com.unisplit.presentation.uifidelity.model.FidelityDebtPairUi
@@ -16,9 +21,11 @@ import com.unisplit.presentation.uifidelity.model.FidelityExpenseRevisionUi
 import com.unisplit.presentation.uifidelity.model.FidelityExpenseShareUi
 import com.unisplit.presentation.uifidelity.model.FidelityHouseholdUi
 import com.unisplit.presentation.uifidelity.model.FidelityMemberItem
+import com.unisplit.presentation.uifidelity.model.FidelityNotificationUi
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementStatus
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementUi
 
+@Suppress("TooManyFunctions")
 internal object FidelityUiMapper {
     fun dashboardSummary(state: DashboardUiState): FidelityDashboardSummaryUi {
         val household = state.household
@@ -56,7 +63,7 @@ internal object FidelityUiMapper {
             monthlyHouseTotalMinor = null,
             myShareMinor = null,
             pendingPaymentsCount = state.settlements.count { it.status == STATUS_PENDING },
-            unreadNotificationsCount = null
+            unreadNotificationsCount = state.unreadNotificationsCount
         )
     }
 
@@ -124,6 +131,100 @@ internal object FidelityUiMapper {
         val memberNames = household.members.associate { it.memberId to it.displayName }
         return state.settlements.map { item -> item.toUi(household.currentMemberId, memberNames) }
     }
+
+    fun notifications(state: DashboardUiState, context: Context): List<FidelityNotificationUi> =
+        state.notifications.map { item ->
+            FidelityNotificationUi(
+                id = item.id,
+                title = notificationTitle(item.eventType, context),
+                body = notificationBody(item, context),
+                timeLabel = formatNotificationTime(item.createdAt),
+                isRead = item.isRead
+            )
+        }
+
+    private fun notificationTitle(type: NotificationEventType, context: Context): String =
+        when (type) {
+            NotificationEventType.EXPENSE_CREATED ->
+                context.getString(R.string.notif_title_expense_created)
+            NotificationEventType.MEMBER_JOINED ->
+                context.getString(R.string.notif_title_member_joined)
+            NotificationEventType.SETTLEMENT_REQUESTED ->
+                context.getString(R.string.notif_title_settlement_requested)
+            NotificationEventType.SETTLEMENT_CONFIRMED ->
+                context.getString(R.string.notif_title_settlement_confirmed)
+            NotificationEventType.SETTLEMENT_REJECTED ->
+                context.getString(R.string.notif_title_settlement_rejected)
+            NotificationEventType.SETTLEMENT_CANCELLED ->
+                context.getString(R.string.notif_title_settlement_cancelled)
+            NotificationEventType.UNKNOWN -> context.getString(R.string.notif_title_generic)
+        }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun notificationBody(item: NotificationItem, context: Context): String {
+        val actor = item.actorName?.takeIf(String::isNotBlank)
+        val summary = item.summary?.takeIf(String::isNotBlank)
+        val amountText = item.amountMinor?.let(MoneyText::formatTry)
+        return when (item.eventType) {
+            NotificationEventType.EXPENSE_CREATED ->
+                if (actor != null && summary != null && amountText != null) {
+                    context.getString(
+                        R.string.notif_body_expense_created_detail,
+                        actor,
+                        summary,
+                        amountText
+                    )
+                } else {
+                    context.getString(R.string.notif_body_expense_created_generic)
+                }
+            NotificationEventType.MEMBER_JOINED ->
+                if (actor != null) {
+                    context.getString(R.string.notif_body_member_joined_detail, actor)
+                } else {
+                    context.getString(R.string.notif_body_member_joined_generic)
+                }
+            NotificationEventType.SETTLEMENT_REQUESTED ->
+                if (actor != null && amountText != null) {
+                    context.getString(
+                        R.string.notif_body_settlement_requested_detail,
+                        actor,
+                        amountText
+                    )
+                } else {
+                    context.getString(R.string.notif_body_settlement_requested_generic)
+                }
+            NotificationEventType.SETTLEMENT_CONFIRMED ->
+                if (actor != null && amountText != null) {
+                    context.getString(
+                        R.string.notif_body_settlement_confirmed_detail,
+                        actor,
+                        amountText
+                    )
+                } else {
+                    context.getString(R.string.notif_body_settlement_confirmed_generic)
+                }
+            NotificationEventType.SETTLEMENT_REJECTED ->
+                if (actor != null && amountText != null) {
+                    context.getString(
+                        R.string.notif_body_settlement_rejected_detail,
+                        actor,
+                        amountText
+                    )
+                } else {
+                    context.getString(R.string.notif_body_settlement_rejected_generic)
+                }
+            NotificationEventType.SETTLEMENT_CANCELLED ->
+                context.getString(R.string.notif_body_settlement_cancelled_generic)
+            NotificationEventType.UNKNOWN -> context.getString(R.string.notif_body_generic)
+        }
+    }
+
+    private fun formatNotificationTime(createdAt: String): String =
+        if (createdAt.length >= TIME_PREFIX_LENGTH) {
+            createdAt.substring(0, TIME_PREFIX_LENGTH).replace('T', ' ')
+        } else {
+            createdAt
+        }
 
     @Suppress("ReturnCount")
     fun debts(
@@ -230,4 +331,5 @@ internal object FidelityUiMapper {
     private const val STATUS_REJECTED = "rejected"
     private const val STATUS_CANCELLED = "cancelled"
     private const val STATUS_REVERSAL = "reversal"
+    private const val TIME_PREFIX_LENGTH = 16
 }

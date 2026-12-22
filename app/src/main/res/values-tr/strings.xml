@@ -142,4 +142,25 @@
     <string name="feedback_payment_confirmed">Ödeme onaylandı.</string>
     <string name="feedback_payment_rejected">Ödeme talebi reddedildi.</string>
     <string name="feedback_payment_cancelled">Ödeme talebi iptal edildi.</string>
+    <string name="notif_channel_household_name">Ev Bildirimleri</string>
+    <string name="notif_channel_household_desc">Yeni gider, üye katılımı ve ödeme talepleri için bildirimler.</string>
+    <string name="notif_title_expense_created">Yeni gider eklendi</string>
+    <string name="notif_body_expense_created_detail">%1$s, %2$s için %3$s tutarında gider ekledi.</string>
+    <string name="notif_body_expense_created_generic">Evinde yeni bir ortak gider kaydedildi.</string>
+    <string name="notif_title_member_joined">Eve yeni üye katıldı</string>
+    <string name="notif_body_member_joined_detail">%1$s ortak evine katıldı.</string>
+    <string name="notif_body_member_joined_generic">Ortak evine yeni bir üye katıldı.</string>
+    <string name="notif_title_settlement_requested">Ödeme talebi geldi</string>
+    <string name="notif_body_settlement_requested_detail">%1$s, %2$s tutarında ödeme onayı istedi.</string>
+    <string name="notif_body_settlement_requested_generic">Onayını bekleyen yeni bir ödeme talebi var.</string>
+    <string name="notif_title_settlement_confirmed">Ödeme onaylandı</string>
+    <string name="notif_body_settlement_confirmed_detail">%1$s, %2$s tutarındaki ödemeni onayladı.</string>
+    <string name="notif_body_settlement_confirmed_generic">Gönderdiğin ödeme talebi onaylandı.</string>
+    <string name="notif_title_settlement_rejected">Ödeme reddedildi</string>
+    <string name="notif_body_settlement_rejected_detail">%1$s, %2$s tutarındaki ödeme talebini reddetti.</string>
+    <string name="notif_body_settlement_rejected_generic">Gönderdiğin ödeme talebi reddedildi.</string>
+    <string name="notif_title_settlement_cancelled">Ödeme talebi iptal edildi</string>
+    <string name="notif_body_settlement_cancelled_generic">Bekleyen bir ödeme talebi iptal edildi.</string>
+    <string name="notif_title_generic">Ev bildirimi</string>
+    <string name="notif_body_generic">Ortak evinde yeni bir güncelleme var.</string>
 </resources>

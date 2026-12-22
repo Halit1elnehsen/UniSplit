@@ -25,6 +25,11 @@ import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.household.InvitationToken
 import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.notification.NotificationError
+import com.unisplit.domain.notification.NotificationFeed
+import com.unisplit.domain.notification.NotificationItem
+import com.unisplit.domain.notification.NotificationRepository
+import com.unisplit.domain.notification.NotificationResult
 import com.unisplit.domain.realtime.HouseholdRealtimeEvent
 import com.unisplit.domain.realtime.HouseholdRealtimeRepository
 import com.unisplit.domain.settlement.RequestSettlementParams
@@ -87,6 +92,8 @@ data class DashboardUiState(
     val expenses: List<ExpenseSummary> = emptyList(),
     val categories: List<ExpenseCategory> = emptyList(),
     val settlements: List<SettlementRecord> = emptyList(),
+    val notifications: List<NotificationItem> = emptyList(),
+    val unreadNotificationsCount: Int = 0,
     val expenseRevisionHistory: Map<String, List<ExpenseRevision>> = emptyMap(),
     val activeInvitationCode: String? = null,
     val invitationTokenCandidate: String? = null,
@@ -117,7 +124,7 @@ enum class DashboardLoadError {
 }
 
 @HiltViewModel
-@Suppress("TooManyFunctions", "LargeClass")
+@Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
 class DashboardViewModel @Inject constructor(
     private val householdRepository: HouseholdRepository,
     private val balanceRepository: HouseholdBalanceRepository,
@@ -125,7 +132,8 @@ class DashboardViewModel @Inject constructor(
     private val settlementRepository: SettlementRepository,
     private val invitationTokenGenerator: InvitationTokenGenerator,
     private val realtimeRepository: HouseholdRealtimeRepository =
-        HouseholdRealtimeRepository { emptyFlow() }
+        HouseholdRealtimeRepository { emptyFlow() },
+    private val notificationRepository: NotificationRepository = NoOpNotificationRepository
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
@@ -138,6 +146,7 @@ class DashboardViewModel @Inject constructor(
     private var activeSyncJob: Job? = null
     private var pendingResync = false
     private var pendingPullRefresh = false
+    private var activePushToken: String? = null
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
@@ -160,6 +169,7 @@ class DashboardViewModel @Inject constructor(
         pendingResync = false
         pendingPullRefresh = false
         boundUserId = null
+        activePushToken = null
         operationKeys.clear()
         mutableState.value = DashboardUiState()
     }
@@ -248,6 +258,8 @@ class DashboardViewModel @Inject constructor(
                             expenses = emptyList(),
                             categories = emptyList(),
                             settlements = emptyList(),
+                            notifications = emptyList(),
+                            unreadNotificationsCount = 0,
                             error = null
                         )
                     }
@@ -338,12 +350,16 @@ class DashboardViewModel @Inject constructor(
         val settlementsTask = viewModelScope.async {
             settlementRepository.listHouseholdSettlements(household.householdId)
         }
+        val notificationsTask = viewModelScope.async {
+            notificationRepository.listNotifications(household.householdId)
+        }
         applyLoadedResources(
             balance = balanceTask.await(),
             periodBalance = periodBalanceTask.await(),
             expenses = expensesTask.await(),
             categories = categoriesTask.await(),
             settlements = settlementsTask.await(),
+            notifications = notificationsTask.await(),
             preserveExistingOnFailure = preserveExistingOnFailure,
             notifyFailure = notifyFailure
         )
@@ -372,18 +388,20 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "LongMethod")
     private fun applyLoadedResources(
         balance: BalanceResult<HouseholdBalance>,
         periodBalance: BalanceResult<HouseholdPeriodBalance>,
         expenses: ExpenseResult<List<ExpenseSummary>>,
         categories: ExpenseResult<List<ExpenseCategory>>,
         settlements: SettlementResult<List<SettlementRecord>>,
+        notifications: NotificationResult<NotificationFeed>,
         preserveExistingOnFailure: Boolean,
         notifyFailure: Boolean
     ) {
         val failureError = firstResourceLoadError(balance, expenses, categories, settlements)
         val failed = failureError != null
+        val loadedFeed = (notifications as? NotificationResult.Success)?.value
         mutableState.update { old ->
             val loadedCategories = resolveOrPreserve(
                 (categories as? ExpenseResult.Success)?.value,
@@ -422,6 +440,17 @@ class DashboardViewModel @Inject constructor(
                     emptyList(),
                     preserveExistingOnFailure
                 ),
+                notifications = loadedFeed?.items ?: if (preserveExistingOnFailure) {
+                    old.notifications
+                } else {
+                    emptyList()
+                },
+                unreadNotificationsCount =
+                loadedFeed?.unreadCount ?: if (preserveExistingOnFailure) {
+                    old.unreadNotificationsCount
+                } else {
+                    0
+                },
                 error = if (failed && !preserveExistingOnFailure) {
                     failureError
                 } else {
@@ -459,6 +488,12 @@ class DashboardViewModel @Inject constructor(
     fun setLocale(locale: String) {
         if (locale !in setOf("tr", "en", "ar") || selectedLocale == locale) return
         selectedLocale = locale
+        val tokenToSync = activePushToken
+        if (!tokenToSync.isNullOrBlank() && mutableState.value.userId.isNotBlank()) {
+            viewModelScope.launch {
+                notificationRepository.registerPushToken(token = tokenToSync, locale = locale)
+            }
+        }
         val householdId = mutableState.value.household?.householdId ?: return
         viewModelScope.launch {
             when (val result = expenseRepository.listCategories(locale)) {
@@ -466,6 +501,120 @@ class DashboardViewModel @Inject constructor(
                     it.copy(categories = result.value)
                 }
                 is ExpenseResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    fun registerPushToken(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty() || mutableState.value.userId.isBlank()) return
+        activePushToken = trimmed
+        viewModelScope.launch {
+            notificationRepository.registerPushToken(
+                token = trimmed,
+                platform = NotificationRepository.PLATFORM_ANDROID,
+                locale = currentLocale()
+            )
+        }
+    }
+
+    /**
+     * Flushes any pending offline-sign-out token and registers the current device token.
+     * Returns true only when [pendingUnregisterToken] was cleanly resolved on the server
+     * (unregistered or atomically reassigned via register_push_token) and may be cleared.
+     */
+    suspend fun syncPushTokens(currentToken: String?, pendingUnregisterToken: String?): Boolean {
+        val current = currentToken?.trim().orEmpty()
+        val pending = pendingUnregisterToken?.trim().orEmpty()
+        if (mutableState.value.userId.isBlank()) return false
+
+        val pendingResolved = when {
+            pending.isEmpty() -> true
+            pending != current -> {
+                val res = notificationRepository.unregisterPushToken(pending)
+                res is NotificationResult.Success && res.value
+            }
+            else -> false
+        }
+
+        val registerSucceeded = if (current.isNotEmpty()) {
+            activePushToken = current
+            notificationRepository.registerPushToken(
+                token = current,
+                platform = NotificationRepository.PLATFORM_ANDROID,
+                locale = currentLocale()
+            ) is NotificationResult.Success
+        } else {
+            false
+        }
+
+        return if (pending.isNotEmpty() && pending == current) {
+            registerSucceeded
+        } else {
+            pendingResolved
+        }
+    }
+
+    suspend fun unregisterPushTokenBeforeSignOut(token: String? = null): Boolean {
+        val candidate = (token ?: activePushToken)?.trim().orEmpty()
+        activePushToken = null
+        return if (candidate.isNotEmpty()) {
+            val res = notificationRepository.unregisterPushToken(candidate)
+            res is NotificationResult.Success && res.value
+        } else {
+            true
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        val trimmed = notificationId.trim()
+        if (trimmed.isEmpty()) return
+        val existing = mutableState.value.notifications.firstOrNull { it.id == trimmed }
+        if (existing != null && existing.isRead) return
+        val optimisticallyDecremented = existing != null && !existing.isRead
+        if (optimisticallyDecremented) {
+            val nowIso = AppTime.today().toString()
+            mutableState.update { old ->
+                val updated = old.notifications.map { item ->
+                    if (item.id == trimmed && !item.isRead) item.copy(readAt = nowIso) else item
+                }
+                old.copy(
+                    notifications = updated,
+                    unreadNotificationsCount = (old.unreadNotificationsCount - 1).coerceAtLeast(0)
+                )
+            }
+        }
+        viewModelScope.launch {
+            when (val result = notificationRepository.markRead(trimmed)) {
+                is NotificationResult.Success -> {
+                    if (!optimisticallyDecremented && result.value) {
+                        mutableState.update { old ->
+                            old.copy(
+                                unreadNotificationsCount =
+                                (old.unreadNotificationsCount - 1).coerceAtLeast(0)
+                            )
+                        }
+                    }
+                }
+                is NotificationResult.Failure -> refresh()
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val householdId = mutableState.value.household?.householdId ?: return
+        val nowIso = AppTime.today().toString()
+        mutableState.update { old ->
+            old.copy(
+                notifications = old.notifications.map { item ->
+                    if (item.isRead) item else item.copy(readAt = nowIso)
+                },
+                unreadNotificationsCount = 0
+            )
+        }
+        viewModelScope.launch {
+            if (notificationRepository.markAllRead(householdId) is NotificationResult.Failure) {
+                refresh()
             }
         }
     }
@@ -959,4 +1108,28 @@ class DashboardViewModel @Inject constructor(
         const val MAX_INVITATION_COLLISION_ATTEMPTS = 3
         const val REALTIME_DEBOUNCE_MS = 250L
     }
+}
+
+private object NoOpNotificationRepository : NotificationRepository {
+    override suspend fun listNotifications(
+        householdId: String,
+        limit: Int,
+        offset: Int
+    ): NotificationResult<NotificationFeed> =
+        NotificationResult.Failure(NotificationError.NotConfigured)
+
+    override suspend fun markRead(notificationId: String): NotificationResult<Boolean> =
+        NotificationResult.Failure(NotificationError.NotConfigured)
+
+    override suspend fun markAllRead(householdId: String): NotificationResult<Int> =
+        NotificationResult.Failure(NotificationError.NotConfigured)
+
+    override suspend fun registerPushToken(
+        token: String,
+        platform: String,
+        locale: String
+    ): NotificationResult<Unit> = NotificationResult.Failure(NotificationError.NotConfigured)
+
+    override suspend fun unregisterPushToken(token: String): NotificationResult<Boolean> =
+        NotificationResult.Failure(NotificationError.NotConfigured)
 }

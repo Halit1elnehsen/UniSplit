@@ -24,3 +24,6 @@ captures/
 **/signing.properties
 **/.secrets/
 *.der
+google-services.json
+**/google-services.json
+*firebase-adminsdk*.json
