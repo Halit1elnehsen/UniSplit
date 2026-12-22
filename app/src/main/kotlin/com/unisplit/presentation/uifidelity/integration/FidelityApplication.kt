@@ -169,6 +169,8 @@ fun FidelityApplication(
             DashboardFeedback.REFRESH_FAILED ->
                 (state.actionError?.messageResource() ?: R.string.dashboard_error_general) to
                     FidelityToastType.ERROR
+            DashboardFeedback.RECEIPT_UPLOAD_FAILED ->
+                R.string.feedback_receipt_upload_failed to FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     } ?: accountState.feedback?.let { accountFeedback ->
@@ -357,11 +359,11 @@ fun FidelityApplication(
                         FidelityRoute.EXPENSES -> {
                             val nowMs = System.currentTimeMillis()
                             val visibleActiveIds = ExpenseVisibilityPolicy.filterActiveList(
-                                state.expenses,
-                                nowMs
+                                state.expenses
                             ).mapTo(hashSetOf()) { it.expenseId }
                             val paidIds = ExpenseVisibilityPolicy.filterPaidExpenses(
-                                state.expenses
+                                state.expenses,
+                                nowMs
                             ).mapTo(hashSetOf()) { it.expenseId }
                             ExpensesListFidelityScreen(
                                 periodLabel = state.periodBalance?.period?.let {
@@ -388,8 +390,10 @@ fun FidelityApplication(
                             )
                         }
                         FidelityRoute.PAID_EXPENSES -> {
+                            val nowMs = System.currentTimeMillis()
                             val paidIds = ExpenseVisibilityPolicy.filterPaidExpenses(
-                                state.expenses
+                                state.expenses,
+                                nowMs
                             ).mapTo(hashSetOf()) { it.expenseId }
                             PaidExpensesFidelityScreen(
                                 expenses = expenses.filter { it.expenseId in paidIds },

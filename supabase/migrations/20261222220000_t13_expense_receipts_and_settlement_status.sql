@@ -1,5 +1,5 @@
 -- T13: Expense receipts (private storage bucket + append-only unisplit_security.expense_receipts)
--- and server-derived settlement status (is_settled, settled_at) for Paid Expenses & 7-day auto-hide.
+-- and deterministic FIFO per-expense settlement status (is_settled, settled_at).
 -- Preserves T02/T03 invariants: 18 public tables, 8 unisplit_security SECURITY DEFINER helpers,
 -- append-only financial history, zero direct client writes.
 
@@ -72,7 +72,162 @@ CREATE POLICY receipts_insert_active_member
     );
 
 -- ============================================================================
--- RPC: attach_expense_receipt
+-- Helper (SECURITY INVOKER): Deterministic FIFO per-expense settlement status
+-- ============================================================================
+-- Allocates confirmed settlements (net of reversals) and mutual counter-expense
+-- offsets chronologically to the oldest pairwise expense obligations first
+-- (ORDER BY expense_date ASC, created_at ASC, expense_id ASC).
+-- Guarantees:
+-- - Partial payments settle oldest expenses first.
+-- - Adding a new expense never re-opens an already-settled older expense.
+-- - Mutual offsetting between two members settles covered expenses accurately.
+-- - Reversing a confirmed settlement removes its credit and re-opens uncovered expenses.
+CREATE OR REPLACE FUNCTION unisplit_security.expense_settlement_status(p_household_id uuid)
+RETURNS TABLE(
+    expense_id uuid,
+    is_settled boolean,
+    settled_at timestamptz
+)
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+    WITH active_expenses AS (
+        SELECT
+            e.id AS expense_id,
+            e.created_at AS expense_created_at,
+            r.id AS revision_id,
+            r.payer_member_id AS creditor_id,
+            r.expense_date,
+            r.created_at AS revision_created_at,
+            r.status
+          FROM public.expenses e
+          JOIN public.expense_revisions r
+            ON r.household_id = e.household_id
+           AND r.expense_id = e.id
+           AND r.id = e.current_revision_id
+         WHERE e.household_id = p_household_id
+    ),
+    obligations AS (
+        SELECT
+            ae.expense_id,
+            s.member_id AS debtor_id,
+            ae.creditor_id,
+            s.amount_minor::numeric AS amount_num,
+            sum(s.amount_minor::numeric) OVER (
+                PARTITION BY s.member_id, ae.creditor_id
+                ORDER BY ae.expense_date ASC, ae.expense_created_at ASC, ae.expense_id ASC
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+            ) AS cum_obligation_end
+          FROM active_expenses ae
+          JOIN public.expense_splits s
+            ON s.household_id = p_household_id
+           AND s.revision_id = ae.revision_id
+         WHERE ae.status = 'active'
+           AND s.member_id <> ae.creditor_id
+           AND s.amount_minor > 0
+    ),
+    -- Source A: Confirmed settlements minus confirmed reversals (pending excluded).
+    settlement_credits AS (
+        SELECT
+            st.payer_member_id AS debtor_id,
+            st.receiver_member_id AS creditor_id,
+            (
+                st.amount_minor::numeric - coalesce(
+                    (
+                        SELECT sum(rv.amount_minor::numeric)
+                          FROM public.settlement_reversals rv
+                         WHERE rv.household_id = st.household_id
+                           AND rv.original_settlement_id = st.id
+                    ),
+                    0::numeric
+                )
+            ) AS credit_num,
+            coalesce(st.resolved_at, st.created_at) AS credit_at,
+            st.id AS sort_id
+          FROM public.settlements st
+         WHERE st.household_id = p_household_id
+           AND st.status = 'confirmed'
+    ),
+    -- Source B: Mutual counter-expenses where debtor paid a share for creditor.
+    counter_expense_credits AS (
+        SELECT
+            ae.creditor_id AS debtor_id,
+            s.member_id AS creditor_id,
+            s.amount_minor::numeric AS credit_num,
+            ae.revision_created_at AS credit_at,
+            ae.expense_id AS sort_id
+          FROM active_expenses ae
+          JOIN public.expense_splits s
+            ON s.household_id = p_household_id
+           AND s.revision_id = ae.revision_id
+         WHERE ae.status = 'active'
+           AND s.member_id <> ae.creditor_id
+           AND s.amount_minor > 0
+    ),
+    all_credits AS (
+        SELECT
+            c.debtor_id,
+            c.creditor_id,
+            c.credit_at,
+            sum(c.credit_num) OVER (
+                PARTITION BY c.debtor_id, c.creditor_id
+                ORDER BY c.credit_at ASC, c.sort_id ASC
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+            ) AS cum_credit_end
+          FROM (
+              SELECT debtor_id, creditor_id, credit_num, credit_at, sort_id
+                FROM settlement_credits
+               WHERE credit_num > 0
+              UNION ALL
+              SELECT debtor_id, creditor_id, credit_num, credit_at, sort_id
+                FROM counter_expense_credits
+               WHERE credit_num > 0
+          ) c
+    ),
+    obligation_coverage AS (
+        SELECT
+            o.expense_id,
+            (
+                SELECT min(ac.credit_at)
+                  FROM all_credits ac
+                 WHERE ac.debtor_id = o.debtor_id
+                   AND ac.creditor_id = o.creditor_id
+                   AND ac.cum_credit_end >= o.cum_obligation_end
+            ) AS covered_at
+          FROM obligations o
+    ),
+    expense_rollup AS (
+        SELECT
+            oc.expense_id,
+            bool_and(oc.covered_at IS NOT NULL) AS all_covered,
+            max(oc.covered_at) AS max_covered_at
+          FROM obligation_coverage oc
+         GROUP BY oc.expense_id
+    )
+    SELECT
+        ae.expense_id,
+        CASE
+            WHEN ae.status <> 'active' THEN false
+            WHEN er.expense_id IS NULL THEN true
+            ELSE er.all_covered
+        END AS is_settled,
+        CASE
+            WHEN ae.status <> 'active' THEN NULL::timestamptz
+            WHEN er.expense_id IS NULL THEN ae.revision_created_at
+            WHEN er.all_covered THEN er.max_covered_at
+            ELSE NULL::timestamptz
+        END AS settled_at
+      FROM active_expenses ae
+      LEFT JOIN expense_rollup er
+        ON er.expense_id = ae.expense_id
+$$;
+
+ALTER FUNCTION unisplit_security.expense_settlement_status(uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION unisplit_security.expense_settlement_status(uuid) FROM PUBLIC, anon, authenticated;
+
+-- ============================================================================
+-- RPC: attach_expense_receipt (verifies Storage object existence & ownership)
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.attach_expense_receipt(
     p_household_id uuid,
@@ -135,6 +290,27 @@ BEGIN
         RETURN unisplit_security.household_error('FORBIDDEN');
     END IF;
 
+    -- Verify the file actually exists in private Storage bucket 'receipts' and is owned by caller
+    -- (or was already legitimately attached to an earlier revision of this exact expense).
+    IF NOT EXISTS (
+        SELECT 1
+          FROM storage.objects o
+         WHERE o.bucket_id = 'receipts'
+           AND o.name = v_path
+           AND (
+               o.owner = v_user
+               OR EXISTS (
+                   SELECT 1
+                     FROM unisplit_security.expense_receipts existing_r
+                    WHERE existing_r.household_id = p_household_id
+                      AND existing_r.expense_id = p_expense_id
+                      AND existing_r.storage_path = v_path
+               )
+           )
+    ) THEN
+        RETURN unisplit_security.household_error('RECEIPT_NOT_FOUND');
+    END IF;
+
     INSERT INTO unisplit_security.expense_receipts (
         household_id,
         expense_id,
@@ -163,7 +339,7 @@ END;
 $$;
 
 -- ============================================================================
--- Update list_household_expenses to include receipt_path, is_settled, settled_at
+-- Update list_household_expenses using FIFO expense_settlement_status()
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.list_household_expenses(
     p_household_id uuid,
@@ -192,120 +368,34 @@ BEGIN
         RETURN unisplit_security.household_error('FORBIDDEN');
     END IF;
 
-    WITH current_debts AS (
-        SELECT
-            CASE WHEN b.signed_minor > 0 THEN b.low_member_id ELSE b.high_member_id END AS debtor_id,
-            CASE WHEN b.signed_minor > 0 THEN b.high_member_id ELSE b.low_member_id END AS creditor_id
-          FROM unisplit_security.pairwise_balances(p_household_id) b
-    ),
-    expense_rows AS (
-        SELECT
-            e.id AS expense_id,
-            e.created_by_member_id,
-            e.created_at,
-            r.id AS revision_id,
-            r.version,
-            r.payer_member_id,
-            r.amount_minor,
-            r.category_id,
-            r.expense_date,
-            r.description,
-            r.reason,
-            r.changed_by_member_id,
-            r.status,
-            r.created_at AS revision_created_at,
-            er.storage_path AS receipt_path,
-            (
-                SELECT count(*)::integer
-                  FROM public.expense_revisions rc
-                 WHERE rc.household_id = e.household_id
-                   AND rc.expense_id = e.id
-            ) AS revision_count,
-            CASE
-                WHEN r.status <> 'active' THEN false
-                WHEN EXISTS (
-                    SELECT 1
-                      FROM public.expense_splits s
-                      JOIN current_debts d
-                        ON d.debtor_id = s.member_id
-                       AND d.creditor_id = r.payer_member_id
-                     WHERE s.household_id = r.household_id
-                       AND s.revision_id = r.id
-                       AND s.member_id <> r.payer_member_id
-                       AND s.amount_minor > 0
-                ) THEN false
-                WHEN EXISTS (
-                    SELECT 1
-                      FROM public.expense_splits s
-                      JOIN public.settlements st
-                        ON st.household_id = r.household_id
-                       AND st.payer_member_id = s.member_id
-                       AND st.receiver_member_id = r.payer_member_id
-                       AND st.status = 'pending'
-                     WHERE s.household_id = r.household_id
-                       AND s.revision_id = r.id
-                       AND s.member_id <> r.payer_member_id
-                       AND s.amount_minor > 0
-                ) THEN false
-                ELSE true
-            END AS is_settled
-          FROM public.expenses e
-          JOIN public.expense_revisions r
-            ON r.household_id = e.household_id
-           AND r.expense_id = e.id
-           AND r.id = e.current_revision_id
-          LEFT JOIN unisplit_security.expense_receipts er
-            ON er.household_id = r.household_id
-           AND er.revision_id = r.id
-         WHERE e.household_id = p_household_id
-         ORDER BY r.expense_date DESC, e.created_at DESC, e.id DESC
-         LIMIT p_limit
-        OFFSET p_offset
-    )
     SELECT coalesce(jsonb_agg(item), '[]'::jsonb)
       INTO v_items
       FROM (
           SELECT jsonb_build_object(
-              'expense_id', x.expense_id,
-              'created_by_member_id', x.created_by_member_id,
-              'created_at', x.created_at,
-              'revision_count', x.revision_count,
-              'is_settled', x.is_settled,
-              'settled_at', CASE
-                  WHEN NOT x.is_settled THEN NULL
-                  ELSE coalesce(
-                      (
-                          SELECT max(st.resolved_at)
-                            FROM public.settlements st
-                           WHERE st.household_id = p_household_id
-                             AND st.status = 'confirmed'
-                             AND st.receiver_member_id = x.payer_member_id
-                             AND st.resolved_at >= x.revision_created_at
-                             AND EXISTS (
-                                 SELECT 1
-                                   FROM public.expense_splits s
-                                  WHERE s.household_id = p_household_id
-                                    AND s.revision_id = x.revision_id
-                                    AND s.member_id = st.payer_member_id
-                                    AND s.member_id <> x.payer_member_id
-                             )
-                      ),
-                      x.revision_created_at
-                  )
-              END,
+              'expense_id', e.id,
+              'created_by_member_id', e.created_by_member_id,
+              'created_at', e.created_at,
+              'revision_count', (
+                  SELECT count(*)::integer
+                    FROM public.expense_revisions rc
+                   WHERE rc.household_id = e.household_id
+                     AND rc.expense_id = e.id
+              ),
+              'is_settled', coalesce(es.is_settled, false),
+              'settled_at', es.settled_at,
               'current_revision', jsonb_build_object(
-                  'revision_id', x.revision_id,
-                  'version', x.version,
-                  'payer_member_id', x.payer_member_id,
-                  'amount_minor', x.amount_minor,
-                  'category_id', x.category_id,
-                  'expense_date', x.expense_date,
-                  'description', x.description,
-                  'reason', x.reason,
-                  'changed_by_member_id', x.changed_by_member_id,
-                  'status', x.status,
-                  'created_at', x.revision_created_at,
-                  'receipt_path', x.receipt_path,
+                  'revision_id', r.id,
+                  'version', r.version,
+                  'payer_member_id', r.payer_member_id,
+                  'amount_minor', r.amount_minor,
+                  'category_id', r.category_id,
+                  'expense_date', r.expense_date,
+                  'description', r.description,
+                  'reason', r.reason,
+                  'changed_by_member_id', r.changed_by_member_id,
+                  'status', r.status,
+                  'created_at', r.created_at,
+                  'receipt_path', er.storage_path,
                   'splits', (
                       SELECT coalesce(
                           jsonb_agg(
@@ -318,12 +408,25 @@ BEGIN
                           '[]'::jsonb
                       )
                         FROM public.expense_splits s
-                       WHERE s.household_id = p_household_id
-                         AND s.revision_id = x.revision_id
+                       WHERE s.household_id = r.household_id
+                         AND s.revision_id = r.id
                   )
               )
           ) AS item
-            FROM expense_rows x
+            FROM public.expenses e
+            JOIN public.expense_revisions r
+              ON r.household_id = e.household_id
+             AND r.expense_id = e.id
+             AND r.id = e.current_revision_id
+            LEFT JOIN unisplit_security.expense_settlement_status(p_household_id) es
+              ON es.expense_id = e.id
+            LEFT JOIN unisplit_security.expense_receipts er
+              ON er.household_id = r.household_id
+             AND er.revision_id = r.id
+           WHERE e.household_id = p_household_id
+           ORDER BY r.expense_date DESC, e.created_at DESC, e.id DESC
+           LIMIT p_limit
+          OFFSET p_offset
       ) sub;
 
     RETURN jsonb_build_object('ok', true, 'data', jsonb_build_object('expenses', v_items));

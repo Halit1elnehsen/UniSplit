@@ -210,8 +210,9 @@
     <string name="exp_paid_title">Paid Expenses</string>
     <string name="exp_paid_button">Paid</string>
     <string name="exp_paid_badge">Paid</string>
-    <string name="exp_paid_subtitle">Fully settled expenses are archived here after 7 days while preserving financial history.</string>
+    <string name="exp_paid_subtitle">Fully paid expenses are shown here for 7 days and then hidden while preserving financial history.</string>
     <string name="exp_paid_empty">No fully paid expenses yet.</string>
     <string name="feedback_expense_updated">Expense updated and debts recalculated.</string>
     <string name="feedback_expense_cancelled">Expense cancelled.</string>
+    <string name="feedback_receipt_upload_failed">Expense saved, but receipt upload failed. Tap save to retry attaching the receipt.</string>
 </resources>

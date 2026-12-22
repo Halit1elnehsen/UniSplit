@@ -79,8 +79,17 @@ enum class DashboardFeedback {
     PAYMENT_REJECTED,
     PAYMENT_CANCELLED,
     ACTION_FAILED,
-    REFRESH_FAILED
+    REFRESH_FAILED,
+    RECEIPT_UPLOAD_FAILED
 }
+
+private data class PendingReceiptAttachTarget(
+    val householdId: String,
+    val expenseId: String,
+    val revisionId: String,
+    val isEdit: Boolean,
+    val uploadedStoragePath: String? = null
+)
 
 class ReceiptDraft(val id: Long, val bytes: ByteArray, val contentType: String = "image/jpeg") {
     override fun equals(other: Any?): Boolean = other is ReceiptDraft && other.id == id
@@ -162,6 +171,7 @@ class DashboardViewModel @Inject constructor(
     private var pendingResync = false
     private var pendingPullRefresh = false
     private var activePushToken: String? = null
+    private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
@@ -173,6 +183,7 @@ class DashboardViewModel @Inject constructor(
         boundUserId = userId
         selectedLocale = systemLocale()
         operationKeys.clear()
+        pendingReceiptRetryTarget = null
         mutableState.value = DashboardUiState(userId = userId, userEmail = email)
         refresh()
     }
@@ -186,6 +197,7 @@ class DashboardViewModel @Inject constructor(
         boundUserId = null
         activePushToken = null
         operationKeys.clear()
+        pendingReceiptRetryTarget = null
         mutableState.value = DashboardUiState()
     }
 
@@ -850,6 +862,7 @@ class DashboardViewModel @Inject constructor(
 
     fun onReceiptSelected(bytes: ByteArray, contentType: String = "image/jpeg") {
         if (bytes.isEmpty()) return
+        pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
         mutableState.update {
             it.copy(
                 pendingReceipt = ReceiptDraft(
@@ -863,11 +876,13 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onReceiptCleared() {
+        pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
         mutableState.update { it.copy(pendingReceipt = null, existingReceiptPath = null) }
     }
 
     fun prepareAddExpense() {
         clearExpenseMutationKeys()
+        pendingReceiptRetryTarget = null
         val snapshot = mutableState.value
         val household = snapshot.household
         val defaultCategory = snapshot.categories.firstOrNull()?.id.orEmpty()
@@ -896,6 +911,7 @@ class DashboardViewModel @Inject constructor(
         val expense = snapshot.expenses.firstOrNull { it.expenseId == expenseId } ?: return
         val rev = expense.currentRevision
         clearExpenseMutationKeys()
+        pendingReceiptRetryTarget = null
         val participantIds = rev.splits.map { it.memberId }.toSet()
         val equalCheck = ExpenseSplitCalculator.calculateEqualSplits(
             total = rev.amount,
@@ -984,6 +1000,17 @@ class DashboardViewModel @Inject constructor(
     @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
     fun createExpense() {
         val snapshot = mutableState.value
+        val retryTarget = pendingReceiptRetryTarget
+        if (retryTarget != null) {
+            mutate {
+                attemptReceiptAttachAndFinish(
+                    target = retryTarget,
+                    pending = snapshot.pendingReceipt,
+                    existingPath = snapshot.existingReceiptPath
+                )
+            }
+            return
+        }
         val household = snapshot.household ?: return fail()
         val amountMinor = MoneyText.parseMinor(snapshot.expenseAmount)
             ?.takeIf {
@@ -1077,66 +1104,105 @@ class DashboardViewModel @Inject constructor(
             when (result) {
                 is ExpenseResult.Success -> {
                     val saved = result.value
-                    attachPendingOrExistingReceipt(
+                    clearExpenseMutationKeys()
+                    val target = PendingReceiptAttachTarget(
                         householdId = household.householdId,
                         expenseId = saved.expenseId,
                         revisionId = saved.revisionId,
+                        isEdit = editingId != null
+                    )
+                    attemptReceiptAttachAndFinish(
+                        target = target,
                         pending = snapshot.pendingReceipt,
                         existingPath = snapshot.existingReceiptPath
                     )
-                    clearExpenseMutationKeys()
-                    mutableState.update {
-                        it.copy(
-                            expenseAmount = "",
-                            expenseDescription = "",
-                            expenseDateIso = AppTime.today().toString(),
-                            expenseMode = ExpenseEntryMode.EQUAL,
-                            customAmounts = emptyMap(),
-                            editingExpenseId = null,
-                            editingExpectedVersion = null,
-                            pendingReceipt = null,
-                            existingReceiptPath = null,
-                            expenseRevisionHistory = it.expenseRevisionHistory - saved.expenseId,
-                            route = DashboardRoute.EXPENSES,
-                            feedback = if (editingId != null) {
-                                DashboardFeedback.EXPENSE_UPDATED
-                            } else {
-                                DashboardFeedback.EXPENSE_CREATED
-                            }
-                        )
-                    }
-                    refresh()
                 }
                 is ExpenseResult.Failure -> fail(result.error.toLoadError())
             }
         }
     }
 
-    private suspend fun attachPendingOrExistingReceipt(
-        householdId: String,
-        expenseId: String,
-        revisionId: String,
+    private suspend fun attemptReceiptAttachAndFinish(
+        target: PendingReceiptAttachTarget,
         pending: ReceiptDraft?,
         existingPath: String?
     ) {
-        val targetPath = when {
+        val hasReceiptToAttach =
+            target.uploadedStoragePath != null || pending != null || !existingPath.isNullOrBlank()
+        if (!hasReceiptToAttach) {
+            finishExpenseSave(target.expenseId, target.isEdit)
+            return
+        }
+        val resolvedPath: String = when {
+            !target.uploadedStoragePath.isNullOrBlank() -> target.uploadedStoragePath
             pending != null -> {
-                val uploaded = expenseRepository.uploadReceipt(
-                    householdId = householdId,
-                    bytes = pending.bytes,
-                    contentType = pending.contentType
-                )
-                if (uploaded is ExpenseResult.Success) uploaded.value else null
+                when (
+                    val uploaded = expenseRepository.uploadReceipt(
+                        householdId = target.householdId,
+                        bytes = pending.bytes,
+                        contentType = pending.contentType
+                    )
+                ) {
+                    is ExpenseResult.Success -> uploaded.value
+                    is ExpenseResult.Failure -> {
+                        failReceiptAttach(target, uploaded.error.toLoadError())
+                        return
+                    }
+                }
             }
-            !existingPath.isNullOrBlank() -> existingPath
-            else -> null
-        } ?: return
-        expenseRepository.attachReceipt(
-            householdId = householdId,
-            expenseId = expenseId,
-            revisionId = revisionId,
-            storagePath = targetPath
-        )
+            else -> existingPath.orEmpty()
+        }
+        val withUploaded = target.copy(uploadedStoragePath = resolvedPath)
+        when (
+            val attached = expenseRepository.attachReceipt(
+                householdId = target.householdId,
+                expenseId = target.expenseId,
+                revisionId = target.revisionId,
+                storagePath = resolvedPath
+            )
+        ) {
+            is ExpenseResult.Success -> finishExpenseSave(target.expenseId, target.isEdit)
+            is ExpenseResult.Failure -> failReceiptAttach(
+                withUploaded,
+                attached.error.toLoadError()
+            )
+        }
+    }
+
+    private fun failReceiptAttach(target: PendingReceiptAttachTarget, error: DashboardLoadError) {
+        pendingReceiptRetryTarget = target
+        mutableState.update {
+            it.copy(
+                actionError = error,
+                feedback = DashboardFeedback.RECEIPT_UPLOAD_FAILED
+            )
+        }
+        refresh()
+    }
+
+    private fun finishExpenseSave(expenseId: String, isEdit: Boolean) {
+        pendingReceiptRetryTarget = null
+        mutableState.update {
+            it.copy(
+                expenseAmount = "",
+                expenseDescription = "",
+                expenseDateIso = AppTime.today().toString(),
+                expenseMode = ExpenseEntryMode.EQUAL,
+                customAmounts = emptyMap(),
+                editingExpenseId = null,
+                editingExpectedVersion = null,
+                pendingReceipt = null,
+                existingReceiptPath = null,
+                expenseRevisionHistory = it.expenseRevisionHistory - expenseId,
+                route = DashboardRoute.EXPENSES,
+                feedback = if (isEdit) {
+                    DashboardFeedback.EXPENSE_UPDATED
+                } else {
+                    DashboardFeedback.EXPENSE_CREATED
+                }
+            )
+        }
+        refresh()
     }
 
     fun preparePayment(creditorMemberId: String) {
