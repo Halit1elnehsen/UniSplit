@@ -147,6 +147,55 @@ class NotificationsRegressionTest {
         }
     }
 
+    @Test
+    fun coldStartNotificationTargetSurvivesLoadingAndOpensTargetScreenOnceReady() {
+        val originalLocale = Locale.forLanguageTag("tr-TR")
+        val savedLocale = Locale.getDefault()
+        Locale.setDefault(originalLocale)
+        try {
+            val markedIds = mutableListOf<String>()
+            var consumed = false
+            var uiState by mutableStateOf(DashboardUiState(userId = "u-1", isLoading = true))
+            var pendingTarget by mutableStateOf<NotificationNavigationTarget?>(
+                NotificationNavigationTarget(
+                    notificationId = "n-cold",
+                    route = FidelityRoute.PAYMENTS,
+                    entityId = "s-1",
+                    householdId = "h-1"
+                )
+            )
+
+            composeRule.setContent {
+                FidelityApplication(
+                    state = uiState,
+                    actions = sampleActions(onMarkNotificationRead = { markedIds += it }),
+                    isDarkTheme = false,
+                    onToggleTheme = {},
+                    onSignOut = {},
+                    pendingNotificationTarget = pendingTarget,
+                    onNotificationTargetConsumed = {
+                        consumed = true
+                        pendingTarget = null
+                    }
+                )
+            }
+
+            // While loading, target must NOT be consumed or dropped.
+            composeRule.waitForIdle()
+            assertEquals(false, consumed)
+            assertTrue(markedIds.isEmpty())
+
+            // Once household finishes loading, target is consumed and Payments screen opens.
+            uiState = sampleState()
+            composeRule.waitForIdle()
+            assertTrue(consumed)
+            assertEquals(listOf("n-cold"), markedIds)
+            composeRule.onNodeWithText("Ödeme Yönetimi").assertIsDisplayed()
+        } finally {
+            Locale.setDefault(savedLocale)
+        }
+    }
+
     private fun sampleState(): DashboardUiState = DashboardUiState(
         userId = "u-1",
         userEmail = "ali@example.edu",

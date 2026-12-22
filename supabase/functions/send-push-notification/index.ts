@@ -1,19 +1,19 @@
 // UniSplit T11-NOTIFICATIONS: Supabase Edge Function for Firebase Cloud Messaging (FCM HTTP v1).
-// Triggered by a Supabase Database Webhook on INSERT into public.notifications.
-// Uses only free-tier services (Supabase Edge Functions + Firebase Spark FCM HTTP v1).
+// Triggered by:
+//   1. Supabase Database Webhook on INSERT into public.notifications (type = "INSERT")
+//   2. Scheduled/manual retry sweep (type = "RETRY_FAILED") to safely reprocess failed and
+//      lease-expired processing deliveries.
 //
 // Security & reliability guarantees:
 // - Constant-time X-UniSplit-Webhook-Secret verification.
-// - Data-only FCM messages (no top-level `notification` block) so Android ALWAYS invokes
-//   UniSplitFirebaseMessagingService.onMessageReceived and verifies active_user_id == recipient_user_id,
-//   preventing old-account leaks after offline sign-out or account switching.
-// - Persistent PostgreSQL delivery deduplication via public.claim_push_delivery +
-//   public.notification_push_deliveries so webhook retries never re-send delivered messages.
-// - Bounded exponential backoff retries for transient FCM failures (429 / 5xx / network).
-// - Never reports failed delivery as HTTP 200 ok:true (returns HTTP 502 with ok:false when any
-//   claimed token fails delivery after retries).
+// - Data-only FCM messages so Android ALWAYS invokes UniSplitFirebaseMessagingService.onMessageReceived
+//   and verifies active_user_id == recipient_user_id.
+// - Persistent PostgreSQL delivery deduplication via claim_push_delivery / complete_push_delivery
+//   (checks complete_push_delivery result; never swallows DB completion errors).
+// - Bounded exponential backoff retries respecting FCM Retry-After headers (seconds or HTTP-date).
+// - Never reports failed delivery or failed completion as HTTP 200 ok:true (returns HTTP 502).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 interface NotificationRecord {
   id: string;
@@ -43,6 +43,17 @@ interface SendOutcome {
   error?: string;
 }
 
+interface DeliveryJob {
+  notification_id: string;
+  token_id: string;
+  household_id: string;
+  event_type: string;
+  entity_id: string | null;
+  user_id: string;
+  token: string;
+  locale: string;
+}
+
 const SUPPORTED_EVENTS = new Set([
   "expense_created",
   "member_joined",
@@ -53,6 +64,7 @@ const SUPPORTED_EVENTS = new Set([
 
 const MAX_TRANSIENT_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 300;
+const MAX_IN_PROCESS_RETRY_DELAY_MS = 10_000;
 
 function constantTimeEquals(a: string, b: string): boolean {
   const enc = new TextEncoder();
@@ -91,6 +103,20 @@ function base64UrlEncode(input: Uint8Array): string {
 
 function isTransientStatus(status: number): boolean {
   return status === 429 || status >= 500;
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    return Number.parseInt(trimmed, 10) * 1000;
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    return Math.max(0, parsedDate - Date.now());
+  }
+  return null;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -157,6 +183,7 @@ async function sendWithTransientRetry(
 ): Promise<SendOutcome> {
   let lastError = "unknown_error";
   for (let attempt = 1; attempt <= MAX_TRANSIENT_ATTEMPTS; attempt++) {
+    let retryAfterMs: number | null = null;
     try {
       const fcmRes = await fetch(endpoint, {
         method: "POST",
@@ -171,6 +198,7 @@ async function sendWithTransientRetry(
         return { status: "sent" };
       }
 
+      retryAfterMs = parseRetryAfterMs(fcmRes.headers.get("retry-after"));
       const errBody = await fcmRes.text();
       if (fcmRes.status === 404 || errBody.includes("UNREGISTERED")) {
         return { status: "unregistered", error: `http_${fcmRes.status}_unregistered` };
@@ -187,11 +215,102 @@ async function sendWithTransientRetry(
       }
     }
 
+    // Honor FCM Retry-After header; if Retry-After exceeds in-process budget, fail now
+    // so the persistent retry sweep reprocesses this delivery after the backoff window.
+    if (retryAfterMs !== null && retryAfterMs > MAX_IN_PROCESS_RETRY_DELAY_MS) {
+      return { status: "failed", error: `${lastError}_retry_after_deferred` };
+    }
+
     const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(3, attempt - 1);
     const jitterMs = Math.floor(Math.random() * 100);
-    await sleep(backoffMs + jitterMs);
+    const waitMs = Math.min(
+      Math.max(backoffMs + jitterMs, retryAfterMs ?? 0),
+      MAX_IN_PROCESS_RETRY_DELAY_MS
+    );
+    await sleep(waitMs);
   }
   return { status: "failed", error: lastError };
+}
+
+async function processDeliveryJobs(
+  supabase: SupabaseClient,
+  fcmEndpoint: string,
+  accessToken: string,
+  jobs: DeliveryJob[]
+): Promise<{
+  sent: number;
+  failed: number;
+  skippedDuplicates: number;
+  cleanedStaleTokens: number;
+}> {
+  let sent = 0;
+  let failed = 0;
+  let skippedDuplicates = 0;
+  let cleanedStaleTokens = 0;
+
+  for (const job of jobs) {
+    if (!SUPPORTED_EVENTS.has(job.event_type)) {
+      continue;
+    }
+
+    const { data: claim, error: claimErr } = await supabase.rpc("claim_push_delivery", {
+      p_notification_id: job.notification_id,
+      p_token_id: job.token_id,
+    });
+    if (claimErr) {
+      failed += 1;
+      continue;
+    }
+    if (!claim?.claimed) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const fcmPayload = {
+      message: {
+        token: job.token,
+        android: {
+          priority: "HIGH",
+        },
+        data: {
+          notification_id: job.notification_id,
+          event_type: job.event_type,
+          household_id: job.household_id,
+          entity_id: job.entity_id ?? "",
+          recipient_user_id: job.user_id,
+          locale: job.locale ?? "tr",
+          route: routeForEvent(job.event_type),
+        },
+      },
+    };
+
+    const outcome = await sendWithTransientRetry(fcmEndpoint, accessToken, fcmPayload);
+
+    const { data: completion, error: completeErr } = await supabase.rpc(
+      "complete_push_delivery",
+      {
+        p_notification_id: job.notification_id,
+        p_token_id: job.token_id,
+        p_status: outcome.status,
+        p_last_error: outcome.error ?? null,
+      }
+    );
+
+    if (completeErr || !completion?.ok) {
+      failed += 1;
+      continue;
+    }
+
+    if (outcome.status === "sent") {
+      sent += 1;
+    } else if (outcome.status === "unregistered") {
+      cleanedStaleTokens += 1;
+    } else {
+      failed += 1;
+    }
+  }
+
+  return { sent, failed, skippedDuplicates, cleanedStaleTokens };
 }
 
 Deno.serve(async (req: Request) => {
@@ -219,40 +338,66 @@ Deno.serve(async (req: Request) => {
     return new Response("Invalid JSON", { status: 400 });
   }
 
-  const record = payload.record;
-  if (
-    payload.type !== "INSERT" ||
-    payload.table !== "notifications" ||
-    !record ||
-    !SUPPORTED_EVENTS.has(record.event_type)
-  ) {
-    return Response.json({ ok: true, skipped: true });
-  }
-
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false },
   });
 
-  // Resolve active recipient user and Android push tokens via service_role-only RPC.
-  const { data: targetInfo, error: targetErr } = await supabase.rpc(
-    "get_push_targets_for_notification",
-    {
-      p_notification_id: record.id,
-      p_platform: "android",
+  let jobs: DeliveryJob[] = [];
+
+  if (payload.type === "RETRY_FAILED") {
+    const { data: retryData, error: retryErr } = await supabase.rpc(
+      "list_retryable_push_deliveries",
+      { p_lease_seconds: 60, p_max_attempts: 5, p_limit: 25 }
+    );
+    if (retryErr || !retryData?.ok) {
+      return Response.json({ ok: false, error: "retry_lookup_failed" }, { status: 500 });
     }
-  );
+    jobs = Array.isArray(retryData.items) ? (retryData.items as DeliveryJob[]) : [];
+    if (jobs.length === 0) {
+      return Response.json({ ok: true, mode: "retry", sent: 0, failed: 0 });
+    }
+  } else {
+    const record = payload.record;
+    if (
+      payload.type !== "INSERT" ||
+      payload.table !== "notifications" ||
+      !record ||
+      !SUPPORTED_EVENTS.has(record.event_type)
+    ) {
+      return Response.json({ ok: true, skipped: true });
+    }
 
-  if (targetErr) {
-    return Response.json({ ok: false, error: "target_lookup_failed" }, { status: 500 });
-  }
-  if (!targetInfo?.active || !targetInfo?.user_id) {
-    return Response.json({ ok: true, skipped: "inactive_recipient" });
-  }
+    const { data: targetInfo, error: targetErr } = await supabase.rpc(
+      "get_push_targets_for_notification",
+      {
+        p_notification_id: record.id,
+        p_platform: "android",
+      }
+    );
 
-  const tokens: Array<{ id: string; token: string; locale: string }> =
-    Array.isArray(targetInfo.tokens) ? targetInfo.tokens : [];
-  if (tokens.length === 0) {
-    return Response.json({ ok: true, sent: 0, failed: 0 });
+    if (targetErr) {
+      return Response.json({ ok: false, error: "target_lookup_failed" }, { status: 500 });
+    }
+    if (!targetInfo?.active || !targetInfo?.user_id) {
+      return Response.json({ ok: true, skipped: "inactive_recipient" });
+    }
+
+    const tokens: Array<{ id: string; token: string; locale: string }> =
+      Array.isArray(targetInfo.tokens) ? targetInfo.tokens : [];
+    if (tokens.length === 0) {
+      return Response.json({ ok: true, sent: 0, failed: 0 });
+    }
+
+    jobs = tokens.map((row) => ({
+      notification_id: record.id,
+      token_id: row.id,
+      household_id: record.household_id,
+      event_type: record.event_type,
+      entity_id: record.entity_id ?? null,
+      user_id: targetInfo.user_id as string,
+      token: row.token,
+      locale: row.locale ?? "tr",
+    }));
   }
 
   let sa: ServiceAccount;
@@ -265,73 +410,16 @@ Deno.serve(async (req: Request) => {
   }
 
   const fcmEndpoint = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
-  const route = routeForEvent(record.event_type);
+  const result = await processDeliveryJobs(supabase, fcmEndpoint, accessToken, jobs);
+  const ok = result.failed === 0;
 
-  let sent = 0;
-  let failed = 0;
-  let skippedDuplicates = 0;
-  let cleanedStaleTokens = 0;
-
-  for (const row of tokens) {
-    const { data: claim, error: claimErr } = await supabase.rpc("claim_push_delivery", {
-      p_notification_id: record.id,
-      p_token_id: row.id,
-    });
-    if (claimErr) {
-      failed += 1;
-      continue;
-    }
-    if (!claim?.claimed) {
-      skippedDuplicates += 1;
-      continue;
-    }
-
-    // Data-only payload: Android ALWAYS invokes UniSplitFirebaseMessagingService.onMessageReceived
-    // to verify active_user_id == recipient_user_id before displaying a localized Logo 02 notification.
-    const fcmPayload = {
-      message: {
-        token: row.token,
-        android: {
-          priority: "HIGH",
-        },
-        data: {
-          notification_id: record.id,
-          event_type: record.event_type,
-          household_id: record.household_id,
-          entity_id: record.entity_id ?? "",
-          recipient_user_id: targetInfo.user_id as string,
-          locale: row.locale ?? "tr",
-          route,
-        },
-      },
-    };
-
-    const outcome = await sendWithTransientRetry(fcmEndpoint, accessToken, fcmPayload);
-
-    await supabase.rpc("complete_push_delivery", {
-      p_notification_id: record.id,
-      p_token_id: row.id,
-      p_status: outcome.status,
-      p_last_error: outcome.error ?? null,
-    });
-
-    if (outcome.status === "sent") {
-      sent += 1;
-    } else if (outcome.status === "unregistered") {
-      cleanedStaleTokens += 1;
-    } else {
-      failed += 1;
-    }
-  }
-
-  const ok = failed === 0;
   return Response.json(
     {
       ok,
-      sent,
-      failed,
-      skipped_duplicates: skippedDuplicates,
-      cleaned_stale_tokens: cleanedStaleTokens,
+      sent: result.sent,
+      failed: result.failed,
+      skipped_duplicates: result.skippedDuplicates,
+      cleaned_stale_tokens: result.cleanedStaleTokens,
     },
     { status: ok ? 200 : 502 }
   );

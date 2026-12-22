@@ -1,5 +1,8 @@
 package com.unisplit.presentation.notifications
 
+import com.unisplit.domain.auth.AuthSession
+import com.unisplit.domain.auth.AuthState
+import com.unisplit.domain.auth.AuthUser
 import com.unisplit.domain.notification.NotificationEventType
 import com.unisplit.presentation.uifidelity.model.FidelityRoute
 import org.junit.Assert.assertEquals
@@ -112,5 +115,32 @@ class NotificationDeepLinkTest {
         assertFalse(NotificationDeliveryPolicy.shouldRegisterRefreshedToken(null))
         assertFalse(NotificationDeliveryPolicy.shouldRegisterRefreshedToken("   "))
         assertTrue(NotificationDeliveryPolicy.shouldRegisterRefreshedToken("user-a"))
+    }
+
+    @Test
+    fun authTransitionPolicyPreservesPendingTargetDuringColdStartLoading() {
+        assertEquals(
+            NotificationAuthAction.PRESERVE_PENDING,
+            NotificationDeliveryPolicy.authTransitionAction(AuthState.Loading)
+        )
+        assertEquals(
+            NotificationAuthAction.ACTIVATE_SESSION,
+            NotificationDeliveryPolicy.authTransitionAction(
+                AuthState.Authenticated(
+                    AuthSession(
+                        user = AuthUser(
+                            id = "user-1",
+                            email = "ali@example.edu",
+                            emailVerified = true
+                        ),
+                        expiresAtEpochSeconds = 1_900_000_000L
+                    )
+                )
+            )
+        )
+        assertEquals(
+            NotificationAuthAction.CLEAR_SESSION,
+            NotificationDeliveryPolicy.authTransitionAction(AuthState.Unauthenticated)
+        )
     }
 }

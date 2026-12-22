@@ -1,9 +1,16 @@
 package com.unisplit.presentation.notifications
 
 import android.content.Context
+import com.unisplit.domain.auth.AuthState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+
+enum class NotificationAuthAction {
+    PRESERVE_PENDING,
+    ACTIVATE_SESSION,
+    CLEAR_SESSION
+}
 
 interface NotificationSessionStore {
     fun getActiveUserId(): String?
@@ -22,6 +29,12 @@ object NotificationDeliveryPolicy {
     }
 
     fun shouldRegisterRefreshedToken(activeUserId: String?): Boolean = !activeUserId.isNullOrBlank()
+
+    fun authTransitionAction(authState: AuthState): NotificationAuthAction = when (authState) {
+        is AuthState.Loading -> NotificationAuthAction.PRESERVE_PENDING
+        is AuthState.Authenticated -> NotificationAuthAction.ACTIVATE_SESSION
+        else -> NotificationAuthAction.CLEAR_SESSION
+    }
 }
 
 @Singleton

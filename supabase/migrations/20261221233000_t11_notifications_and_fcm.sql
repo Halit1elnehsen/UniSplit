@@ -194,7 +194,7 @@ BEGIN
     IF p_notification_id IS NULL
        OR p_token_id IS NULL
        OR v_status NOT IN ('sent', 'failed', 'unregistered') THEN
-        RETURN jsonb_build_object('ok', false);
+        RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
     END IF;
 
     UPDATE unisplit_security.notification_push_deliveries
@@ -203,6 +203,10 @@ BEGIN
            updated_at = clock_timestamp()
      WHERE notification_id = p_notification_id
        AND token_id = p_token_id;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+    END IF;
 
     IF v_status = 'unregistered' THEN
         DELETE FROM unisplit_security.device_push_tokens
@@ -218,6 +222,86 @@ ALTER FUNCTION public.complete_push_delivery(uuid, uuid, text, text) OWNER TO po
 REVOKE ALL ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
     FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
+    TO service_role;
+
+-- List failed or lease-expired processing push deliveries eligible for safe retry (service_role only).
+CREATE OR REPLACE FUNCTION public.list_retryable_push_deliveries(
+    p_lease_seconds integer DEFAULT 60,
+    p_max_attempts integer DEFAULT 5,
+    p_limit integer DEFAULT 25
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_now timestamptz := clock_timestamp();
+    v_limit integer := greatest(1, least(coalesce(p_limit, 25), 100));
+    v_lease integer := greatest(1, coalesce(p_lease_seconds, 60));
+    v_max integer := greatest(1, coalesce(p_max_attempts, 5));
+    v_items jsonb := '[]'::jsonb;
+BEGIN
+    SELECT coalesce(
+        jsonb_agg(
+            jsonb_build_object(
+                'notification_id', sub.notification_id,
+                'token_id', sub.token_id,
+                'household_id', sub.household_id,
+                'event_type', sub.event_type,
+                'entity_id', sub.entity_id,
+                'user_id', sub.user_id,
+                'token', sub.token,
+                'locale', sub.locale
+            )
+            ORDER BY sub.updated_at ASC
+        ),
+        '[]'::jsonb
+    )
+      INTO v_items
+      FROM (
+          SELECT
+              d.notification_id,
+              d.token_id,
+              d.updated_at,
+              n.household_id,
+              n.event_type,
+              n.entity_id,
+              hm.user_id,
+              t.token,
+              t.locale
+          FROM unisplit_security.notification_push_deliveries d
+          JOIN public.notifications n
+            ON n.id = d.notification_id
+          JOIN public.household_members hm
+            ON hm.id = n.recipient_member_id
+           AND hm.household_id = n.household_id
+           AND hm.left_at IS NULL
+          JOIN unisplit_security.device_push_tokens t
+            ON t.id = d.token_id
+           AND t.user_id = hm.user_id
+           AND t.platform = 'android'
+          WHERE d.attempt_count < v_max
+            AND (
+                d.status = 'failed'
+                OR (
+                    d.status = 'processing'
+                    AND d.updated_at <= v_now - make_interval(secs => v_lease)
+                )
+            )
+          ORDER BY d.updated_at ASC
+          LIMIT v_limit
+      ) sub;
+
+    RETURN jsonb_build_object('ok', true, 'items', v_items);
+END;
+$$;
+
+ALTER FUNCTION public.list_retryable_push_deliveries(integer, integer, integer) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.list_retryable_push_deliveries(integer, integer, integer)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.list_retryable_push_deliveries(integer, integer, integer)
     TO service_role;
 
 -- 3. Register or atomically reassign a device push token to the authenticated user.

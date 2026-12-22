@@ -11,6 +11,7 @@ import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.HouseholdResult
 import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.household.InvitationTokenGenerator
+import com.unisplit.domain.notification.NotificationError
 import com.unisplit.domain.notification.NotificationEventType
 import com.unisplit.domain.notification.NotificationFeed
 import com.unisplit.domain.notification.NotificationItem
@@ -163,6 +164,44 @@ class DashboardViewModelNotificationTest {
         assertEquals(53, vm.state.value.unreadNotificationsCount)
     }
 
+    @Test
+    fun syncPushTokensFlushesPendingOfflineTokenAndRetainsOnNetworkFailure() = runTest {
+        val fakeNotifRepo = FakeNotificationRepository(initialItems = emptyList())
+        val vm = createViewModel(fakeNotifRepo)
+        vm.start("user-1", "alice@example.edu")
+        advanceUntilIdle()
+
+        val oldToken = "fcm_old_offline_token_0123456789"
+        val newToken = "fcm_new_rotated_token_0123456789"
+
+        // Network failure during unregister -> pending token MUST NOT be cleared yet.
+        fakeNotifRepo.failUnregister = true
+        val resolvedWhileOffline = vm.syncPushTokens(
+            currentToken = newToken,
+            pendingUnregisterToken = oldToken
+        )
+        assertEquals(false, resolvedWhileOffline)
+        assertEquals(listOf(oldToken), fakeNotifRepo.unregisteredTokens)
+
+        // Once back online -> unregister succeeds and returns true so store can clear pending token.
+        fakeNotifRepo.failUnregister = false
+        val resolvedOnline = vm.syncPushTokens(
+            currentToken = newToken,
+            pendingUnregisterToken = oldToken
+        )
+        assertTrue(resolvedOnline)
+        assertEquals(newToken, fakeNotifRepo.registeredTokens.last().first)
+
+        // When pending token equals current token, atomic register_push_token reassignment resolves it.
+        fakeNotifRepo.failRegister = true
+        assertEquals(
+            false,
+            vm.syncPushTokens(currentToken = oldToken, pendingUnregisterToken = oldToken)
+        )
+        fakeNotifRepo.failRegister = false
+        assertTrue(vm.syncPushTokens(currentToken = oldToken, pendingUnregisterToken = oldToken))
+    }
+
     private fun createViewModel(notifRepo: NotificationRepository): DashboardViewModel {
         val snapshot = HouseholdSnapshot(
             householdId = "h-1",
@@ -213,6 +252,8 @@ class DashboardViewModelNotificationTest {
         val markedAllHouseholds = mutableListOf<String>()
         val registeredTokens = mutableListOf<Pair<String, String>>()
         val unregisteredTokens = mutableListOf<String>()
+        var failRegister = false
+        var failUnregister = false
 
         override suspend fun listNotifications(
             householdId: String,
@@ -261,12 +302,20 @@ class DashboardViewModelNotificationTest {
             locale: String
         ): NotificationResult<Unit> {
             registeredTokens += token to locale
-            return NotificationResult.Success(Unit)
+            return if (failRegister) {
+                NotificationResult.Failure(NotificationError.NetworkUnavailable)
+            } else {
+                NotificationResult.Success(Unit)
+            }
         }
 
         override suspend fun unregisterPushToken(token: String): NotificationResult<Unit> {
             unregisteredTokens += token
-            return NotificationResult.Success(Unit)
+            return if (failUnregister) {
+                NotificationResult.Failure(NotificationError.NetworkUnavailable)
+            } else {
+                NotificationResult.Success(Unit)
+            }
         }
     }
 }

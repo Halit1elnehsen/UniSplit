@@ -518,6 +518,42 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Flushes any pending offline-sign-out token and registers the current device token.
+     * Returns true only when [pendingUnregisterToken] was cleanly resolved on the server
+     * (unregistered or atomically reassigned via register_push_token) and may be cleared.
+     */
+    suspend fun syncPushTokens(currentToken: String?, pendingUnregisterToken: String?): Boolean {
+        val current = currentToken?.trim().orEmpty()
+        val pending = pendingUnregisterToken?.trim().orEmpty()
+        if (mutableState.value.userId.isBlank()) return false
+
+        val pendingResolved = when {
+            pending.isEmpty() -> true
+            pending != current -> {
+                notificationRepository.unregisterPushToken(pending) is NotificationResult.Success
+            }
+            else -> false
+        }
+
+        val registerSucceeded = if (current.isNotEmpty()) {
+            activePushToken = current
+            notificationRepository.registerPushToken(
+                token = current,
+                platform = NotificationRepository.PLATFORM_ANDROID,
+                locale = currentLocale()
+            ) is NotificationResult.Success
+        } else {
+            false
+        }
+
+        return if (pending.isNotEmpty() && pending == current) {
+            registerSucceeded
+        } else {
+            pendingResolved
+        }
+    }
+
     suspend fun unregisterPushTokenBeforeSignOut(token: String? = null): Boolean {
         val candidate = (token ?: activePushToken)?.trim().orEmpty()
         activePushToken = null

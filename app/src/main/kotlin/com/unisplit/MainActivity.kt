@@ -37,7 +37,9 @@ import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
+import com.unisplit.presentation.notifications.NotificationAuthAction
 import com.unisplit.presentation.notifications.NotificationDeepLink
+import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
 import com.unisplit.presentation.notifications.NotificationSessionStore
 import com.unisplit.presentation.notifications.PushNotificationManager
@@ -111,29 +113,38 @@ class MainActivity : ComponentActivity() {
             val authState by authViewModel.state.collectAsState()
             val dashboardState by dashboardViewModel.state.collectAsState()
             LaunchedEffect(authState.authState) {
-                val current = authState.authState
-                if (current is AuthState.Authenticated) {
-                    notificationSessionStore.setActiveUserId(current.session.user.id)
-                    dashboardViewModel.start(current.session.user.id, current.session.user.email)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(
-                            this@MainActivity,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notificationPermissionLauncher.launch(
-                            Manifest.permission.POST_NOTIFICATIONS
+                when (NotificationDeliveryPolicy.authTransitionAction(authState.authState)) {
+                    NotificationAuthAction.PRESERVE_PENDING -> Unit
+                    NotificationAuthAction.ACTIVATE_SESSION -> {
+                        val current = authState.authState as AuthState.Authenticated
+                        notificationSessionStore.setActiveUserId(current.session.user.id)
+                        dashboardViewModel.start(
+                            current.session.user.id,
+                            current.session.user.email
                         )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS
+                            )
+                        }
+                        val token = pushNotificationManager.fetchFcmToken()
+                        val pending = notificationSessionStore.getPendingUnregisterToken()
+                        val resolved = dashboardViewModel.syncPushTokens(token, pending)
+                        if (resolved && !pending.isNullOrBlank()) {
+                            notificationSessionStore.setPendingUnregisterToken(null)
+                        }
                     }
-                    pushNotificationManager.fetchFcmToken()?.let { token ->
-                        notificationSessionStore.setPendingUnregisterToken(null)
-                        dashboardViewModel.registerPushToken(token)
+                    NotificationAuthAction.CLEAR_SESSION -> {
+                        notificationSessionStore.setActiveUserId(null)
+                        pushNotificationManager.clearDisplayedNotifications()
+                        pendingNotificationTarget = null
+                        dashboardViewModel.clear()
                     }
-                } else {
-                    notificationSessionStore.setActiveUserId(null)
-                    pushNotificationManager.clearDisplayedNotifications()
-                    pendingNotificationTarget = null
-                    dashboardViewModel.clear()
                 }
             }
             val handleSignOut: () -> Unit = {
