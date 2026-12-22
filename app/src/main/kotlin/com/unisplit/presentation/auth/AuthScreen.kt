@@ -846,7 +846,7 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
         }
         OutlinedButton(
             onClick = actions.onGoogleSignInRequested,
-            enabled = false,
+            enabled = !state.isLoading && state.isGoogleSignInConfigured,
             modifier = Modifier.fillMaxWidth().height(if (isDarkTheme) 38.dp else 48.dp),
             shape = RoundedCornerShape(if (isDarkTheme) 19.dp else 24.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

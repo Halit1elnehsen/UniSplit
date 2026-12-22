@@ -25,7 +25,7 @@
     <string name="auth_password_label">Password</string>
     <string name="auth_sign_in_action">Sign in</string>
     <string name="auth_sign_up_action">Sign up</string>
-    <string name="auth_google_action">Continue with Google (coming soon)</string>
+    <string name="auth_google_action">Continue with Google</string>
     <string name="auth_switch_to_sign_up">Create an account</string>
     <string name="auth_switch_to_sign_in">Back to sign in</string>
     <string name="auth_verification_required">Please verify your email address: %1$s</string>

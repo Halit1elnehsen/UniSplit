@@ -25,7 +25,7 @@
     <string name="auth_password_label">كلمة المرور</string>
     <string name="auth_sign_in_action">تسجيل الدخول</string>
     <string name="auth_sign_up_action">إنشاء حساب</string>
-    <string name="auth_google_action">المتابعة عبر Google (قريباً)</string>
+    <string name="auth_google_action">المتابعة عبر Google</string>
     <string name="auth_switch_to_sign_up">إنشاء حساب جديد</string>
     <string name="auth_switch_to_sign_in">العودة إلى تسجيل الدخول</string>
     <string name="auth_verification_required">يرجى تأكيد بريدك الإلكتروني: %1$s</string>

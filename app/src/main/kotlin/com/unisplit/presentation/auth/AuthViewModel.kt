@@ -327,6 +327,59 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun onGoogleSignInStarted(): Boolean = when {
+        mutableState.value.isLoading -> false
+        !mutableState.value.isGoogleSignInConfigured -> {
+            mutableState.update { it.copy(error = AuthError.GoogleSignInNotConfigured) }
+            false
+        }
+        else -> {
+            mutableState.update { it.copy(isLoading = true, error = null) }
+            true
+        }
+    }
+
+    fun onGoogleCredentialResult(result: GoogleCredentialResult) {
+        when (result) {
+            is GoogleCredentialResult.Success -> {
+                val nonce = result.rawNonce.trim()
+                if (nonce.isEmpty()) {
+                    mutableState.update {
+                        it.copy(isLoading = false, error = AuthError.InvalidCredentials)
+                    }
+                    return
+                }
+                viewModelScope.launch {
+                    when (val authResult = useCases.signInWithGoogle(result.idToken, nonce)) {
+                        is AuthResult.Success -> mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                password = "",
+                                error = null,
+                                authState = AuthState.Authenticated(authResult.value)
+                            )
+                        }
+                        is AuthResult.Failure -> mutableState.update {
+                            it.copy(isLoading = false, error = authResult.error)
+                        }
+                    }
+                }
+            }
+            GoogleCredentialResult.Cancelled -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.GoogleSignInCancelled)
+            }
+            GoogleCredentialResult.NotConfigured -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.GoogleSignInNotConfigured)
+            }
+            GoogleCredentialResult.NetworkError -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.NetworkUnavailable)
+            }
+            GoogleCredentialResult.Failed -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.Unknown)
+            }
+        }
+    }
+
     fun onGoogleIdTokenReceived(idToken: String, rawNonce: String? = null) {
         if (mutableState.value.isLoading) return
         if (!mutableState.value.isGoogleSignInConfigured) {

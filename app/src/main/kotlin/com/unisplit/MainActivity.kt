@@ -34,6 +34,8 @@ import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
+import com.unisplit.presentation.auth.GoogleCredentialClient
+import com.unisplit.presentation.auth.GoogleCredentialResult
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
@@ -48,6 +50,7 @@ import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
 import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -60,6 +63,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var notificationSessionStore: NotificationSessionStore
+
+    @Inject
+    lateinit var googleCredentialClient: GoogleCredentialClient
 
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
 
@@ -160,6 +166,7 @@ class MainActivity : ComponentActivity() {
                         notificationSessionStore.setPendingUnregisterToken(token)
                     }
                     pushNotificationManager.deleteFcmToken()
+                    googleCredentialClient.clearCredentialState(this@MainActivity)
                     authViewModel.signOut()
                 }
             }
@@ -175,9 +182,23 @@ class MainActivity : ComponentActivity() {
                 onVerifyEmailOtp = authViewModel::verifyEmailOtp,
                 onResendVerification = authViewModel::resendVerificationEmail,
                 onReturnToSignIn = authViewModel::onReturnToSignIn,
-                onGoogleSignInRequested = { authViewModel.onGoogleIdTokenReceived("") },
+                onGoogleSignInRequested = {
+                    if (authViewModel.onGoogleSignInStarted()) {
+                        activityScope.launch {
+                            val result = try {
+                                googleCredentialClient.requestGoogleIdToken(this@MainActivity)
+                            } catch (cancelled: CancellationException) {
+                                authViewModel.onGoogleCredentialResult(
+                                    GoogleCredentialResult.Cancelled
+                                )
+                                throw cancelled
+                            }
+                            authViewModel.onGoogleCredentialResult(result)
+                        }
+                    }
+                },
                 onRefreshSession = authViewModel::refreshSession,
-                onSignOut = authViewModel::signOut
+                onSignOut = handleSignOut
             )
             val dashboardActions = DashboardActions(
                 onNavigate = dashboardViewModel::navigate,

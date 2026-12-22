@@ -25,7 +25,7 @@
     <string name="auth_password_label">Şifre</string>
     <string name="auth_sign_in_action">Giriş yap</string>
     <string name="auth_sign_up_action">Kayıt ol</string>
-    <string name="auth_google_action">Google ile devam et (yakında)</string>
+    <string name="auth_google_action">Google ile devam et</string>
     <string name="auth_switch_to_sign_up">Hesap oluştur</string>
     <string name="auth_switch_to_sign_in">Giriş ekranına dön</string>
     <string name="auth_verification_required">Lütfen e-posta adresinizi doğrulayın: %1$s</string>
