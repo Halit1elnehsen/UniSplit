@@ -51,6 +51,7 @@ import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
 import com.unisplit.presentation.notifications.NotificationSessionStore
 import com.unisplit.presentation.notifications.PushNotificationManager
+import com.unisplit.presentation.theme.ThemePreferenceStore
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
 import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
@@ -75,6 +76,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var googleCredentialClient: GoogleCredentialClient
+
+    @Inject
+    lateinit var themePreferenceStore: ThemePreferenceStore
 
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
     private val signOutGuard = SignOutInFlightGuard()
@@ -131,7 +135,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+            var darkThemeOverride by rememberSaveable {
+                mutableStateOf(themePreferenceStore.getDarkThemeOverride())
+            }
             val brandMotionEnabled = remember {
                 Settings.Global.getFloat(
                     contentResolver,
@@ -143,6 +149,11 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(brandMotionEnabled)
             }
             val isDarkTheme = darkThemeOverride ?: isSystemInDarkTheme()
+            val toggleTheme: () -> Unit = {
+                val next = !isDarkTheme
+                darkThemeOverride = next
+                themePreferenceStore.setDarkThemeOverride(next)
+            }
             SideEffect {
                 val barColor = if (isDarkTheme) {
                     DarkWarmScheme.background.toArgb()
@@ -368,7 +379,7 @@ class MainActivity : ComponentActivity() {
                             state = dashboardState,
                             actions = dashboardActions,
                             isDarkTheme = isDarkTheme,
-                            onToggleTheme = { darkThemeOverride = !isDarkTheme },
+                            onToggleTheme = toggleTheme,
                             onSignOut = handleSignOut,
                             pendingNotificationTarget = pendingNotificationTarget,
                             onNotificationTargetConsumed = { pendingNotificationTarget = null },
@@ -385,7 +396,7 @@ class MainActivity : ComponentActivity() {
                             state = authState,
                             actions = authActions,
                             isDarkTheme = isDarkTheme,
-                            onToggleTheme = { darkThemeOverride = !isDarkTheme }
+                            onToggleTheme = toggleTheme
                         )
                     }
                 }

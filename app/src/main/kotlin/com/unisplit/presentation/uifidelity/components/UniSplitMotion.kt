@@ -32,6 +32,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -65,6 +66,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -540,6 +542,34 @@ fun WarmScreenTransition(
     )
 }
 
+val LocalThemeToggleAction = compositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+fun WarmThemeToggleButton(onClick: () -> Unit, modifier: Modifier = Modifier, sizeDp: Dp = 36.dp) {
+    val ext = LocalUniSplitColors.current
+    val nextModeLabel = stringResource(
+        if (ext.isDark) R.string.auth_theme_light else R.string.auth_theme_dark
+    )
+    val description = stringResource(R.string.auth_theme_toggle) + ": " + nextModeLabel
+    Box(
+        modifier = modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(ext.surfaceFlat)
+            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            .warmSpringClickable(onClick = onClick)
+            .testTag("fidelity-theme-toggle"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (ext.isDark) UniSplitIcons.Sun else UniSplitIcons.Moon,
+            contentDescription = description,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size((sizeDp.value * 0.5f).dp)
+        )
+    }
+}
+
 @Composable
 fun WarmTopBar(
     title: String,
@@ -547,6 +577,7 @@ fun WarmTopBar(
     trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
     val ext = LocalUniSplitColors.current
+    val onToggleTheme = LocalThemeToggleAction.current
     Column(modifier = Modifier.fillMaxWidth().background(ext.surfaceFlat)) {
         if (onBack != null) {
             Box(
@@ -581,12 +612,15 @@ fun WarmTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (trailing != null) {
+                if (trailing != null || onToggleTheme != null) {
                     Row(
                         modifier = Modifier.align(Alignment.CenterEnd),
                         verticalAlignment = Alignment.CenterVertically,
-                        content = trailing
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        onToggleTheme?.let { WarmThemeToggleButton(onClick = it, sizeDp = 34.dp) }
+                        trailing?.invoke(this)
+                    }
                 }
             }
         } else {
@@ -594,7 +628,8 @@ fun WarmTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = title,
@@ -604,8 +639,14 @@ fun WarmTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (trailing != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+                if (trailing != null || onToggleTheme != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        onToggleTheme?.let { WarmThemeToggleButton(onClick = it, sizeDp = 36.dp) }
+                        trailing?.invoke(this)
+                    }
                 }
             }
         }

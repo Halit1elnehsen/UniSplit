@@ -48,12 +48,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.uifidelity.components.LocalThemeToggleAction
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmConfirmDialog
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
+import com.unisplit.presentation.uifidelity.components.WarmThemeToggleButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
 import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
@@ -86,13 +88,21 @@ fun NoHouseholdFidelityScreen(
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            WarmAvatarCircle(
-                initials = userInitials,
-                backgroundColor = MaterialTheme.colorScheme.primary,
-                textColor = MaterialTheme.colorScheme.onPrimary,
-                size = 36.dp,
-                onClick = onOpenProfile
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LocalThemeToggleAction.current?.let {
+                    WarmThemeToggleButton(onClick = it, sizeDp = 40.dp)
+                }
+                WarmAvatarCircle(
+                    initials = userInitials,
+                    backgroundColor = MaterialTheme.colorScheme.primary,
+                    textColor = MaterialTheme.colorScheme.onPrimary,
+                    size = 36.dp,
+                    onClick = onOpenProfile
+                )
+            }
         }
 
         Column(

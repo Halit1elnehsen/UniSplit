@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -53,6 +54,7 @@ import com.unisplit.presentation.dashboard.ExpenseEntryMode
 import com.unisplit.presentation.dashboard.MoneyText
 import com.unisplit.presentation.notifications.NotificationDeepLink
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
+import com.unisplit.presentation.uifidelity.components.LocalThemeToggleAction
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmSkeletonDashboard
 import com.unisplit.presentation.uifidelity.components.WarmToastBanner
@@ -264,7 +266,8 @@ fun FidelityApplication(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedConfiguration,
         LocalLayoutDirection provides
-            if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalThemeToggleAction provides onToggleTheme
     ) {
         UniSplitFidelityTheme(darkTheme = isDarkTheme, isRtl = language.isRtl) {
             Box(
@@ -273,6 +276,7 @@ fun FidelityApplication(
                     .background(MaterialTheme.colorScheme.background)
                     .statusBarsPadding()
                     .navigationBarsPadding()
+                    .imePadding()
             ) {
                 if (state.isLoading) {
                     WarmSkeletonDashboard()
