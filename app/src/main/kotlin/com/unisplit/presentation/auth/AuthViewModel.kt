@@ -76,13 +76,41 @@ class AuthViewModel @Inject constructor(
     private var verificationStateGeneration = 0L
     private var verificationInFlight = false
     private var signInInFlight = false
+    private var signOutInFlight = false
+    private var activeAuthJob: Job? = null
+    private var authOperationGeneration = 0L
+    private var activeGoogleSignInRequestId: Long? = null
+    private var nextGoogleSignInRequestId = 0L
 
     init {
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
                 val authTransitionInFlight = verificationInFlight || signInInFlight
                 if (!(authTransitionInFlight && nextAuthState is AuthState.Authenticated)) {
-                    mutableState.update { current -> current.copy(authState = nextAuthState) }
+                    val previousAuthState = mutableState.value.authState
+                    val isDifferentUser = previousAuthState !is AuthState.Authenticated ||
+                        (
+                            nextAuthState is AuthState.Authenticated &&
+                                previousAuthState.session.user.id != nextAuthState.session.user.id
+                            )
+                    if (signOutInFlight && nextAuthState is AuthState.Authenticated &&
+                        isDifferentUser
+                    ) {
+                        authOperationGeneration++
+                    }
+                    mutableState.update { current ->
+                        current.copy(
+                            authState = nextAuthState,
+                            isLoading = if (nextAuthState is AuthState.Authenticated &&
+                                !signOutInFlight &&
+                                activeGoogleSignInRequestId == null
+                            ) {
+                                false
+                            } else {
+                                current.isLoading
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -130,6 +158,7 @@ class AuthViewModel @Inject constructor(
 
     fun onReturnToSignIn() {
         if (mutableState.value.isLoading) return
+        activeGoogleSignInRequestId = null
         clearVerificationState()
         mutableState.update {
             it.copy(
@@ -296,6 +325,7 @@ class AuthViewModel @Inject constructor(
         }
 
         if (snapshot.mode == AuthFormMode.SIGN_IN) signInInFlight = true
+        authOperationGeneration++
         mutableState.update {
             it.copy(
                 isLoading = true,
@@ -304,7 +334,7 @@ class AuthViewModel @Inject constructor(
                 passwordSuccess = false
             )
         }
-        viewModelScope.launch {
+        activeAuthJob = viewModelScope.launch {
             try {
                 when (snapshot.mode) {
                     AuthFormMode.SIGN_IN -> handleSignIn(snapshot.email, snapshot.password)
@@ -327,78 +357,192 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    fun onGoogleIdTokenReceived(idToken: String, rawNonce: String? = null) {
-        if (mutableState.value.isLoading) return
-        if (!mutableState.value.isGoogleSignInConfigured) {
+    fun beginGoogleSignIn(): Long? = when {
+        mutableState.value.isLoading || signOutInFlight || activeGoogleSignInRequestId != null ->
+            null
+        !mutableState.value.isGoogleSignInConfigured -> {
             mutableState.update { it.copy(error = AuthError.GoogleSignInNotConfigured) }
+            null
+        }
+        else -> {
+            authOperationGeneration++
+            val requestId = ++nextGoogleSignInRequestId
+            activeGoogleSignInRequestId = requestId
+            mutableState.update { it.copy(isLoading = true, error = null) }
+            requestId
+        }
+    }
+
+    fun onGoogleCredentialResult(requestId: Long, result: GoogleCredentialResult) {
+        if (activeGoogleSignInRequestId == null || activeGoogleSignInRequestId != requestId) {
             return
         }
+        activeGoogleSignInRequestId = null
+        when (result) {
+            is GoogleCredentialResult.Success -> completeGoogleSignIn(
+                result.idToken,
+                result.rawNonce
+            )
+            GoogleCredentialResult.Cancelled -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.GoogleSignInCancelled)
+            }
+            GoogleCredentialResult.NotConfigured -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.GoogleSignInNotConfigured)
+            }
+            GoogleCredentialResult.NetworkError -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.NetworkUnavailable)
+            }
+            GoogleCredentialResult.Failed -> mutableState.update {
+                it.copy(isLoading = false, error = AuthError.Unknown)
+            }
+        }
+    }
 
-        mutableState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
-            when (val result = useCases.signInWithGoogle(idToken, rawNonce)) {
-                is AuthResult.Success -> mutableState.update {
-                    it.copy(
-                        isLoading = false,
-                        password = "",
-                        error = null,
-                        authState = AuthState.Authenticated(result.value)
-                    )
+    private fun completeGoogleSignIn(idToken: String, rawNonce: String) {
+        val nonce = rawNonce.trim()
+        if (nonce.isEmpty()) {
+            mutableState.update {
+                it.copy(isLoading = false, error = AuthError.InvalidCredentials)
+            }
+            return
+        }
+        val opGeneration = authOperationGeneration
+        activeAuthJob = viewModelScope.launch {
+            try {
+                when (val authResult = useCases.signInWithGoogle(idToken, nonce)) {
+                    is AuthResult.Success -> if (opGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                password = "",
+                                error = null,
+                                authState = AuthState.Authenticated(authResult.value)
+                            )
+                        }
+                    }
+                    is AuthResult.Failure -> if (opGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(isLoading = false, error = authResult.error)
+                        }
+                    }
                 }
-                is AuthResult.Failure -> mutableState.update {
-                    it.copy(isLoading = false, error = result.error)
+            } finally {
+                if (opGeneration == authOperationGeneration ||
+                    (!signOutInFlight && activeGoogleSignInRequestId == null)
+                ) {
+                    mutableState.update { current ->
+                        if (current.isLoading) current.copy(isLoading = false) else current
+                    }
                 }
             }
         }
     }
 
-    fun refreshSession() {
-        if (mutableState.value.isLoading) return
+    fun onGoogleIdTokenReceived(idToken: String, rawNonce: String? = null) {
+        val requestId = beginGoogleSignIn() ?: return
+        val nonce = rawNonce?.trim().orEmpty()
+        if (nonce.isEmpty()) {
+            activeGoogleSignInRequestId = null
+            mutableState.update {
+                it.copy(isLoading = false, error = AuthError.InvalidCredentials)
+            }
+            return
+        }
+        onGoogleCredentialResult(
+            requestId,
+            GoogleCredentialResult.Success(idToken = idToken, rawNonce = nonce)
+        )
+    }
 
+    fun refreshSession() {
+        if (mutableState.value.isLoading || signOutInFlight) return
+
+        val opGeneration = ++authOperationGeneration
         mutableState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
-            when (val result = useCases.refreshSession()) {
-                is AuthResult.Success -> mutableState.update {
-                    it.copy(
-                        isLoading = false,
-                        error = null,
-                        authState = AuthState.Authenticated(result.value)
-                    )
+        activeAuthJob = viewModelScope.launch {
+            try {
+                when (val result = useCases.refreshSession()) {
+                    is AuthResult.Success -> if (opGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = null,
+                                authState = AuthState.Authenticated(result.value)
+                            )
+                        }
+                    }
+                    is AuthResult.Failure -> if (opGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(isLoading = false, error = result.error)
+                        }
+                    }
                 }
-                is AuthResult.Failure -> mutableState.update {
-                    it.copy(isLoading = false, error = result.error)
+            } finally {
+                if (opGeneration == authOperationGeneration ||
+                    (!signOutInFlight && activeGoogleSignInRequestId == null)
+                ) {
+                    mutableState.update { current ->
+                        if (current.isLoading) current.copy(isLoading = false) else current
+                    }
                 }
             }
         }
     }
 
     fun signOut() {
-        if (mutableState.value.isLoading) return
+        launchSignOut()
+    }
 
+    suspend fun signOutAndAwait() {
+        launchSignOut()?.join()
+    }
+
+    private fun launchSignOut(): Job? {
+        if (signOutInFlight) return null
+
+        signOutInFlight = true
+        val signOutGeneration = ++authOperationGeneration
+        activeAuthJob?.cancel()
+        activeAuthJob = null
+        activeGoogleSignInRequestId = null
+        signInInFlight = false
         clearVerificationState()
         mutableState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
-            when (val result = useCases.signOut()) {
-                is AuthResult.Success -> mutableState.update {
-                    it.copy(
-                        mode = AuthFormMode.SIGN_IN,
-                        displayName = "",
-                        email = "",
-                        password = "",
-                        passwordConfirmation = "",
-                        verificationCode = "",
-                        resendCooldownSeconds = 0,
-                        isResendingVerification = false,
-                        resendConfirmationVisible = false,
-                        verificationErrorSequence = 0,
-                        verificationSuccess = false,
-                        isLoading = false,
-                        error = null,
-                        authState = AuthState.Unauthenticated
-                    )
+        return viewModelScope.launch {
+            try {
+                when (val result = useCases.signOut()) {
+                    is AuthResult.Success -> if (signOutGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(
+                                mode = AuthFormMode.SIGN_IN,
+                                displayName = "",
+                                email = "",
+                                password = "",
+                                passwordConfirmation = "",
+                                verificationCode = "",
+                                resendCooldownSeconds = 0,
+                                isResendingVerification = false,
+                                resendConfirmationVisible = false,
+                                verificationErrorSequence = 0,
+                                verificationSuccess = false,
+                                isLoading = false,
+                                error = null,
+                                authState = AuthState.Unauthenticated
+                            )
+                        }
+                    }
+                    is AuthResult.Failure -> if (signOutGeneration == authOperationGeneration) {
+                        mutableState.update {
+                            it.copy(isLoading = false, error = result.error)
+                        }
+                    }
                 }
-                is AuthResult.Failure -> mutableState.update {
-                    it.copy(isLoading = false, error = result.error)
+            } finally {
+                signOutInFlight = false
+                if (signOutGeneration == authOperationGeneration) {
+                    mutableState.update { current ->
+                        if (current.isLoading) current.copy(isLoading = false) else current
+                    }
                 }
             }
         }

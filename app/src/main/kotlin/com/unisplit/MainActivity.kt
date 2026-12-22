@@ -34,6 +34,10 @@ import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.auth.AuthScreen
 import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
+import com.unisplit.presentation.auth.GoogleCredentialClient
+import com.unisplit.presentation.auth.GoogleCredentialResult
+import com.unisplit.presentation.auth.SignOutCoordinator
+import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
@@ -48,6 +52,7 @@ import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
 import com.unisplit.presentation.uifidelity.theme.LightWarmScheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -61,7 +66,11 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var notificationSessionStore: NotificationSessionStore
 
+    @Inject
+    lateinit var googleCredentialClient: GoogleCredentialClient
+
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
+    private val signOutGuard = SignOutInFlightGuard()
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -148,19 +157,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val handleSignOut: () -> Unit = {
-                // Immediately fail-closed before any network call so offline sign-out
-                // cannot display notifications belonging to the signed-out account.
-                notificationSessionStore.setActiveUserId(null)
-                pushNotificationManager.clearDisplayedNotifications()
-                pendingNotificationTarget = null
                 activityScope.launch {
-                    val token = pushNotificationManager.fetchFcmToken()
-                    val unregistered = dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
-                    if (!unregistered && !token.isNullOrBlank()) {
-                        notificationSessionStore.setPendingUnregisterToken(token)
-                    }
-                    pushNotificationManager.deleteFcmToken()
-                    authViewModel.signOut()
+                    SignOutCoordinator.executeSignOut(
+                        inFlightGuard = signOutGuard,
+                        clearLocalSessionImmediately = {
+                            notificationSessionStore.setActiveUserId(null)
+                            pushNotificationManager.clearDisplayedNotifications()
+                            pendingNotificationTarget = null
+                        },
+                        cachedPushToken = { dashboardViewModel.currentPushToken() },
+                        fetchFcmToken = { pushNotificationManager.fetchFcmToken() },
+                        savePendingUnregisterToken = { token ->
+                            notificationSessionStore.setPendingUnregisterToken(token)
+                        },
+                        clearPendingUnregisterToken = {
+                            notificationSessionStore.setPendingUnregisterToken(null)
+                        },
+                        unregisterPushToken = { token ->
+                            dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                        },
+                        deleteFcmToken = { pushNotificationManager.deleteFcmToken() },
+                        clearCredentialState = {
+                            googleCredentialClient.clearCredentialState(this@MainActivity)
+                        },
+                        signOutSupabase = { authViewModel.signOutAndAwait() }
+                    )
                 }
             }
             val authActions = AuthScreenActions(
@@ -175,9 +196,25 @@ class MainActivity : ComponentActivity() {
                 onVerifyEmailOtp = authViewModel::verifyEmailOtp,
                 onResendVerification = authViewModel::resendVerificationEmail,
                 onReturnToSignIn = authViewModel::onReturnToSignIn,
-                onGoogleSignInRequested = { authViewModel.onGoogleIdTokenReceived("") },
+                onGoogleSignInRequested = {
+                    val requestId = authViewModel.beginGoogleSignIn()
+                    if (requestId != null) {
+                        activityScope.launch {
+                            val result = try {
+                                googleCredentialClient.requestGoogleIdToken(this@MainActivity)
+                            } catch (cancelled: CancellationException) {
+                                authViewModel.onGoogleCredentialResult(
+                                    requestId,
+                                    GoogleCredentialResult.Cancelled
+                                )
+                                throw cancelled
+                            }
+                            authViewModel.onGoogleCredentialResult(requestId, result)
+                        }
+                    }
+                },
                 onRefreshSession = authViewModel::refreshSession,
-                onSignOut = authViewModel::signOut
+                onSignOut = handleSignOut
             )
             val dashboardActions = DashboardActions(
                 onNavigate = dashboardViewModel::navigate,

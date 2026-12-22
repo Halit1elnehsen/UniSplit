@@ -14,8 +14,12 @@ import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
 import com.unisplit.domain.auth.VerifyEmailOtpUseCase
+import com.unisplit.presentation.auth.AndroidGoogleCredentialClient
 import com.unisplit.presentation.auth.AuthUseCases
 import com.unisplit.presentation.auth.AuthViewModel
+import com.unisplit.presentation.auth.GoogleCredentialClient
+import com.unisplit.presentation.auth.GoogleSignInNonceGenerator
+import com.unisplit.presentation.auth.SecureGoogleSignInNonceGenerator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -63,4 +67,15 @@ object AuthModule {
         verifyEmailOtp = VerifyEmailOtpUseCase(repo),
         resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo)
     )
+
+    @Provides
+    @Singleton
+    fun provideGoogleSignInNonceGenerator(
+        impl: SecureGoogleSignInNonceGenerator
+    ): GoogleSignInNonceGenerator = impl
+
+    @Provides
+    @Singleton
+    fun provideGoogleCredentialClient(impl: AndroidGoogleCredentialClient): GoogleCredentialClient =
+        impl
 }
