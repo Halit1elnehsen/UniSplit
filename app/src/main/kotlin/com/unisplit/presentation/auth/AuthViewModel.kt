@@ -107,20 +107,12 @@ class AuthViewModel @Inject constructor(
     private var nextGoogleSignInRequestId = 0L
 
     init {
-        if (recoverySessionStore.isRecoveryPending()) {
-            revokeAbandonedRecoverySession()
-        }
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
                 val recoveryBlocked =
                     passwordRecoveryInFlight || recoverySessionStore.isRecoveryPending()
-                if (recoveryBlocked && nextAuthState is AuthState.Authenticated) {
-                    if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
-                        mutableState.update {
-                            it.copy(authState = AuthState.Unauthenticated, isLoading = false)
-                        }
-                        revokeAbandonedRecoverySession()
-                    }
+                if (recoveryBlocked) {
+                    handleRecoveryGuardedAuthEmission(nextAuthState)
                     return@collect
                 }
                 val authTransitionInFlight = verificationInFlight || signInInFlight
@@ -854,6 +846,38 @@ class AuthViewModel @Inject constructor(
         } else {
             recoverySessionActive = false
             passwordRecoveryInFlight = false
+        }
+    }
+
+    private fun handleRecoveryGuardedAuthEmission(nextAuthState: AuthState) {
+        when (nextAuthState) {
+            AuthState.Loading -> {
+                // Keep recovery guard armed while SDK is still loading persisted session from disk.
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
+                    mutableState.update { it.copy(authState = AuthState.Loading) }
+                }
+            }
+            is AuthState.Authenticated -> {
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
+                    mutableState.update {
+                        it.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    }
+                    revokeAbandonedRecoverySession()
+                }
+            }
+            AuthState.Unauthenticated -> {
+                if (mutableState.value.passwordResetStep == PasswordResetStep.NONE &&
+                    !recoveryRevocationInFlight
+                ) {
+                    recoverySessionStore.setRecoveryPending(false)
+                    recoverySessionActive = false
+                    passwordRecoveryInFlight = false
+                    mutableState.update {
+                        it.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    }
+                }
+            }
+            is AuthState.AwaitingEmailVerification -> Unit
         }
     }
 

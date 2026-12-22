@@ -1,4 +1,4 @@
-@file:Suppress("LongMethod", "MaxLineLength")
+@file:Suppress("LongMethod", "LongParameterList", "MaxLineLength")
 
 package com.unisplit.presentation.account
 
@@ -294,6 +294,37 @@ class AccountManagementAndPasswordResetTest {
         }
 
     @Test
+    fun appRestartMidPasswordRecoveryWithDelayedSessionLoadNeverOpensDashboard() =
+        runTest(testDispatcher) {
+            val recoveryStore = InMemoryPasswordRecoverySessionStore(initialPending = true)
+            val repo = FakeT12AuthRepository(initialAuthState = AuthState.Loading)
+            val observedStates = mutableListOf<AuthState>()
+
+            val restartedVm = createAuthViewModel(repo, recoveryStore)
+            advanceUntilIdle()
+            observedStates.add(restartedVm.state.value.authState)
+
+            // Guard must remain armed while session is still Loading (must NOT sign out early and disarm!)
+            assertEquals(AuthState.Loading, restartedVm.state.value.authState)
+            assertEquals(0, repo.signOutCalls)
+            assertTrue(recoveryStore.isRecoveryPending())
+
+            // Persisted recovery session finishes loading from disk later
+            val recoverySession = AuthSession(
+                user = AuthUser(id = "u-1", email = "student@example.edu", emailVerified = true),
+                expiresAtEpochSeconds = 9_999_999L
+            )
+            repo.emitAuthState(AuthState.Authenticated(recoverySession))
+            advanceUntilIdle()
+            observedStates.add(restartedVm.state.value.authState)
+
+            assertTrue(observedStates.none { it is AuthState.Authenticated })
+            assertEquals(AuthState.Unauthenticated, restartedVm.state.value.authState)
+            assertEquals(1, repo.signOutCalls)
+            assertFalse(recoveryStore.isRecoveryPending())
+        }
+
+    @Test
     fun delayedProfileOperationsFromPreviousAccountDoNotAffectNewAccount() =
         runTest(testDispatcher) {
             val nameGate = CompletableDeferred<AuthResult<String>>()
@@ -391,11 +422,16 @@ private class FakeT12AuthRepository(
         )
     ),
     var emitAuthenticatedOnResetVerify: Boolean = false,
+    initialAuthState: AuthState = AuthState.Unauthenticated,
     private val updateDisplayNameGate: CompletableDeferred<AuthResult<String>>? = null,
     private val deleteAccountGate: CompletableDeferred<AuthResult<Unit>>? = null
 ) : AuthRepository {
-    private val stateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
+    private val stateFlow = MutableStateFlow<AuthState>(initialAuthState)
     override val authState: Flow<AuthState> = stateFlow
+
+    fun emitAuthState(next: AuthState) {
+        stateFlow.value = next
+    }
 
     val deleteIdempotencyKeys = mutableListOf<String>()
     var lastPasswordResetEmail: String? = null

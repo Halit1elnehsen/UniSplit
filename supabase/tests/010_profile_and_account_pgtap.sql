@@ -328,7 +328,7 @@ SELECT is(
 SELECT ok(
     (SELECT email LIKE 'deleted+%@deleted.unisplit.invalid'
         AND raw_user_meta_data = '{}'::jsonb
-        AND banned_until = 'infinity'::timestamptz
+        AND banned_until = '9999-12-31T23:59:59Z'::timestamptz
         AND deleted_at IS NOT NULL
        FROM auth.users
       WHERE id = '22222222-2222-4222-8222-222222222222'),

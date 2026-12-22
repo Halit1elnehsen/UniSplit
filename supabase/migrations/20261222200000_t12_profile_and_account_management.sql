@@ -440,7 +440,7 @@ BEGIN
            email_change_token_current = '',
            recovery_token = '',
            confirmation_token = '',
-           banned_until = 'infinity'::timestamptz,
+           banned_until = '9999-12-31T23:59:59Z'::timestamptz,
            deleted_at = clock_timestamp(),
            updated_at = clock_timestamp()
      WHERE id = v_user;
