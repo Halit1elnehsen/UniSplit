@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
                         clearCredentialState = {
                             googleCredentialClient.clearCredentialState(this@MainActivity)
                         },
-                        signOutSupabase = { authViewModel.signOut() }
+                        signOutSupabase = { authViewModel.signOutAndAwait() }
                     )
                 }
             }

@@ -88,15 +88,29 @@ class AuthViewModel @Inject constructor(
                 val authTransitionInFlight = verificationInFlight || signInInFlight
                 if (!(authTransitionInFlight && nextAuthState is AuthState.Authenticated)) {
                     val previousAuthState = mutableState.value.authState
-                    if (nextAuthState is AuthState.Authenticated &&
+                    val isDifferentUser = previousAuthState !is AuthState.Authenticated ||
                         (
-                            previousAuthState !is AuthState.Authenticated ||
+                            nextAuthState is AuthState.Authenticated &&
                                 previousAuthState.session.user.id != nextAuthState.session.user.id
                             )
+                    if (signOutInFlight && nextAuthState is AuthState.Authenticated &&
+                        isDifferentUser
                     ) {
                         authOperationGeneration++
                     }
-                    mutableState.update { current -> current.copy(authState = nextAuthState) }
+                    mutableState.update { current ->
+                        current.copy(
+                            authState = nextAuthState,
+                            isLoading = if (nextAuthState is AuthState.Authenticated &&
+                                !signOutInFlight &&
+                                activeGoogleSignInRequestId == null
+                            ) {
+                                false
+                            } else {
+                                current.isLoading
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -413,7 +427,9 @@ class AuthViewModel @Inject constructor(
                     }
                 }
             } finally {
-                if (opGeneration == authOperationGeneration) {
+                if (opGeneration == authOperationGeneration ||
+                    (!signOutInFlight && activeGoogleSignInRequestId == null)
+                ) {
                     mutableState.update { current ->
                         if (current.isLoading) current.copy(isLoading = false) else current
                     }
@@ -462,7 +478,9 @@ class AuthViewModel @Inject constructor(
                     }
                 }
             } finally {
-                if (opGeneration == authOperationGeneration) {
+                if (opGeneration == authOperationGeneration ||
+                    (!signOutInFlight && activeGoogleSignInRequestId == null)
+                ) {
                     mutableState.update { current ->
                         if (current.isLoading) current.copy(isLoading = false) else current
                     }
@@ -472,7 +490,15 @@ class AuthViewModel @Inject constructor(
     }
 
     fun signOut() {
-        if (signOutInFlight) return
+        launchSignOut()
+    }
+
+    suspend fun signOutAndAwait() {
+        launchSignOut()?.join()
+    }
+
+    private fun launchSignOut(): Job? {
+        if (signOutInFlight) return null
 
         signOutInFlight = true
         val signOutGeneration = ++authOperationGeneration
@@ -482,7 +508,7 @@ class AuthViewModel @Inject constructor(
         signInInFlight = false
         clearVerificationState()
         mutableState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 when (val result = useCases.signOut()) {
                     is AuthResult.Success -> if (signOutGeneration == authOperationGeneration) {

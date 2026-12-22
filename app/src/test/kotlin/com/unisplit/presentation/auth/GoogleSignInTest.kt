@@ -263,6 +263,76 @@ class GoogleSignInTest {
     }
 
     @Test
+    fun signOutGuardRemainsHeldUntilSupabaseSignOutCompletes() = runTest {
+        val guard = SignOutInFlightGuard()
+        var supabaseCalls = 0
+        var concurrentAttemptWhileSigningOut = true
+
+        val first = launch {
+            assertTrue(
+                SignOutCoordinator.executeSignOut(
+                    inFlightGuard = guard,
+                    clearLocalSessionImmediately = {},
+                    clearCredentialState = {},
+                    signOutSupabase = {
+                        supabaseCalls += 1
+                        delay(500L)
+                    }
+                )
+            )
+        }
+
+        // Advance past cleanup into the middle of signOutSupabase() suspension.
+        advanceTimeBy(100L)
+        concurrentAttemptWhileSigningOut = SignOutCoordinator.executeSignOut(
+            inFlightGuard = guard,
+            clearLocalSessionImmediately = {},
+            clearCredentialState = {},
+            signOutSupabase = { supabaseCalls += 1 }
+        )
+        assertFalse(concurrentAttemptWhileSigningOut)
+        assertEquals(1, supabaseCalls)
+
+        // Once Supabase sign-out finishes, guard is released for future sign-outs.
+        advanceUntilIdle()
+        assertTrue(first.isCompleted)
+        assertTrue(
+            SignOutCoordinator.executeSignOut(
+                inFlightGuard = guard,
+                clearLocalSessionImmediately = {},
+                clearCredentialState = {},
+                signOutSupabase = { supabaseCalls += 1 }
+            )
+        )
+        assertEquals(2, supabaseCalls)
+    }
+
+    @Test
+    fun earlyAuthenticatedEmissionDuringGoogleSignInDoesNotLeaveIsLoadingStuck() = runTest {
+        val repo = FakeGoogleAuthRepository(emitAuthenticatedBeforeReturnDelayMs = 200L)
+        val vm = createViewModel(repo, googleConfigured = true)
+        advanceUntilIdle()
+
+        val nonce = SecureGoogleSignInNonceGenerator().generate()
+        val req = vm.beginGoogleSignIn()!!
+        assertTrue(vm.state.value.isLoading)
+
+        vm.onGoogleCredentialResult(
+            req,
+            GoogleCredentialResult.Success("tok-early", nonce.rawNonce)
+        )
+        // Advance to trigger early authState Authenticated emission before signInWithGoogle returns
+        advanceTimeBy(50L)
+        assertTrue(vm.state.value.authState is AuthState.Authenticated)
+        assertFalse(vm.state.value.isLoading)
+
+        // Complete the remaining delay of signInWithGoogle() and confirm isLoading stays false.
+        advanceUntilIdle()
+        assertTrue(vm.state.value.authState is AuthState.Authenticated)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
     fun googleSignInEnforcesSingleRequestAndRejectsStaleDuplicates() = runTest {
         val repo = FakeGoogleAuthRepository()
         val vm = createViewModel(repo, googleConfigured = true)
@@ -411,7 +481,8 @@ class GoogleSignInTest {
         private val cancelOnGoogleExchange: Boolean = false,
         private val refreshDelayMs: Long = 0L,
         private val signOutDelayMs: Long = 0L,
-        private val mutateAuthStateOnSignOut: Boolean = true
+        private val mutateAuthStateOnSignOut: Boolean = true,
+        private val emitAuthenticatedBeforeReturnDelayMs: Long = 0L
     ) : AuthRepository {
         override val authState = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
         val googleCalls = mutableListOf<Pair<String, String?>>()
@@ -453,6 +524,9 @@ class GoogleSignInTest {
                 expiresAtEpochSeconds = 1_900_000_000L
             )
             authState.value = AuthState.Authenticated(session)
+            if (emitAuthenticatedBeforeReturnDelayMs > 0L) {
+                delay(emitAuthenticatedBeforeReturnDelayMs)
+            }
             return AuthResult.Success(session)
         }
 

@@ -16,6 +16,8 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface GoogleCredentialResult {
@@ -49,7 +51,7 @@ object SignOutCoordinator {
         unregisterPushToken: suspend (String) -> Boolean = { true },
         deleteFcmToken: suspend () -> Unit = {},
         clearCredentialState: suspend () -> Unit,
-        signOutSupabase: () -> Unit,
+        signOutSupabase: suspend () -> Unit,
         timeoutMs: Long = CLEANUP_TIMEOUT_MS
     ): Boolean {
         if (!inFlightGuard.tryAcquire()) return false
@@ -91,8 +93,13 @@ object SignOutCoordinator {
                 }
             }
         } finally {
-            inFlightGuard.release()
-            signOutSupabase()
+            try {
+                withContext(NonCancellable) {
+                    signOutSupabase()
+                }
+            } finally {
+                inFlightGuard.release()
+            }
         }
         return true
     }
