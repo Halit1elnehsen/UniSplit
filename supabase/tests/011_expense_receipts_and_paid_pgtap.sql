@@ -14,7 +14,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(24);
+SELECT plan(34);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user_id uuid)
 RETURNS void
@@ -44,6 +44,32 @@ AS $$
 $$;
 GRANT EXECUTE ON FUNCTION pg_temp.expense_is_settled(uuid, uuid) TO authenticated;
 
+CREATE OR REPLACE FUNCTION pg_temp.expense_settled_at(p_household_id uuid, p_expense_id uuid)
+RETURNS timestamptz
+LANGUAGE sql
+AS $$
+    SELECT (elem ->> 'settled_at')::timestamptz
+    FROM jsonb_array_elements(
+        COALESCE(public.list_household_expenses(p_household_id) -> 'data' -> 'expenses', '[]'::jsonb)
+    ) AS elem
+    WHERE (elem ->> 'expense_id')::uuid = p_expense_id
+    LIMIT 1;
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.expense_settled_at(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION pg_temp.expense_created_at(p_household_id uuid, p_expense_id uuid)
+RETURNS timestamptz
+LANGUAGE sql
+AS $$
+    SELECT (elem ->> 'created_at')::timestamptz
+    FROM jsonb_array_elements(
+        COALESCE(public.list_household_expenses(p_household_id) -> 'data' -> 'expenses', '[]'::jsonb)
+    ) AS elem
+    WHERE (elem ->> 'expense_id')::uuid = p_expense_id
+    LIMIT 1;
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.expense_created_at(uuid, uuid) TO authenticated;
+
 -- 1-3. Table RLS, zero direct grants, private bucket
 SELECT ok(
     (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'unisplit_security.expense_receipts'::regclass),
@@ -63,12 +89,13 @@ SELECT ok(
     'receipts storage bucket is private with 5MB size limit'
 );
 
--- Seed 3 users: Alice (owner H1), Bob (member H1), Carol (owner H2)
+-- Seed 4 users: Alice (owner H1), Bob (member H1), Carol (owner H2), Dave (member H2)
 INSERT INTO auth.users (id, email, raw_user_meta_data)
 VALUES
     ('11111111-1111-4111-8111-111111111111', 'alice@example.edu', '{"display_name":"Alice"}'::jsonb),
     ('22222222-2222-4222-8222-222222222222', 'bob@example.edu', '{"display_name":"Bob"}'::jsonb),
-    ('33333333-3333-4333-8333-333333333333', 'carol@example.edu', '{"display_name":"Carol"}'::jsonb);
+    ('33333333-3333-4333-8333-333333333333', 'carol@example.edu', '{"display_name":"Carol"}'::jsonb),
+    ('44444444-4444-4444-8444-444444444444', 'dave@example.edu', '{"display_name":"Dave"}'::jsonb);
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.set_actor('11111111-1111-4111-8111-111111111111');
@@ -94,7 +121,18 @@ BEGIN
     v_bob_m := (v_res #>> '{data,member_id}')::uuid;
 
     PERFORM pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
-    PERFORM public.create_household('T13 Ev 2', 't13-h2');
+    v_res := public.create_household('T13 Ev 2', 't13-h2');
+    PERFORM set_config('t13.h2', (v_res #>> '{data,household_id}'), true);
+    PERFORM set_config('t13.carol_m', (v_res #>> '{data,member_id}'), true);
+    PERFORM public.create_invitation(
+        (v_res #>> '{data,household_id}')::uuid,
+        encode(extensions.digest(convert_to('unisplit:invite:v2:T34H2INV', 'UTF8'), 'sha256'), 'hex'),
+        't13-inv-2'
+    );
+
+    PERFORM pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
+    v_res := public.join_household('T34H2INV', 't13-join-2');
+    PERFORM set_config('t13.dave_m', (v_res #>> '{data,member_id}'), true);
 
     PERFORM pg_temp.set_actor('11111111-1111-4111-8111-111111111111');
     SELECT id INTO v_cat FROM public.categories LIMIT 1;
@@ -395,6 +433,204 @@ SELECT is(
     (SELECT (public.get_household_balances(current_setting('t13.h1')::uuid) #>> '{data,pairs,0,amount_minor}')::bigint),
     13000::bigint,
     'pairwise balance recalculated accurately (7000 + 5000 + 5000 - 4000 = 13000)'
+);
+
+-- ============================================================================
+-- T13-R02 REGRESSION TESTS (H2: Carol + Dave)
+-- 25-28: Paid expense is NEVER reused as mutual offset credit for later expense
+-- ============================================================================
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.create_expense(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.dave_m')::uuid,
+        current_setting('t13.cat')::uuid,
+        10000::bigint,
+        (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date,
+        'equal',
+        jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
+        'H2 E_D1 Dave pays', 't13-r02-ed1'
+    );
+    PERFORM set_config('t13.ed1', (v_res #>> '{data,expense_id}'), true);
+END;
+$$;
+
+SELECT pg_sleep(0.02);
+
+-- Carol settles 5000 to Dave and Dave confirms -> E_D1 is CLOSED by settlement
+SELECT pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.request_settlement(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.dave_m')::uuid,
+        5000, 'Carol settles E_D1', 't13-r02-s1'
+    );
+    PERFORM set_config('t13.s_cd1', (v_res #>> '{data,settlement_id}'), true);
+END;
+$$;
+
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
+SELECT is(
+    (public.confirm_settlement(current_setting('t13.h2')::uuid, current_setting('t13.s_cd1')::uuid, 't13-r02-s1-conf') ->> 'ok')::boolean,
+    true,
+    'Dave confirms Carol settlement closing E_D1'
+);
+
+SELECT ok(
+    pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ed1')::uuid)
+    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ed1')::uuid)
+        >= pg_temp.expense_created_at(current_setting('t13.h2')::uuid, current_setting('t13.ed1')::uuid),
+    'E_D1 is settled with real closing timestamp >= created_at'
+);
+
+SELECT pg_sleep(0.02);
+
+-- Carol now adds E_C1 (10000 equal -> Dave owes Carol 5000).
+-- E_D1 was ALREADY settled by cash payment, so it MUST NOT offset E_C1!
+SELECT pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.create_expense(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.carol_m')::uuid,
+        current_setting('t13.cat')::uuid,
+        10000::bigint,
+        (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date,
+        'equal',
+        jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
+        'H2 E_C1 Carol pays', 't13-r02-ec1'
+    );
+    PERFORM set_config('t13.ec1', (v_res #>> '{data,expense_id}'), true);
+END;
+$$;
+
+SELECT is(
+    pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid),
+    false,
+    'already-settled E_D1 is NOT reused as mutual offset credit; new E_C1 stays unsettled'
+);
+
+SELECT is(
+    (SELECT (public.get_household_balances(current_setting('t13.h2')::uuid) #>> '{data,pairs,0,amount_minor}')::bigint),
+    5000::bigint,
+    'H2 balance matches open E_C1 debt exactly (5000)'
+);
+
+-- ============================================================================
+-- 29-31: Backdated new expense NEVER re-opens an older settled expense
+-- ============================================================================
+SELECT pg_sleep(0.02);
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.request_settlement(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.carol_m')::uuid,
+        5000, 'Dave settles E_C1', 't13-r02-s2'
+    );
+    PERFORM set_config('t13.s_dc1', (v_res #>> '{data,settlement_id}'), true);
+END;
+$$;
+
+SELECT pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
+DO $$
+BEGIN
+    PERFORM public.confirm_settlement(current_setting('t13.h2')::uuid, current_setting('t13.s_dc1')::uuid, 't13-r02-s2-conf');
+    PERFORM set_config(
+        't13.ec1_settled_before',
+        pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid)::text,
+        true
+    );
+END;
+$$;
+
+SELECT ok(
+    pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid)
+    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid)
+        >= pg_temp.expense_created_at(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid),
+    'E_C1 is settled by Dave payment with valid settled_at'
+);
+
+SELECT pg_sleep(0.02);
+
+-- Carol adds a BACKDATED expense (expense_date = today - 15 days)
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.create_expense(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.carol_m')::uuid,
+        current_setting('t13.cat')::uuid,
+        10000::bigint,
+        ((clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date - 15),
+        'equal',
+        jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
+        'H2 E_C2 Backdated', 't13-r02-ec2-backdated'
+    );
+    PERFORM set_config('t13.ec2', (v_res #>> '{data,expense_id}'), true);
+END;
+$$;
+
+SELECT ok(
+    pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid)
+    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ec1')::uuid)
+        = current_setting('t13.ec1_settled_before')::timestamptz,
+    'backdated E_C2 does NOT re-open previously settled E_C1 and preserves its settled_at'
+);
+
+SELECT ok(
+    NOT pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ec2')::uuid)
+    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ec2')::uuid) IS NULL
+    AND (public.get_household_balances(current_setting('t13.h2')::uuid) #>> '{data,pairs,0,amount_minor}')::bigint = 5000::bigint,
+    'backdated E_C2 stays unsettled with NULL settled_at and matches H2 balance (5000)'
+);
+
+-- ============================================================================
+-- 32-34: Mutual offset sets settled_at to the real closing event timestamp
+-- ============================================================================
+SELECT pg_sleep(0.03);
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+    v_res := public.create_expense(
+        current_setting('t13.h2')::uuid,
+        current_setting('t13.dave_m')::uuid,
+        current_setting('t13.cat')::uuid,
+        10000::bigint,
+        (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date,
+        'equal',
+        jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
+        'H2 E_D2 Counter Offset', 't13-r02-ed2-offset'
+    );
+    PERFORM set_config('t13.ed2', (v_res #>> '{data,expense_id}'), true);
+END;
+$$;
+
+SELECT ok(
+    pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ec2')::uuid)
+    AND pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.ed2')::uuid),
+    'counter-expense E_D2 closes open E_C2 and itself via mutual offset'
+);
+
+SELECT ok(
+    pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ec2')::uuid)
+        >= pg_temp.expense_created_at(current_setting('t13.h2')::uuid, current_setting('t13.ed2')::uuid)
+    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.ed2')::uuid)
+        >= pg_temp.expense_created_at(current_setting('t13.h2')::uuid, current_setting('t13.ed2')::uuid),
+    'settled_at reflects the real mutual-offset closing event timestamp, not the older expense creation time'
+);
+
+SELECT is(
+    jsonb_array_length(public.get_household_balances(current_setting('t13.h2')::uuid) -> 'data' -> 'pairs'),
+    0,
+    'H2 pairwise balance is zero after mutual offset closes E_C2 and E_D2'
 );
 
 SELECT * FROM finish();

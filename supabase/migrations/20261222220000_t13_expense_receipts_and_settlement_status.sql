@@ -71,35 +71,309 @@ CREATE POLICY receipts_insert_active_member
         AND unisplit_security.is_active_member(split_part(name, '/', 1)::uuid)
     );
 
+-- Ensure expense event timestamps advance monotonically even inside a single transaction
+-- (matching settlements.resolved_at which already uses clock_timestamp()).
+ALTER TABLE public.expenses ALTER COLUMN created_at SET DEFAULT clock_timestamp();
+ALTER TABLE public.expense_revisions ALTER COLUMN created_at SET DEFAULT clock_timestamp();
+
 -- ============================================================================
--- Helper (SECURITY INVOKER): Deterministic FIFO per-expense settlement status
+-- Helper (SECURITY INVOKER): Deterministic event-driven FIFO settlement status
 -- ============================================================================
--- Allocates confirmed settlements (net of reversals) and mutual counter-expense
--- offsets chronologically to the oldest pairwise expense obligations first
--- (ORDER BY expense_date ASC, created_at ASC, expense_id ASC).
--- Guarantees:
--- - Partial payments settle oldest expenses first.
--- - Adding a new expense never re-opens an already-settled older expense.
--- - Mutual offsetting between two members settles covered expenses accurately.
--- - Reversing a confirmed settlement removes its credit and re-opens uncovered expenses.
+-- Replays pairwise financial events in strict ledger creation order
+-- (expenses.created_at, settlements.resolved_at) per unordered member pair:
+-- 1. Confirmed settlements (net of reversals) close open pairwise obligations FIFO.
+--    Once an obligation is closed by a settlement, it is popped from the open queue
+--    and NEVER reused as a mutual-offset credit for later expenses.
+-- 2. Mutual counter-expenses only net against currently OPEN opposite obligations.
+-- 3. Backdated new expenses (earlier expense_date, later created_at) append AFTER
+--    earlier ledger entries and NEVER re-open previously settled expenses.
+-- 4. settled_at records the exact timestamp of the closing event
+--    (GREATEST(closing_event_at, obligation_effective_at)), never predating the expense.
 CREATE OR REPLACE FUNCTION unisplit_security.expense_settlement_status(p_household_id uuid)
 RETURNS TABLE(
     expense_id uuid,
     is_settled boolean,
     settled_at timestamptz
 )
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SET search_path = ''
 AS $$
-    WITH active_expenses AS (
+DECLARE
+    v_ev record;
+    v_cur_lo uuid := NULL;
+    v_cur_hi uuid := NULL;
+
+    -- Open FIFO obligation queues for pair_lo -> pair_hi and pair_hi -> pair_lo
+    v_lo_exp uuid[] := ARRAY[]::uuid[];
+    v_lo_rem bigint[] := ARRAY[]::bigint[];
+    v_lo_eff timestamptz[] := ARRAY[]::timestamptz[];
+    v_lo_head int := 1;
+
+    v_hi_exp uuid[] := ARRAY[]::uuid[];
+    v_hi_rem bigint[] := ARRAY[]::bigint[];
+    v_hi_eff timestamptz[] := ARRAY[]::timestamptz[];
+    v_hi_head int := 1;
+
+    -- Unapplied settlement overpayment credits (e.g. if an expense was later edited downward)
+    v_lo_cred_rem bigint[] := ARRAY[]::bigint[];
+    v_lo_cred_at timestamptz[] := ARRAY[]::timestamptz[];
+    v_lo_cred_head int := 1;
+
+    v_hi_cred_rem bigint[] := ARRAY[]::bigint[];
+    v_hi_cred_at timestamptz[] := ARRAY[]::timestamptz[];
+    v_hi_cred_head int := 1;
+
+    -- Obligation outcomes collected across all pairs
+    v_res_exp uuid[] := ARRAY[]::uuid[];
+    v_res_cov boolean[] := ARRAY[]::boolean[];
+    v_res_at timestamptz[] := ARRAY[]::timestamptz[];
+
+    v_rem bigint;
+    v_apply bigint;
+    v_closed_at timestamptz;
+    v_i int;
+BEGIN
+    FOR v_ev IN
+        WITH active_expenses AS (
+            SELECT
+                e.id AS expense_id,
+                e.created_at AS expense_created_at,
+                r.id AS revision_id,
+                r.payer_member_id AS creditor_id,
+                r.created_at AS revision_created_at
+              FROM public.expenses e
+              JOIN public.expense_revisions r
+                ON r.household_id = e.household_id
+               AND r.expense_id = e.id
+               AND r.id = e.current_revision_id
+             WHERE e.household_id = p_household_id
+               AND r.status = 'active'
+        ),
+        expense_events AS (
+            SELECT
+                LEAST(s.member_id, ae.creditor_id) AS pair_lo,
+                GREATEST(s.member_id, ae.creditor_id) AS pair_hi,
+                (s.member_id < ae.creditor_id) AS is_lo_to_hi,
+                ae.expense_created_at AS event_at,
+                GREATEST(ae.expense_created_at, ae.revision_created_at) AS effective_at,
+                1 AS event_kind,
+                ae.expense_id AS event_id,
+                ae.expense_id AS expense_id,
+                s.amount_minor AS amount_minor
+              FROM active_expenses ae
+              JOIN public.expense_splits s
+                ON s.household_id = p_household_id
+               AND s.revision_id = ae.revision_id
+             WHERE s.member_id <> ae.creditor_id
+               AND s.amount_minor > 0
+        ),
+        settlement_events AS (
+            SELECT
+                LEAST(st.payer_member_id, st.receiver_member_id) AS pair_lo,
+                GREATEST(st.payer_member_id, st.receiver_member_id) AS pair_hi,
+                (st.payer_member_id < st.receiver_member_id) AS is_lo_to_hi,
+                coalesce(st.resolved_at, st.created_at) AS event_at,
+                coalesce(st.resolved_at, st.created_at) AS effective_at,
+                2 AS event_kind,
+                st.id AS event_id,
+                NULL::uuid AS expense_id,
+                (
+                    st.amount_minor - coalesce(
+                        (
+                            SELECT sum(rv.amount_minor)::bigint
+                              FROM public.settlement_reversals rv
+                             WHERE rv.household_id = st.household_id
+                               AND rv.original_settlement_id = st.id
+                        ),
+                        0::bigint
+                    )
+                ) AS amount_minor
+              FROM public.settlements st
+             WHERE st.household_id = p_household_id
+               AND st.status = 'confirmed'
+        )
+        SELECT *
+          FROM (
+              SELECT * FROM expense_events
+              UNION ALL
+              SELECT * FROM settlement_events WHERE amount_minor > 0
+          ) ev
+         ORDER BY ev.pair_lo ASC, ev.pair_hi ASC, ev.event_at ASC, ev.event_kind ASC, ev.event_id ASC
+    LOOP
+        -- Flush open queues when moving to a new unordered member pair
+        IF v_cur_lo IS DISTINCT FROM v_ev.pair_lo OR v_cur_hi IS DISTINCT FROM v_ev.pair_hi THEN
+            IF v_cur_lo IS NOT NULL THEN
+                FOR v_i IN v_lo_head .. coalesce(array_length(v_lo_exp, 1), 0) LOOP
+                    v_res_exp := array_append(v_res_exp, v_lo_exp[v_i]);
+                    v_res_cov := array_append(v_res_cov, false);
+                    v_res_at := array_append(v_res_at, NULL::timestamptz);
+                END LOOP;
+                FOR v_i IN v_hi_head .. coalesce(array_length(v_hi_exp, 1), 0) LOOP
+                    v_res_exp := array_append(v_res_exp, v_hi_exp[v_i]);
+                    v_res_cov := array_append(v_res_cov, false);
+                    v_res_at := array_append(v_res_at, NULL::timestamptz);
+                END LOOP;
+            END IF;
+
+            v_cur_lo := v_ev.pair_lo;
+            v_cur_hi := v_ev.pair_hi;
+            v_lo_exp := ARRAY[]::uuid[];
+            v_lo_rem := ARRAY[]::bigint[];
+            v_lo_eff := ARRAY[]::timestamptz[];
+            v_lo_head := 1;
+            v_hi_exp := ARRAY[]::uuid[];
+            v_hi_rem := ARRAY[]::bigint[];
+            v_hi_eff := ARRAY[]::timestamptz[];
+            v_hi_head := 1;
+            v_lo_cred_rem := ARRAY[]::bigint[];
+            v_lo_cred_at := ARRAY[]::timestamptz[];
+            v_lo_cred_head := 1;
+            v_hi_cred_rem := ARRAY[]::bigint[];
+            v_hi_cred_at := ARRAY[]::timestamptz[];
+            v_hi_cred_head := 1;
+        END IF;
+
+        v_rem := v_ev.amount_minor;
+        v_closed_at := NULL;
+
+        IF v_ev.event_kind = 1 THEN
+            -- EXPENSE OBLIGATION
+            IF v_ev.is_lo_to_hi THEN
+                -- 1. Consume any unapplied settlement credit in same direction (lo -> hi)
+                WHILE v_rem > 0 AND v_lo_cred_head <= coalesce(array_length(v_lo_cred_rem, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_lo_cred_rem[v_lo_cred_head]);
+                    v_rem := v_rem - v_apply;
+                    v_lo_cred_rem[v_lo_cred_head] := v_lo_cred_rem[v_lo_cred_head] - v_apply;
+                    IF v_rem = 0 THEN
+                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at, v_lo_cred_at[v_lo_cred_head]);
+                    END IF;
+                    IF v_lo_cred_rem[v_lo_cred_head] = 0 THEN
+                        v_lo_cred_head := v_lo_cred_head + 1;
+                    END IF;
+                END LOOP;
+
+                -- 2. Net ONLY against currently OPEN opposite obligations (hi -> lo)
+                WHILE v_rem > 0 AND v_hi_head <= coalesce(array_length(v_hi_exp, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_hi_rem[v_hi_head]);
+                    v_rem := v_rem - v_apply;
+                    v_hi_rem[v_hi_head] := v_hi_rem[v_hi_head] - v_apply;
+                    IF v_hi_rem[v_hi_head] = 0 THEN
+                        v_res_exp := array_append(v_res_exp, v_hi_exp[v_hi_head]);
+                        v_res_cov := array_append(v_res_cov, true);
+                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_hi_eff[v_hi_head]));
+                        v_hi_head := v_hi_head + 1;
+                    END IF;
+                    IF v_rem = 0 THEN
+                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at);
+                    END IF;
+                END LOOP;
+
+                IF v_rem = 0 THEN
+                    v_res_exp := array_append(v_res_exp, v_ev.expense_id);
+                    v_res_cov := array_append(v_res_cov, true);
+                    v_res_at := array_append(v_res_at, v_closed_at);
+                ELSE
+                    v_lo_exp := array_append(v_lo_exp, v_ev.expense_id);
+                    v_lo_rem := array_append(v_lo_rem, v_rem);
+                    v_lo_eff := array_append(v_lo_eff, v_ev.effective_at);
+                END IF;
+            ELSE
+                -- hi -> lo direction
+                WHILE v_rem > 0 AND v_hi_cred_head <= coalesce(array_length(v_hi_cred_rem, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_hi_cred_rem[v_hi_cred_head]);
+                    v_rem := v_rem - v_apply;
+                    v_hi_cred_rem[v_hi_cred_head] := v_hi_cred_rem[v_hi_cred_head] - v_apply;
+                    IF v_rem = 0 THEN
+                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at, v_hi_cred_at[v_hi_cred_head]);
+                    END IF;
+                    IF v_hi_cred_rem[v_hi_cred_head] = 0 THEN
+                        v_hi_cred_head := v_hi_cred_head + 1;
+                    END IF;
+                END LOOP;
+
+                WHILE v_rem > 0 AND v_lo_head <= coalesce(array_length(v_lo_exp, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_lo_rem[v_lo_head]);
+                    v_rem := v_rem - v_apply;
+                    v_lo_rem[v_lo_head] := v_lo_rem[v_lo_head] - v_apply;
+                    IF v_lo_rem[v_lo_head] = 0 THEN
+                        v_res_exp := array_append(v_res_exp, v_lo_exp[v_lo_head]);
+                        v_res_cov := array_append(v_res_cov, true);
+                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_lo_eff[v_lo_head]));
+                        v_lo_head := v_lo_head + 1;
+                    END IF;
+                    IF v_rem = 0 THEN
+                        v_closed_at := GREATEST(v_ev.event_at, v_ev.effective_at);
+                    END IF;
+                END LOOP;
+
+                IF v_rem = 0 THEN
+                    v_res_exp := array_append(v_res_exp, v_ev.expense_id);
+                    v_res_cov := array_append(v_res_cov, true);
+                    v_res_at := array_append(v_res_at, v_closed_at);
+                ELSE
+                    v_hi_exp := array_append(v_hi_exp, v_ev.expense_id);
+                    v_hi_rem := array_append(v_hi_rem, v_rem);
+                    v_hi_eff := array_append(v_hi_eff, v_ev.effective_at);
+                END IF;
+            END IF;
+        ELSE
+            -- CONFIRMED NET SETTLEMENT
+            IF v_ev.is_lo_to_hi THEN
+                WHILE v_rem > 0 AND v_lo_head <= coalesce(array_length(v_lo_exp, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_lo_rem[v_lo_head]);
+                    v_rem := v_rem - v_apply;
+                    v_lo_rem[v_lo_head] := v_lo_rem[v_lo_head] - v_apply;
+                    IF v_lo_rem[v_lo_head] = 0 THEN
+                        v_res_exp := array_append(v_res_exp, v_lo_exp[v_lo_head]);
+                        v_res_cov := array_append(v_res_cov, true);
+                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_lo_eff[v_lo_head]));
+                        v_lo_head := v_lo_head + 1;
+                    END IF;
+                END LOOP;
+                IF v_rem > 0 THEN
+                    v_lo_cred_rem := array_append(v_lo_cred_rem, v_rem);
+                    v_lo_cred_at := array_append(v_lo_cred_at, v_ev.event_at);
+                END IF;
+            ELSE
+                WHILE v_rem > 0 AND v_hi_head <= coalesce(array_length(v_hi_exp, 1), 0) LOOP
+                    v_apply := LEAST(v_rem, v_hi_rem[v_hi_head]);
+                    v_rem := v_rem - v_apply;
+                    v_hi_rem[v_hi_head] := v_hi_rem[v_hi_head] - v_apply;
+                    IF v_hi_rem[v_hi_head] = 0 THEN
+                        v_res_exp := array_append(v_res_exp, v_hi_exp[v_hi_head]);
+                        v_res_cov := array_append(v_res_cov, true);
+                        v_res_at := array_append(v_res_at, GREATEST(v_ev.event_at, v_hi_eff[v_hi_head]));
+                        v_hi_head := v_hi_head + 1;
+                    END IF;
+                END LOOP;
+                IF v_rem > 0 THEN
+                    v_hi_cred_rem := array_append(v_hi_cred_rem, v_rem);
+                    v_hi_cred_at := array_append(v_hi_cred_at, v_ev.event_at);
+                END IF;
+            END IF;
+        END IF;
+    END LOOP;
+
+    -- Flush final member pair's remaining open obligations
+    IF v_cur_lo IS NOT NULL THEN
+        FOR v_i IN v_lo_head .. coalesce(array_length(v_lo_exp, 1), 0) LOOP
+            v_res_exp := array_append(v_res_exp, v_lo_exp[v_i]);
+            v_res_cov := array_append(v_res_cov, false);
+            v_res_at := array_append(v_res_at, NULL::timestamptz);
+        END LOOP;
+        FOR v_i IN v_hi_head .. coalesce(array_length(v_hi_exp, 1), 0) LOOP
+            v_res_exp := array_append(v_res_exp, v_hi_exp[v_i]);
+            v_res_cov := array_append(v_res_cov, false);
+            v_res_at := array_append(v_res_at, NULL::timestamptz);
+        END LOOP;
+    END IF;
+
+    RETURN QUERY
+    WITH all_expenses AS (
         SELECT
-            e.id AS expense_id,
-            e.created_at AS expense_created_at,
-            r.id AS revision_id,
-            r.payer_member_id AS creditor_id,
-            r.expense_date,
-            r.created_at AS revision_created_at,
+            e.id AS exp_id,
+            GREATEST(e.created_at, r.created_at) AS exp_eff_at,
             r.status
           FROM public.expenses e
           JOIN public.expense_revisions r
@@ -108,119 +382,35 @@ AS $$
            AND r.id = e.current_revision_id
          WHERE e.household_id = p_household_id
     ),
-    obligations AS (
-        SELECT
-            ae.expense_id,
-            s.member_id AS debtor_id,
-            ae.creditor_id,
-            s.amount_minor::numeric AS amount_num,
-            sum(s.amount_minor::numeric) OVER (
-                PARTITION BY s.member_id, ae.creditor_id
-                ORDER BY ae.expense_date ASC, ae.expense_created_at ASC, ae.expense_id ASC
-                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-            ) AS cum_obligation_end
-          FROM active_expenses ae
-          JOIN public.expense_splits s
-            ON s.household_id = p_household_id
-           AND s.revision_id = ae.revision_id
-         WHERE ae.status = 'active'
-           AND s.member_id <> ae.creditor_id
-           AND s.amount_minor > 0
+    obligation_rows AS (
+        SELECT u.exp_id, u.is_cov, u.cov_at
+          FROM unnest(v_res_exp, v_res_cov, v_res_at) AS u(exp_id, is_cov, cov_at)
     ),
-    -- Source A: Confirmed settlements minus confirmed reversals (pending excluded).
-    settlement_credits AS (
+    rollup AS (
         SELECT
-            st.payer_member_id AS debtor_id,
-            st.receiver_member_id AS creditor_id,
-            (
-                st.amount_minor::numeric - coalesce(
-                    (
-                        SELECT sum(rv.amount_minor::numeric)
-                          FROM public.settlement_reversals rv
-                         WHERE rv.household_id = st.household_id
-                           AND rv.original_settlement_id = st.id
-                    ),
-                    0::numeric
-                )
-            ) AS credit_num,
-            coalesce(st.resolved_at, st.created_at) AS credit_at,
-            st.id AS sort_id
-          FROM public.settlements st
-         WHERE st.household_id = p_household_id
-           AND st.status = 'confirmed'
-    ),
-    -- Source B: Mutual counter-expenses where debtor paid a share for creditor.
-    counter_expense_credits AS (
-        SELECT
-            ae.creditor_id AS debtor_id,
-            s.member_id AS creditor_id,
-            s.amount_minor::numeric AS credit_num,
-            ae.revision_created_at AS credit_at,
-            ae.expense_id AS sort_id
-          FROM active_expenses ae
-          JOIN public.expense_splits s
-            ON s.household_id = p_household_id
-           AND s.revision_id = ae.revision_id
-         WHERE ae.status = 'active'
-           AND s.member_id <> ae.creditor_id
-           AND s.amount_minor > 0
-    ),
-    all_credits AS (
-        SELECT
-            c.debtor_id,
-            c.creditor_id,
-            c.credit_at,
-            sum(c.credit_num) OVER (
-                PARTITION BY c.debtor_id, c.creditor_id
-                ORDER BY c.credit_at ASC, c.sort_id ASC
-                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-            ) AS cum_credit_end
-          FROM (
-              SELECT debtor_id, creditor_id, credit_num, credit_at, sort_id
-                FROM settlement_credits
-               WHERE credit_num > 0
-              UNION ALL
-              SELECT debtor_id, creditor_id, credit_num, credit_at, sort_id
-                FROM counter_expense_credits
-               WHERE credit_num > 0
-          ) c
-    ),
-    obligation_coverage AS (
-        SELECT
-            o.expense_id,
-            (
-                SELECT min(ac.credit_at)
-                  FROM all_credits ac
-                 WHERE ac.debtor_id = o.debtor_id
-                   AND ac.creditor_id = o.creditor_id
-                   AND ac.cum_credit_end >= o.cum_obligation_end
-            ) AS covered_at
-          FROM obligations o
-    ),
-    expense_rollup AS (
-        SELECT
-            oc.expense_id,
-            bool_and(oc.covered_at IS NOT NULL) AS all_covered,
-            max(oc.covered_at) AS max_covered_at
-          FROM obligation_coverage oc
-         GROUP BY oc.expense_id
+            o.exp_id,
+            bool_and(o.is_cov) AS all_cov,
+            max(o.cov_at) AS max_cov_at
+          FROM obligation_rows o
+         GROUP BY o.exp_id
     )
     SELECT
-        ae.expense_id,
+        ae.exp_id AS expense_id,
         CASE
             WHEN ae.status <> 'active' THEN false
-            WHEN er.expense_id IS NULL THEN true
-            ELSE er.all_covered
+            WHEN ru.exp_id IS NULL THEN true
+            ELSE ru.all_cov
         END AS is_settled,
         CASE
             WHEN ae.status <> 'active' THEN NULL::timestamptz
-            WHEN er.expense_id IS NULL THEN ae.revision_created_at
-            WHEN er.all_covered THEN er.max_covered_at
+            WHEN ru.exp_id IS NULL THEN ae.exp_eff_at
+            WHEN ru.all_cov THEN ru.max_cov_at
             ELSE NULL::timestamptz
         END AS settled_at
-      FROM active_expenses ae
-      LEFT JOIN expense_rollup er
-        ON er.expense_id = ae.expense_id
+      FROM all_expenses ae
+      LEFT JOIN rollup ru
+        ON ru.exp_id = ae.exp_id;
+END;
 $$;
 
 ALTER FUNCTION unisplit_security.expense_settlement_status(uuid) OWNER TO postgres;
