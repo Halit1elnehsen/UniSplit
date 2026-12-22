@@ -6,14 +6,22 @@ import com.unisplit.data.auth.SupabaseAuthRepository
 import com.unisplit.data.auth.SupabaseServices
 import com.unisplit.data.auth.UnconfiguredAuthRepository
 import com.unisplit.domain.auth.AuthRepository
+import com.unisplit.domain.auth.CompletePasswordResetUseCase
+import com.unisplit.domain.auth.DeleteAccountUseCase
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
+import com.unisplit.domain.auth.RequestEmailChangeUseCase
+import com.unisplit.domain.auth.RequestPasswordResetUseCase
 import com.unisplit.domain.auth.ResendSignupEmailOtpUseCase
 import com.unisplit.domain.auth.SignInWithEmailUseCase
 import com.unisplit.domain.auth.SignInWithGoogleUseCase
 import com.unisplit.domain.auth.SignOutUseCase
 import com.unisplit.domain.auth.SignUpWithEmailUseCase
+import com.unisplit.domain.auth.UpdateDisplayNameUseCase
+import com.unisplit.domain.auth.VerifyEmailChangeOtpUseCase
 import com.unisplit.domain.auth.VerifyEmailOtpUseCase
+import com.unisplit.domain.auth.VerifyPasswordResetOtpUseCase
+import com.unisplit.presentation.account.AccountManagementUseCases
 import com.unisplit.presentation.auth.AndroidGoogleCredentialClient
 import com.unisplit.presentation.auth.AuthUseCases
 import com.unisplit.presentation.auth.AuthViewModel
@@ -65,8 +73,20 @@ object AuthModule {
         signOut = SignOutUseCase(repo),
         refreshSession = RefreshSessionUseCase(repo),
         verifyEmailOtp = VerifyEmailOtpUseCase(repo),
-        resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo)
+        resendSignupEmailOtp = ResendSignupEmailOtpUseCase(repo),
+        requestPasswordReset = RequestPasswordResetUseCase(repo),
+        verifyPasswordResetOtp = VerifyPasswordResetOtpUseCase(repo),
+        completePasswordReset = CompletePasswordResetUseCase(repo)
     )
+
+    @Provides
+    fun provideAccountManagementUseCases(repo: AuthRepository): AccountManagementUseCases =
+        AccountManagementUseCases(
+            updateDisplayName = UpdateDisplayNameUseCase(repo),
+            requestEmailChange = RequestEmailChangeUseCase(repo),
+            verifyEmailChangeOtp = VerifyEmailChangeOtpUseCase(repo),
+            deleteAccount = DeleteAccountUseCase(repo)
+        )
 
     @Provides
     @Singleton

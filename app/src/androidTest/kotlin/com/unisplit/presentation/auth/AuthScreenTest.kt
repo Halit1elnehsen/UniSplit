@@ -95,20 +95,21 @@ class AuthScreenTest {
     }
 
     @Test
-    fun unsupportedPasswordRecoveryIsClearlyUnavailableAndNotInteractive() {
+    fun passwordRecoveryActionIsInteractiveAndTriggersResetFlow() {
+        var clicked = false
         compose.setContent {
             UniSplitTheme {
                 AuthScreen(
                     state = AuthUiState(authState = AuthState.Unauthenticated),
-                    actions = testActions()
+                    actions = testActions().copy(onForgotPasswordClicked = { clicked = true })
                 )
             }
         }
 
-        compose.onNodeWithTag("auth.password.recovery.unavailable")
+        compose.onNodeWithTag("auth.forgotPassword")
             .assertIsDisplayed()
-            .assertHasNoClickAction()
-        compose.onNodeWithText("Forgot password? (coming soon)").assertIsDisplayed()
+            .performClick()
+        assertTrue(clicked)
     }
 
     @Test

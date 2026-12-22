@@ -179,7 +179,11 @@ fun AuthScreen(
                         .padding(top = if (resolvedDarkTheme) 20.dp else 14.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AuthFormContent(state, actions, resolvedDarkTheme)
+                    if (state.passwordResetStep != PasswordResetStep.NONE) {
+                        PasswordResetContent(state, actions, resolvedDarkTheme)
+                    } else {
+                        AuthFormContent(state, actions, resolvedDarkTheme)
+                    }
                     PrivacyFooter()
                 }
                 is AuthState.AwaitingEmailVerification -> EmailVerificationContent(
@@ -213,14 +217,23 @@ fun AuthScreen(
 @Composable
 private fun AuthBackHandler(state: AuthUiState, actions: AuthScreenActions) {
     val handleBack = state.authState is AuthState.AwaitingEmailVerification ||
-        (state.authState is AuthState.Unauthenticated && state.mode == AuthFormMode.SIGN_UP)
+        (
+            state.authState is AuthState.Unauthenticated &&
+                (
+                    state.mode == AuthFormMode.SIGN_UP ||
+                        state.passwordResetStep != PasswordResetStep.NONE
+                    )
+            )
     BackHandler(enabled = handleBack) {
         if (!state.isLoading) {
             when (state.authState) {
                 is AuthState.AwaitingEmailVerification -> actions.onReturnToSignIn()
                 AuthState.Unauthenticated -> {
-                    if (state.mode == AuthFormMode.SIGN_UP) {
-                        actions.onModeChanged(AuthFormMode.SIGN_IN)
+                    when {
+                        state.passwordResetStep != PasswordResetStep.NONE ->
+                            actions.onCancelPasswordReset()
+                        state.mode == AuthFormMode.SIGN_UP ->
+                            actions.onModeChanged(AuthFormMode.SIGN_IN)
                     }
                 }
                 else -> Unit
@@ -802,9 +815,22 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
             } else {
                 null
             },
+            onHeaderActionClick = if (state.mode == AuthFormMode.SIGN_IN) {
+                actions.onForgotPasswordClicked
+            } else {
+                null
+            },
             isDarkTheme = isDarkTheme,
             testTag = "auth.password"
         )
+        if (state.passwordResetSuccessNotice && state.mode == AuthFormMode.SIGN_IN) {
+            Text(
+                text = stringResource(R.string.auth_reset_success_notice),
+                color = Color(0xFF4E7A51),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().testTag("auth.reset.successNotice")
+            )
+        }
         if (state.mode == AuthFormMode.SIGN_UP) {
             AuthInputField(
                 state = state,
@@ -982,6 +1008,7 @@ private fun AuthInputField(
     isPassword: Boolean = false,
     trailingText: String? = null,
     headerAction: String? = null,
+    onHeaderActionClick: (() -> Unit)? = null,
     isDarkTheme: Boolean = false,
     testTag: String? = null
 ) {
@@ -1035,7 +1062,14 @@ private fun AuthInputField(
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("auth.password.recovery.unavailable")
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            enabled = enabled && onHeaderActionClick != null,
+                            onClick = { onHeaderActionClick?.invoke() }
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("auth.forgotPassword")
                 )
             }
         }

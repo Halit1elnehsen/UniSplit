@@ -1,4 +1,5 @@
 @file:Suppress(
+    "CyclomaticComplexMethod",
     "FunctionNaming",
     "LongMethod",
     "LongParameterList",
@@ -22,10 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,13 +42,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.account.AccountManagementUiState
+import com.unisplit.presentation.account.ProfileAccountActions
+import com.unisplit.presentation.auth.authErrorMessageRes
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
@@ -62,10 +75,21 @@ fun ProfileFidelityScreen(
     onSelectLanguage: (FidelityLanguage) -> Unit,
     onSelectTheme: (FidelityThemeMode) -> Unit,
     onSignOut: () -> Unit,
-    onNavigateTab: (FidelityRoute) -> Unit
+    onNavigateTab: (FidelityRoute) -> Unit,
+    accountState: AccountManagementUiState = AccountManagementUiState(),
+    accountActions: ProfileAccountActions = ProfileAccountActions(),
+    isGoogleOnlyAccount: Boolean = false,
+    hasGoogleProvider: Boolean = false
 ) {
     val ext = LocalUniSplitColors.current
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var draftName by remember(displayName) { mutableStateOf(displayName) }
+    var showChangeEmailDialog by remember { mutableStateOf(false) }
+    var draftEmail by remember { mutableStateOf("") }
+    var draftEmailOtp by remember { mutableStateOf("") }
+    var showGoogleEmailInfo by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val initials = displayName.trim()
         .split(Regex("\\s+"))
@@ -97,15 +121,37 @@ fun ProfileFidelityScreen(
                             size = 48.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = displayName.ifBlank {
-                                    stringResource(R.string.ui_role_member)
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = displayName.ifBlank {
+                                        stringResource(R.string.ui_role_member)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        draftName = displayName
+                                        accountActions.onClearErrors()
+                                        showEditNameDialog = true
+                                    },
+                                    modifier = Modifier.testTag("profile.editName.button")
+                                ) {
+                                    Icon(
+                                        imageVector = UniSplitIcons.Edit,
+                                        contentDescription = stringResource(
+                                            R.string.profile_edit_name_cd
+                                        ),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             Text(
                                 text = email,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -125,7 +171,7 @@ fun ProfileFidelityScreen(
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column {
-                        // Email row (honestly marked as future/disabled until backend support exists)
+                        // Email row with verified change flow (preserves Google Sign-In compatibility)
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -147,14 +193,42 @@ fun ProfileFidelityScreen(
                             }
                             Spacer(Modifier.width(8.dp))
                             Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .warmSpringClickable {
+                                        accountActions.onClearErrors()
+                                        if (isGoogleOnlyAccount) {
+                                            showGoogleEmailInfo = true
+                                        } else {
+                                            draftEmail = ""
+                                            draftEmailOtp = ""
+                                            accountActions.onCancelEmailChange()
+                                            showChangeEmailDialog = true
+                                        }
+                                    }
+                                    .testTag("profile.changeEmail.button"),
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
+                                color = if (isGoogleOnlyAccount) {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
                             ) {
                                 Text(
-                                    text = stringResource(R.string.ui_exp_future_badge),
+                                    text = stringResource(
+                                        if (isGoogleOnlyAccount) {
+                                            R.string.profile_change_email_google_badge
+                                        } else {
+                                            R.string.profile_change_email_action
+                                        }
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    color = if (isGoogleOnlyAccount) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -253,16 +327,18 @@ fun ProfileFidelityScreen(
                         onClick = { showSignOutDialog = true },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    // Account deletion is honestly disabled until backend support is approved/implemented
                     WarmOutlinedButton(
-                        text = stringResource(R.string.ui_profile_delete_disabled),
+                        text = stringResource(R.string.profile_delete_account_action),
                         leadingIcon = UniSplitIcons.Alert,
-                        onClick = {},
-                        enabled = false,
-                        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
+                        onClick = {
+                            accountActions.onClearErrors()
+                            showDeleteAccountDialog = true
+                        },
+                        enabled = !accountState.isDeletingAccount,
+                        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
                         contentColor = MaterialTheme.colorScheme.error,
-                        containerColor = ext.errorBg.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth().alpha(0.65f)
+                        containerColor = ext.errorBg.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth().testTag("profile.deleteAccount.button")
                     )
                 }
             }
@@ -285,6 +361,267 @@ fun ProfileFidelityScreen(
             isDestructive = true
         )
     }
+
+    if (showEditNameDialog) {
+        EditDisplayNameDialog(
+            draftName = draftName,
+            onDraftNameChanged = { draftName = it },
+            accountState = accountState,
+            onSave = {
+                accountActions.onUpdateDisplayName(draftName) {
+                    showEditNameDialog = false
+                }
+            },
+            onDismiss = {
+                if (!accountState.isUpdatingDisplayName) {
+                    accountActions.onClearErrors()
+                    showEditNameDialog = false
+                }
+            }
+        )
+    }
+
+    if (showGoogleEmailInfo) {
+        AlertDialog(
+            onDismissRequest = { showGoogleEmailInfo = false },
+            title = { Text(stringResource(R.string.profile_change_email_title)) },
+            text = { Text(stringResource(R.string.auth_error_google_managed_email)) },
+            confirmButton = {
+                TextButton(onClick = { showGoogleEmailInfo = false }) {
+                    Text(stringResource(R.string.ui_common_cancel))
+                }
+            }
+        )
+    }
+
+    if (showChangeEmailDialog) {
+        ChangeEmailDialog(
+            draftEmail = draftEmail,
+            onDraftEmailChanged = { draftEmail = it },
+            draftOtp = draftEmailOtp,
+            onDraftOtpChanged = { input ->
+                draftEmailOtp = input.filter { it in '0'..'9' }.take(6)
+            },
+            hasGoogleProvider = hasGoogleProvider,
+            accountState = accountState,
+            onSendCode = { accountActions.onRequestEmailChange(draftEmail) },
+            onVerifyOtp = {
+                accountActions.onVerifyEmailChangeOtp(draftEmailOtp) {
+                    showChangeEmailDialog = false
+                }
+            },
+            onDismiss = {
+                if (!accountState.isEmailChangeInFlight) {
+                    accountActions.onCancelEmailChange()
+                    showChangeEmailDialog = false
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountConfirmDialog(
+            accountState = accountState,
+            onConfirm = accountActions.onDeleteAccount,
+            onDismiss = {
+                if (!accountState.isDeletingAccount) {
+                    accountActions.onClearErrors()
+                    showDeleteAccountDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditDisplayNameDialog(
+    draftName: String,
+    onDraftNameChanged: (String) -> Unit,
+    accountState: AccountManagementUiState,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.profile_edit_name_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = onDraftNameChanged,
+                    label = { Text(stringResource(R.string.profile_edit_name_label)) },
+                    enabled = !accountState.isUpdatingDisplayName,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("profile.editName.input")
+                )
+                accountState.displayNameError?.let { error ->
+                    Text(
+                        text = stringResource(authErrorMessageRes(error)),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("profile.editName.error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSave,
+                enabled = !accountState.isUpdatingDisplayName,
+                modifier = Modifier.testTag("profile.editName.save")
+            ) {
+                Text(stringResource(R.string.profile_edit_name_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !accountState.isUpdatingDisplayName) {
+                Text(stringResource(R.string.ui_common_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChangeEmailDialog(
+    draftEmail: String,
+    onDraftEmailChanged: (String) -> Unit,
+    draftOtp: String,
+    onDraftOtpChanged: (String) -> Unit,
+    hasGoogleProvider: Boolean,
+    accountState: AccountManagementUiState,
+    onSendCode: () -> Unit,
+    onVerifyOtp: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val pendingEmail = accountState.pendingEmailChange
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.profile_change_email_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pendingEmail == null) {
+                    Text(
+                        text = stringResource(R.string.profile_change_email_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasGoogleProvider) {
+                        Text(
+                            text = stringResource(R.string.profile_change_email_google_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = draftEmail,
+                        onValueChange = onDraftEmailChanged,
+                        label = { Text(stringResource(R.string.profile_change_email_new_label)) },
+                        enabled = !accountState.isEmailChangeInFlight,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth().testTag("profile.changeEmail.input")
+                    )
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.profile_change_email_otp_subtitle,
+                            pendingEmail
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = draftOtp,
+                        onValueChange = onDraftOtpChanged,
+                        label = { Text(stringResource(R.string.profile_change_email_otp_label)) },
+                        enabled = !accountState.isEmailChangeInFlight,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("profile.changeEmail.otp")
+                    )
+                }
+                accountState.emailChangeError?.let { error ->
+                    Text(
+                        text = stringResource(authErrorMessageRes(error)),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("profile.changeEmail.error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (pendingEmail == null) {
+                Button(
+                    onClick = onSendCode,
+                    enabled = !accountState.isEmailChangeInFlight,
+                    modifier = Modifier.testTag("profile.changeEmail.send")
+                ) {
+                    Text(stringResource(R.string.profile_change_email_send_code))
+                }
+            } else {
+                Button(
+                    onClick = onVerifyOtp,
+                    enabled = !accountState.isEmailChangeInFlight && draftOtp.length == 6,
+                    modifier = Modifier.testTag("profile.changeEmail.verify")
+                ) {
+                    Text(stringResource(R.string.profile_change_email_verify))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !accountState.isEmailChangeInFlight) {
+                Text(stringResource(R.string.ui_common_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun DeleteAccountConfirmDialog(
+    accountState: AccountManagementUiState,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.profile_delete_account_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.profile_delete_account_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                accountState.deleteAccountError?.let { error ->
+                    Text(
+                        text = stringResource(authErrorMessageRes(error)),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("profile.deleteAccount.error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !accountState.isDeletingAccount,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("profile.deleteAccount.confirm")
+            ) {
+                Text(stringResource(R.string.profile_delete_account_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !accountState.isDeletingAccount) {
+                Text(stringResource(R.string.ui_common_cancel))
+            }
+        }
+    )
 }
 
 @Composable

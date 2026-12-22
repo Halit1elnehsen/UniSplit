@@ -104,6 +104,48 @@ class SupabaseAuthRepository(
         AuthResult.Success(Unit)
     }
 
+    override suspend fun requestPasswordReset(email: String): AuthResult<Unit> = executeGuarded {
+        dataSource.requestPasswordReset(email)
+        AuthResult.Success(Unit)
+    }
+
+    override suspend fun verifyPasswordResetOtp(
+        email: String,
+        token: String
+    ): AuthResult<AuthSession> = executeGuarded {
+        val remote = dataSource.verifyPasswordResetOtp(email, token)
+        validatePermanentSession(remote)
+    }
+
+    override suspend fun completePasswordReset(newPassword: String): AuthResult<Unit> =
+        executeGuarded {
+            dataSource.completePasswordReset(newPassword)
+            AuthResult.Success(Unit)
+        }
+
+    override suspend fun updateDisplayName(displayName: String): AuthResult<String> =
+        executeGuarded {
+            AuthResult.Success(dataSource.updateDisplayName(displayName))
+        }
+
+    override suspend fun requestEmailChange(newEmail: String): AuthResult<String> = executeGuarded {
+        dataSource.requestEmailChange(newEmail)
+        AuthResult.Success(newEmail)
+    }
+
+    override suspend fun verifyEmailChangeOtp(
+        newEmail: String,
+        token: String
+    ): AuthResult<AuthSession> = executeGuarded {
+        val remote = dataSource.verifyEmailChangeOtp(newEmail, token)
+        validatePermanentSession(remote)
+    }
+
+    override suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> = executeGuarded {
+        dataSource.deleteAccount(idempotencyKey)
+        AuthResult.Success(Unit)
+    }
+
     private suspend fun validatePermanentSession(
         remote: RemoteAuthSession
     ): AuthResult<AuthSession> = if (remote.isAnonymous) {
@@ -143,7 +185,8 @@ class SupabaseAuthRepository(
             id = userId,
             email = email,
             emailVerified = emailVerified,
-            displayName = displayName
+            displayName = displayName,
+            providers = providers
         ),
         expiresAtEpochSeconds = expiresAtEpochSeconds
     )

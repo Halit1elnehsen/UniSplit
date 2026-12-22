@@ -40,6 +40,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.account.AccountFeedback
+import com.unisplit.presentation.account.AccountManagementUiState
+import com.unisplit.presentation.account.ProfileAccountActions
 import com.unisplit.presentation.dashboard.AppTime
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardFeedback
@@ -85,7 +88,11 @@ fun FidelityApplication(
     onToggleTheme: () -> Unit,
     onSignOut: () -> Unit,
     pendingNotificationTarget: NotificationNavigationTarget? = null,
-    onNotificationTargetConsumed: () -> Unit = {}
+    onNotificationTargetConsumed: () -> Unit = {},
+    accountState: AccountManagementUiState = AccountManagementUiState(),
+    accountActions: ProfileAccountActions = ProfileAccountActions(),
+    isGoogleOnlyAccount: Boolean = false,
+    hasGoogleProvider: Boolean = false
 ) {
     var backStackNames by rememberSaveable {
         mutableStateOf(listOf(FidelityRoute.DASHBOARD.name))
@@ -158,6 +165,16 @@ fun FidelityApplication(
                     FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
+    } ?: accountState.feedback?.let { accountFeedback ->
+        val messageId = when (accountFeedback) {
+            AccountFeedback.DISPLAY_NAME_UPDATED -> R.string.profile_edit_name_success
+            AccountFeedback.EMAIL_UPDATED -> R.string.profile_change_email_success
+        }
+        FidelityToast(
+            id = 1_000L + accountFeedback.ordinal,
+            message = stringResource(messageId),
+            type = FidelityToastType.SUCCESS
+        )
     }
 
     LaunchedEffect(state.household?.householdId, state.isLoading, state.error) {
@@ -462,8 +479,8 @@ fun FidelityApplication(
                             }
                         )
                         FidelityRoute.PROFILE -> ProfileFidelityScreen(
-                            displayName = currentName,
-                            email = state.userEmail,
+                            displayName = accountState.displayNameOverride ?: currentName,
+                            email = accountState.emailOverride ?: state.userEmail,
                             activeLanguage = language,
                             activeTheme = if (isDarkTheme) {
                                 FidelityThemeMode.DARK
@@ -482,13 +499,20 @@ fun FidelityApplication(
                                 }
                             },
                             onSignOut = onSignOut,
-                            onNavigateTab = ::navigateTab
+                            onNavigateTab = ::navigateTab,
+                            accountState = accountState,
+                            accountActions = accountActions,
+                            isGoogleOnlyAccount = isGoogleOnlyAccount,
+                            hasGoogleProvider = hasGoogleProvider
                         )
                     }
                 }
                 WarmToastBanner(
                     toast = toast,
-                    onDismiss = actions.onFeedbackShown,
+                    onDismiss = {
+                        actions.onFeedbackShown()
+                        accountActions.onFeedbackShown()
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(

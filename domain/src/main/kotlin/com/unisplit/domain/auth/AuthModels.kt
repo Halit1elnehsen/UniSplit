@@ -4,8 +4,18 @@ data class AuthUser(
     val id: String,
     val email: String,
     val emailVerified: Boolean,
-    val displayName: String? = null
-)
+    val displayName: String? = null,
+    val providers: Set<String> = emptySet()
+) {
+    val hasGoogleProvider: Boolean
+        get() = "google" in providers
+
+    val hasEmailProvider: Boolean
+        get() = "email" in providers
+
+    val isGoogleOnlyAccount: Boolean
+        get() = hasGoogleProvider && !hasEmailProvider
+}
 
 data class AuthSession(val user: AuthUser, val expiresAtEpochSeconds: Long?)
 
@@ -33,6 +43,18 @@ sealed interface AuthError {
     data object EmailNotVerified : AuthError
 
     data object InvalidVerificationCode : AuthError
+
+    data object VerificationCodeExpired : AuthError
+
+    data object SameEmail : AuthError
+
+    data object GoogleManagedEmail : AuthError
+
+    data object AccountDeleteHasBalance : AuthError
+
+    data object AccountDeletePendingSettlement : AuthError
+
+    data object AccountDeleteOwnerMustTransfer : AuthError
 
     data object EmailAlreadyRegistered : AuthError
 
