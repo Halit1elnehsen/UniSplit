@@ -5,6 +5,7 @@ import com.unisplit.domain.auth.AuthRepository
 import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthSession
 import com.unisplit.domain.auth.AuthState
+import com.unisplit.domain.auth.EmailChangeVerificationOutcome
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -55,9 +56,11 @@ class UnconfiguredAuthRepository : AuthRepository {
         AuthResult.Failure(AuthError.ServiceNotConfigured)
 
     override suspend fun verifyEmailChangeOtp(
-        newEmail: String,
-        token: String
-    ): AuthResult<AuthSession> = AuthResult.Failure(AuthError.ServiceNotConfigured)
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> =
+        AuthResult.Failure(AuthError.ServiceNotConfigured)
 
     override suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> =
         AuthResult.Failure(AuthError.ServiceNotConfigured)

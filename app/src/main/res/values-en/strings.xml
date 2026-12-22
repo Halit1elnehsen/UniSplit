@@ -194,6 +194,7 @@
     <string name="profile_change_email_new_label">New email address</string>
     <string name="profile_change_email_send_code">Send code</string>
     <string name="profile_change_email_otp_subtitle">Enter the 6-digit code sent to %1$s to confirm the change.</string>
+    <string name="profile_change_email_current_otp_subtitle">New email confirmed. Now enter the 6-digit code sent to your current email (%1$s) to finish.</string>
     <string name="profile_change_email_otp_label">Verification code</string>
     <string name="profile_change_email_verify">Verify and update</string>
     <string name="profile_change_email_success">Email address verified and updated.</string>

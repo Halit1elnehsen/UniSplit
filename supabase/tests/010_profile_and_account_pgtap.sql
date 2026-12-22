@@ -9,7 +9,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(25);
+SELECT plan(33);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user_id uuid)
 RETURNS void
@@ -27,13 +27,38 @@ $$;
 GRANT EXECUTE ON FUNCTION pg_temp.set_actor(uuid) TO authenticated;
 
 -- Seed 4 users:
--- Alice (owner H1), Bob (member H1), Carol (solo owner H2), Dave (no household)
+-- Alice (owner H1), Bob (member H1 + Google identity + active session/refresh token), Carol (solo owner H2), Dave (no household)
 INSERT INTO auth.users (id, email, raw_user_meta_data)
 VALUES
     ('11111111-1111-4111-8111-111111111111', 'alice@example.edu', '{"display_name":"Alice"}'::jsonb),
     ('22222222-2222-4222-8222-222222222222', 'bob@example.edu', '{"display_name":"Bob"}'::jsonb),
     ('33333333-3333-4333-8333-333333333333', 'carol@example.edu', '{"display_name":"Carol"}'::jsonb),
     ('44444444-4444-4444-8444-444444444444', 'dave@example.edu', '{"display_name":"Dave"}'::jsonb);
+
+INSERT INTO auth.identities (id, user_id, provider_id, identity_data, provider, created_at, updated_at)
+VALUES (
+    gen_random_uuid(),
+    '22222222-2222-4222-8222-222222222222',
+    'google-sub-bob-12345',
+    '{"sub":"google-sub-bob-12345","email":"bob@example.edu"}'::jsonb,
+    'google',
+    now(),
+    now()
+);
+
+INSERT INTO auth.sessions (id, user_id, created_at, updated_at)
+VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '22222222-2222-4222-8222-222222222222', now(), now());
+
+INSERT INTO auth.refresh_tokens (instance_id, token, user_id, revoked, created_at, updated_at, session_id)
+VALUES (
+    '00000000-0000-0000-0000-000000000000',
+    't12-bob-refresh-token-1',
+    '22222222-2222-4222-8222-222222222222',
+    false,
+    now(),
+    now(),
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+);
 
 -- 1. Direct UPDATE/DELETE on public.profiles remains revoked for authenticated
 SELECT ok(
@@ -76,8 +101,8 @@ SELECT is(
 DO $$
 DECLARE
     v_h1 uuid;
-    v_token text := 'T12TEST8';
-    v_hash text := encode(extensions.digest(convert_to(v_token, 'UTF8'), 'sha256'), 'hex');
+    v_token text := 'T23TEST8';
+    v_hash text := encode(extensions.digest(convert_to('unisplit:invite:v2:' || v_token, 'UTF8'), 'sha256'), 'hex');
     v_res jsonb;
 BEGIN
     SELECT id INTO v_h1 FROM public.households WHERE name = 'Ev Bir';
@@ -115,10 +140,7 @@ BEGIN
         10000,
         (now() AT TIME ZONE 'Europe/Istanbul')::date,
         'equal',
-        jsonb_build_array(
-            jsonb_build_object('member_id', v_alice_m),
-            jsonb_build_object('member_id', v_bob_m)
-        ),
+        jsonb_build_array(v_alice_m, v_bob_m),
         'Market',
         't12-exp-1'
     );
@@ -215,8 +237,59 @@ SELECT is(
     'deleted user cannot call get_my_household'
 );
 
--- 13-17. Verify Bob's profile anonymized, financial history preserved, push tokens & auth PII scrubbed
+-- Verify deleted user old JWT reads 0 rows across all RLS-protected tables
+SELECT is(
+    (SELECT COUNT(*)::integer FROM public.profiles),
+    0,
+    'deleted user old JWT reads 0 rows from public.profiles'
+);
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM public.household_members),
+    0,
+    'deleted user old JWT reads 0 rows from public.household_members'
+);
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM public.expenses),
+    0,
+    'deleted user old JWT reads 0 rows from public.expenses'
+);
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM public.settlements),
+    0,
+    'deleted user old JWT reads 0 rows from public.settlements'
+);
+
+-- Verify active household member Alice still reads preserved financial history
+SELECT pg_temp.set_actor('11111111-1111-4111-8111-111111111111');
+SELECT is(
+    (SELECT COUNT(*)::integer FROM public.expenses),
+    1,
+    'active household member Alice still reads preserved historical expense after Bob deletion'
+);
+
+-- 13-17. Verify Bob's profile anonymized, financial history preserved, push tokens & auth sessions/identities scrubbed
 RESET ROLE;
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM auth.sessions WHERE user_id = '22222222-2222-4222-8222-222222222222'),
+    0,
+    'deleted user auth.sessions are completely revoked'
+);
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM auth.refresh_tokens WHERE user_id = '22222222-2222-4222-8222-222222222222'),
+    0,
+    'deleted user auth.refresh_tokens are completely revoked'
+);
+
+SELECT is(
+    (SELECT COUNT(*)::integer FROM auth.identities WHERE user_id = '22222222-2222-4222-8222-222222222222'),
+    0,
+    'deleted user Google and other auth.identities are removed so old login cannot re-enter account'
+);
 
 SELECT is(
     (SELECT display_name FROM public.profiles WHERE id = '22222222-2222-4222-8222-222222222222'),

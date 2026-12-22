@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -395,6 +396,9 @@ fun ProfileFidelityScreen(
     }
 
     if (showChangeEmailDialog) {
+        LaunchedEffect(accountState.pendingCurrentEmailConfirmation) {
+            draftEmailOtp = ""
+        }
         ChangeEmailDialog(
             draftEmail = draftEmail,
             onDraftEmailChanged = { draftEmail = it },
@@ -522,11 +526,19 @@ private fun ChangeEmailDialog(
                         modifier = Modifier.fillMaxWidth().testTag("profile.changeEmail.input")
                     )
                 } else {
+                    val currentConfirmEmail = accountState.pendingCurrentEmailConfirmation
                     Text(
-                        text = stringResource(
-                            R.string.profile_change_email_otp_subtitle,
-                            pendingEmail
-                        ),
+                        text = if (currentConfirmEmail != null) {
+                            stringResource(
+                                R.string.profile_change_email_current_otp_subtitle,
+                                currentConfirmEmail
+                            )
+                        } else {
+                            stringResource(
+                                R.string.profile_change_email_otp_subtitle,
+                                pendingEmail
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

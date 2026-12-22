@@ -80,3 +80,10 @@ sealed interface AuthResult<out T> {
 
     data class Failure(val error: AuthError) : AuthResult<Nothing>
 }
+
+sealed interface EmailChangeVerificationOutcome {
+    data class Completed(val session: AuthSession) : EmailChangeVerificationOutcome
+
+    data class RequiresCurrentEmailConfirmation(val currentEmail: String, val newEmail: String) :
+        EmailChangeVerificationOutcome
+}

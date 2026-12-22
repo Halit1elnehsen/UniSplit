@@ -6,6 +6,7 @@ import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.AuthSession
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.domain.auth.AuthUser
+import com.unisplit.domain.auth.EmailChangeVerificationOutcome
 import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import java.io.IOException
@@ -134,11 +135,29 @@ class SupabaseAuthRepository(
     }
 
     override suspend fun verifyEmailChangeOtp(
-        newEmail: String,
-        token: String
-    ): AuthResult<AuthSession> = executeGuarded {
-        val remote = dataSource.verifyEmailChangeOtp(newEmail, token)
-        validatePermanentSession(remote)
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> = executeGuarded {
+        val remote = dataSource.verifyEmailChangeOtp(emailToVerify, token)
+        when (val sessionResult = validatePermanentSession(remote)) {
+            is AuthResult.Failure -> sessionResult
+            is AuthResult.Success -> {
+                val updatedEmail = sessionResult.value.user.email.trim()
+                if (updatedEmail.equals(expectedNewEmail.trim(), ignoreCase = true)) {
+                    AuthResult.Success(
+                        EmailChangeVerificationOutcome.Completed(sessionResult.value)
+                    )
+                } else {
+                    AuthResult.Success(
+                        EmailChangeVerificationOutcome.RequiresCurrentEmailConfirmation(
+                            currentEmail = updatedEmail,
+                            newEmail = expectedNewEmail.trim()
+                        )
+                    )
+                }
+            }
+        }
     }
 
     override suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> = executeGuarded {

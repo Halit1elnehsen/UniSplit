@@ -194,6 +194,7 @@
     <string name="profile_change_email_new_label">البريد الإلكتروني الجديد</string>
     <string name="profile_change_email_send_code">إرسال الرمز</string>
     <string name="profile_change_email_otp_subtitle">أدخل الرمز المكوّن من 6 أرقام المرسل إلى %1$s لتأكيد التغيير.</string>
+    <string name="profile_change_email_current_otp_subtitle">تم تأكيد البريد الجديد. أدخل الآن الرمز المكوّن من 6 أرقام المرسل إلى بريدك الحالي (%1$s) لإكمال التغيير.</string>
     <string name="profile_change_email_otp_label">رمز التحقق</string>
     <string name="profile_change_email_verify">تحقق وحدّث</string>
     <string name="profile_change_email_success">تم التحقق من البريد الإلكتروني وتحديثه.</string>

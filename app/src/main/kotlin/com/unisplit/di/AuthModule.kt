@@ -27,7 +27,9 @@ import com.unisplit.presentation.auth.AuthUseCases
 import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.auth.GoogleCredentialClient
 import com.unisplit.presentation.auth.GoogleSignInNonceGenerator
+import com.unisplit.presentation.auth.PasswordRecoverySessionStore
 import com.unisplit.presentation.auth.SecureGoogleSignInNonceGenerator
+import com.unisplit.presentation.auth.SharedPreferencesPasswordRecoverySessionStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -98,4 +100,10 @@ object AuthModule {
     @Singleton
     fun provideGoogleCredentialClient(impl: AndroidGoogleCredentialClient): GoogleCredentialClient =
         impl
+
+    @Provides
+    @Singleton
+    fun providePasswordRecoverySessionStore(
+        impl: SharedPreferencesPasswordRecoverySessionStore
+    ): PasswordRecoverySessionStore = impl
 }

@@ -84,7 +84,9 @@ data class AuthUseCases(
 class AuthViewModel @Inject constructor(
     private val useCases: AuthUseCases,
     @Named(GOOGLE_SIGN_IN_CONFIGURED_QUALIFIER)
-    isGoogleSignInConfigured: Boolean
+    isGoogleSignInConfigured: Boolean,
+    private val recoverySessionStore: PasswordRecoverySessionStore =
+        InMemoryPasswordRecoverySessionStore()
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AuthUiState(isGoogleSignInConfigured = isGoogleSignInConfigured)
@@ -96,18 +98,32 @@ class AuthViewModel @Inject constructor(
     private var verificationInFlight = false
     private var signInInFlight = false
     private var signOutInFlight = false
-    private var passwordRecoveryInFlight = false
-    private var recoverySessionActive = false
+    private var passwordRecoveryInFlight = recoverySessionStore.isRecoveryPending()
+    private var recoverySessionActive = recoverySessionStore.isRecoveryPending()
+    private var recoveryRevocationInFlight = false
     private var activeAuthJob: Job? = null
     private var authOperationGeneration = 0L
     private var activeGoogleSignInRequestId: Long? = null
     private var nextGoogleSignInRequestId = 0L
 
     init {
+        if (recoverySessionStore.isRecoveryPending()) {
+            revokeAbandonedRecoverySession()
+        }
         viewModelScope.launch {
             useCases.observeAuthState().collect { nextAuthState ->
-                val authTransitionInFlight =
-                    verificationInFlight || signInInFlight || passwordRecoveryInFlight
+                val recoveryBlocked =
+                    passwordRecoveryInFlight || recoverySessionStore.isRecoveryPending()
+                if (recoveryBlocked && nextAuthState is AuthState.Authenticated) {
+                    if (mutableState.value.passwordResetStep == PasswordResetStep.NONE) {
+                        mutableState.update {
+                            it.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                        }
+                        revokeAbandonedRecoverySession()
+                    }
+                    return@collect
+                }
+                val authTransitionInFlight = verificationInFlight || signInInFlight
                 if (!(authTransitionInFlight && nextAuthState is AuthState.Authenticated)) {
                     val previousAuthState = mutableState.value.authState
                     val isDifferentUser = previousAuthState !is AuthState.Authenticated ||
@@ -728,6 +744,7 @@ class AuthViewModel @Inject constructor(
         val current = mutableState.value
         if (current.isLoading) return
         passwordRecoveryInFlight = true
+        recoverySessionStore.setRecoveryPending(true)
         mutableState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             try {
@@ -753,6 +770,7 @@ class AuthViewModel @Inject constructor(
                     }
                     is AuthResult.Failure -> {
                         passwordRecoveryInFlight = false
+                        recoverySessionStore.setRecoveryPending(false)
                         mutableState.update {
                             it.copy(
                                 isLoading = false,
@@ -781,9 +799,13 @@ class AuthViewModel @Inject constructor(
                     )
                 ) {
                     is AuthResult.Success -> {
-                        useCases.signOut()
-                        recoverySessionActive = false
-                        passwordRecoveryInFlight = false
+                        val signOutResult = useCases.signOut()
+                        val revoked = signOutResult is AuthResult.Success
+                        if (revoked) {
+                            recoverySessionStore.setRecoveryPending(false)
+                            recoverySessionActive = false
+                            passwordRecoveryInFlight = false
+                        }
                         clearVerificationState()
                         mutableState.update {
                             it.copy(
@@ -812,9 +834,8 @@ class AuthViewModel @Inject constructor(
     }
 
     fun cancelPasswordReset() {
-        val hadRecoverySession = recoverySessionActive
-        recoverySessionActive = false
-        passwordRecoveryInFlight = false
+        val hadRecoverySession =
+            recoverySessionActive || recoverySessionStore.isRecoveryPending()
         clearVerificationState()
         mutableState.update {
             it.copy(
@@ -824,12 +845,39 @@ class AuthViewModel @Inject constructor(
                 newPassword = "",
                 newPasswordConfirmation = "",
                 passwordResetSuccessNotice = false,
+                authState = AuthState.Unauthenticated,
                 error = null
             )
         }
         if (hadRecoverySession) {
-            viewModelScope.launch {
-                useCases.signOut()
+            revokeAbandonedRecoverySession()
+        } else {
+            recoverySessionActive = false
+            passwordRecoveryInFlight = false
+        }
+    }
+
+    private fun revokeAbandonedRecoverySession() {
+        if (recoveryRevocationInFlight) return
+        recoveryRevocationInFlight = true
+        passwordRecoveryInFlight = true
+        viewModelScope.launch {
+            try {
+                val signOutResult = useCases.signOut()
+                if (signOutResult is AuthResult.Success) {
+                    recoverySessionStore.setRecoveryPending(false)
+                    recoverySessionActive = false
+                    passwordRecoveryInFlight = false
+                }
+                mutableState.update { current ->
+                    if (current.authState is AuthState.Authenticated) {
+                        current.copy(authState = AuthState.Unauthenticated, isLoading = false)
+                    } else {
+                        current
+                    }
+                }
+            } finally {
+                recoveryRevocationInFlight = false
             }
         }
     }

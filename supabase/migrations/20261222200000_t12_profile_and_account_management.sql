@@ -5,21 +5,32 @@
 ALTER TABLE public.profiles
     ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 
+-- Helper: true only when caller has a non-deleted authenticated account.
+-- SECURITY INVOKER: called exclusively from SECURITY DEFINER helpers/RPCs owned by postgres.
+CREATE OR REPLACE FUNCTION unisplit_security.is_active_account() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = '' AS $$
+    SELECT auth.uid() IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1
+             FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.deleted_at IS NOT NULL
+       )
+$$;
+
+ALTER FUNCTION unisplit_security.is_active_account() OWNER TO postgres;
+REVOKE ALL ON FUNCTION unisplit_security.is_active_account() FROM PUBLIC, anon, authenticated;
+
 -- Reject deleted accounts across every RPC that validates caller identity via household_actor().
+-- SECURITY INVOKER: matches T05; invoked from SECURITY DEFINER RPCs owned by postgres.
 CREATE OR REPLACE FUNCTION unisplit_security.household_actor() RETURNS uuid
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+LANGUAGE sql STABLE SET search_path = '' AS $$
     SELECT CASE
-        WHEN auth.uid() IS NOT NULL
+        WHEN unisplit_security.is_active_account()
          AND coalesce(
              nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'is_anonymous',
              'false'
          ) = 'false'
-         AND NOT EXISTS (
-             SELECT 1
-               FROM public.profiles p
-              WHERE p.id = auth.uid()
-                AND p.deleted_at IS NOT NULL
-         )
         THEN auth.uid()
         ELSE NULL
     END
@@ -28,18 +39,25 @@ $$;
 ALTER FUNCTION unisplit_security.household_actor() OWNER TO postgres;
 REVOKE ALL ON FUNCTION unisplit_security.household_actor() FROM PUBLIC, anon, authenticated;
 
--- Prevent deleted accounts from reading profiles while still allowing active household members
--- to read anonymized 'Deleted User' display_name on historical records.
+-- Harden ALL T03 RLS helpers so an unexpired JWT from a deleted account reads 0 rows
+-- while remaining active household members still see anonymized 'Deleted User' history.
+CREATE OR REPLACE FUNCTION unisplit_security.is_active_member(p_household uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+    SELECT unisplit_security.is_active_account()
+       AND EXISTS (
+           SELECT 1
+             FROM public.household_members m
+            WHERE m.household_id = p_household
+              AND m.user_id = auth.uid()
+              AND m.left_at IS NULL
+       )
+$$;
+
 CREATE OR REPLACE FUNCTION unisplit_security.can_read_profile(p_user uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
 AS $$
-    SELECT auth.uid() IS NOT NULL
-       AND NOT EXISTS (
-           SELECT 1
-             FROM public.profiles self_p
-            WHERE self_p.id = auth.uid()
-              AND self_p.deleted_at IS NOT NULL
-       )
+    SELECT unisplit_security.is_active_account()
        AND (
            p_user = auth.uid()
            OR EXISTS (
@@ -50,13 +68,135 @@ AS $$
                 WHERE mine.user_id = auth.uid()
                   AND mine.left_at IS NULL
                   AND other.user_id = p_user
+                  AND other.left_at IS NULL
            )
        )
 $$;
 
+CREATE OR REPLACE FUNCTION unisplit_security.is_own_member(p_household uuid, p_member uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+    SELECT unisplit_security.is_active_account()
+       AND EXISTS (
+           SELECT 1
+             FROM public.household_members m
+            WHERE m.household_id = p_household
+              AND m.id = p_member
+              AND m.user_id = auth.uid()
+       )
+$$;
+
+CREATE OR REPLACE FUNCTION unisplit_security.can_read_member_event(
+    p_household uuid,
+    p_member uuid,
+    p_time timestamptz
+)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+    SELECT unisplit_security.is_active_account()
+       AND EXISTS (
+           SELECT 1
+             FROM public.household_members m
+            WHERE m.household_id = p_household
+              AND m.id = p_member
+              AND m.user_id = auth.uid()
+              AND p_time >= m.joined_at
+              AND (m.left_at IS NULL OR p_time < m.left_at)
+       )
+$$;
+
+CREATE OR REPLACE FUNCTION unisplit_security.can_read_revision(p_household uuid, p_revision uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+    SELECT unisplit_security.is_active_account()
+       AND (
+           unisplit_security.is_active_member(p_household)
+           OR EXISTS (
+               SELECT 1
+                 FROM public.expense_revisions r
+                 JOIN public.household_members m
+                   ON m.household_id = r.household_id
+                WHERE r.household_id = p_household
+                  AND r.id = p_revision
+                  AND m.user_id = auth.uid()
+                  AND m.left_at IS NOT NULL
+                  AND r.created_at >= m.joined_at
+                  AND r.created_at < m.left_at
+                  AND (
+                      r.payer_member_id = m.id
+                      OR EXISTS (
+                          SELECT 1
+                            FROM public.expense_splits s
+                           WHERE s.household_id = r.household_id
+                             AND s.revision_id = r.id
+                             AND s.member_id = m.id
+                      )
+                  )
+           )
+       )
+$$;
+
+CREATE OR REPLACE FUNCTION unisplit_security.can_read_settlement_event(
+    p_household uuid,
+    p_settlement uuid,
+    p_time timestamptz
+)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+AS $$
+    SELECT unisplit_security.is_active_account()
+       AND (
+           unisplit_security.is_active_member(p_household)
+           OR EXISTS (
+               SELECT 1
+                 FROM public.settlements s
+                 JOIN public.household_members m
+                   ON m.household_id = s.household_id
+                WHERE s.household_id = p_household
+                  AND s.id = p_settlement
+                  AND m.user_id = auth.uid()
+                  AND m.left_at IS NOT NULL
+                  AND m.id IN (s.payer_member_id, s.receiver_member_id)
+                  AND s.created_at >= m.joined_at
+                  AND s.created_at < m.left_at
+                  AND (s.resolved_at IS NULL OR s.resolved_at < m.left_at)
+                  AND p_time >= m.joined_at
+                  AND p_time < m.left_at
+           )
+       )
+$$;
+
+ALTER FUNCTION unisplit_security.is_active_member(uuid) OWNER TO postgres;
 ALTER FUNCTION unisplit_security.can_read_profile(uuid) OWNER TO postgres;
-REVOKE ALL ON FUNCTION unisplit_security.can_read_profile(uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION unisplit_security.can_read_profile(uuid) TO authenticated;
+ALTER FUNCTION unisplit_security.is_own_member(uuid, uuid) OWNER TO postgres;
+ALTER FUNCTION unisplit_security.can_read_member_event(uuid, uuid, timestamptz) OWNER TO postgres;
+ALTER FUNCTION unisplit_security.can_read_revision(uuid, uuid) OWNER TO postgres;
+ALTER FUNCTION unisplit_security.can_read_settlement_event(uuid, uuid, timestamptz) OWNER TO postgres;
+
+REVOKE ALL ON FUNCTION
+    unisplit_security.is_active_member(uuid),
+    unisplit_security.can_read_profile(uuid),
+    unisplit_security.is_own_member(uuid, uuid),
+    unisplit_security.can_read_member_event(uuid, uuid, timestamptz),
+    unisplit_security.can_read_revision(uuid, uuid),
+    unisplit_security.can_read_settlement_event(uuid, uuid, timestamptz)
+FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION
+    unisplit_security.is_active_member(uuid),
+    unisplit_security.can_read_profile(uuid),
+    unisplit_security.is_own_member(uuid, uuid),
+    unisplit_security.can_read_member_event(uuid, uuid, timestamptz),
+    unisplit_security.can_read_revision(uuid, uuid),
+    unisplit_security.can_read_settlement_event(uuid, uuid, timestamptz)
+TO authenticated;
+
+-- Route household_members self-reads through is_own_member() so deleted accounts' unexpired JWTs read 0 rows.
+DROP POLICY IF EXISTS members_read ON public.household_members;
+CREATE POLICY members_read ON public.household_members FOR SELECT TO authenticated
+    USING (
+        unisplit_security.is_own_member(household_id, id)
+        OR (left_at IS NULL AND unisplit_security.is_active_member(household_id))
+    );
 
 -- ============================================================================
 -- RPC 1: update_my_display_name

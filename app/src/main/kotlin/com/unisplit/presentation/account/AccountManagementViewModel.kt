@@ -5,12 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.unisplit.domain.auth.AuthError
 import com.unisplit.domain.auth.AuthResult
 import com.unisplit.domain.auth.DeleteAccountUseCase
+import com.unisplit.domain.auth.EmailChangeVerificationOutcome
 import com.unisplit.domain.auth.RequestEmailChangeUseCase
 import com.unisplit.domain.auth.UpdateDisplayNameUseCase
 import com.unisplit.domain.auth.VerifyEmailChangeOtpUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,7 @@ data class AccountManagementUiState(
     val displayNameError: AuthError? = null,
     val isEmailChangeInFlight: Boolean = false,
     val pendingEmailChange: String? = null,
+    val pendingCurrentEmailConfirmation: String? = null,
     val emailChangeError: AuthError? = null,
     val isDeletingAccount: Boolean = false,
     val deleteAccountError: AuthError? = null,
@@ -62,17 +65,31 @@ class AccountManagementViewModel @Inject constructor(
 
     private var deleteIdempotencyKey: String? = null
     private var activeUserId: String? = null
+    private var sessionGeneration = 0L
+    private var displayNameJob: Job? = null
+    private var emailChangeJob: Job? = null
+    private var deleteAccountJob: Job? = null
 
     fun syncUser(userId: String) {
         if (activeUserId != userId) {
             activeUserId = userId
-            deleteIdempotencyKey = null
-            mutableState.value = AccountManagementUiState()
+            resetSessionScopedWork()
         }
     }
 
     fun clear() {
         activeUserId = null
+        resetSessionScopedWork()
+    }
+
+    private fun resetSessionScopedWork() {
+        sessionGeneration++
+        displayNameJob?.cancel()
+        emailChangeJob?.cancel()
+        deleteAccountJob?.cancel()
+        displayNameJob = null
+        emailChangeJob = null
+        deleteAccountJob = null
         deleteIdempotencyKey = null
         mutableState.value = AccountManagementUiState()
     }
@@ -93,13 +110,14 @@ class AccountManagementViewModel @Inject constructor(
 
     fun updateDisplayName(rawName: String, onSuccess: () -> Unit = {}) {
         if (mutableState.value.isUpdatingDisplayName) return
+        val opGeneration = sessionGeneration
         mutableState.update {
             it.copy(isUpdatingDisplayName = true, displayNameError = null, feedback = null)
         }
-        viewModelScope.launch {
+        displayNameJob = viewModelScope.launch {
             try {
                 when (val result = useCases.updateDisplayName(rawName)) {
-                    is AuthResult.Success -> {
+                    is AuthResult.Success -> if (opGeneration == sessionGeneration) {
                         mutableState.update {
                             it.copy(
                                 isUpdatingDisplayName = false,
@@ -110,7 +128,7 @@ class AccountManagementViewModel @Inject constructor(
                         }
                         onSuccess()
                     }
-                    is AuthResult.Failure -> {
+                    is AuthResult.Failure -> if (opGeneration == sessionGeneration) {
                         mutableState.update {
                             it.copy(
                                 isUpdatingDisplayName = false,
@@ -120,11 +138,13 @@ class AccountManagementViewModel @Inject constructor(
                     }
                 }
             } finally {
-                mutableState.update { current ->
-                    if (current.isUpdatingDisplayName) {
-                        current.copy(isUpdatingDisplayName = false)
-                    } else {
-                        current
+                if (opGeneration == sessionGeneration) {
+                    mutableState.update { current ->
+                        if (current.isUpdatingDisplayName) {
+                            current.copy(isUpdatingDisplayName = false)
+                        } else {
+                            current
+                        }
                     }
                 }
             }
@@ -133,10 +153,11 @@ class AccountManagementViewModel @Inject constructor(
 
     fun requestEmailChange(newEmail: String, currentEmail: String, isGoogleOnlyAccount: Boolean) {
         if (mutableState.value.isEmailChangeInFlight) return
+        val opGeneration = sessionGeneration
         mutableState.update {
             it.copy(isEmailChangeInFlight = true, emailChangeError = null, feedback = null)
         }
-        viewModelScope.launch {
+        emailChangeJob = viewModelScope.launch {
             try {
                 when (
                     val result = useCases.requestEmailChange(
@@ -145,16 +166,17 @@ class AccountManagementViewModel @Inject constructor(
                         isGoogleOnlyAccount = isGoogleOnlyAccount
                     )
                 ) {
-                    is AuthResult.Success -> {
+                    is AuthResult.Success -> if (opGeneration == sessionGeneration) {
                         mutableState.update {
                             it.copy(
                                 isEmailChangeInFlight = false,
                                 pendingEmailChange = result.value,
+                                pendingCurrentEmailConfirmation = null,
                                 emailChangeError = null
                             )
                         }
                     }
-                    is AuthResult.Failure -> {
+                    is AuthResult.Failure -> if (opGeneration == sessionGeneration) {
                         mutableState.update {
                             it.copy(
                                 isEmailChangeInFlight = false,
@@ -164,11 +186,13 @@ class AccountManagementViewModel @Inject constructor(
                     }
                 }
             } finally {
-                mutableState.update { current ->
-                    if (current.isEmailChangeInFlight) {
-                        current.copy(isEmailChangeInFlight = false)
-                    } else {
-                        current
+                if (opGeneration == sessionGeneration) {
+                    mutableState.update { current ->
+                        if (current.isEmailChangeInFlight) {
+                            current.copy(isEmailChangeInFlight = false)
+                        } else {
+                            current
+                        }
                     }
                 }
             }
@@ -176,25 +200,25 @@ class AccountManagementViewModel @Inject constructor(
     }
 
     fun verifyEmailChangeOtp(rawCode: String, onSuccess: () -> Unit = {}) {
-        val pendingEmail = mutableState.value.pendingEmailChange ?: return
-        if (mutableState.value.isEmailChangeInFlight) return
+        val currentState = mutableState.value
+        val pendingNewEmail = currentState.pendingEmailChange ?: return
+        if (currentState.isEmailChangeInFlight) return
+        val emailToVerify = currentState.pendingCurrentEmailConfirmation ?: pendingNewEmail
+        val opGeneration = sessionGeneration
         mutableState.update { it.copy(isEmailChangeInFlight = true, emailChangeError = null) }
-        viewModelScope.launch {
+        emailChangeJob = viewModelScope.launch {
             try {
-                when (val result = useCases.verifyEmailChangeOtp(pendingEmail, rawCode)) {
-                    is AuthResult.Success -> {
-                        mutableState.update {
-                            it.copy(
-                                isEmailChangeInFlight = false,
-                                pendingEmailChange = null,
-                                emailOverride = result.value.user.email.ifBlank { pendingEmail },
-                                emailChangeError = null,
-                                feedback = AccountFeedback.EMAIL_UPDATED
-                            )
-                        }
-                        onSuccess()
+                when (
+                    val result = useCases.verifyEmailChangeOtp(
+                        emailToVerify = emailToVerify,
+                        token = rawCode,
+                        expectedNewEmail = pendingNewEmail
+                    )
+                ) {
+                    is AuthResult.Success -> if (opGeneration == sessionGeneration) {
+                        handleEmailChangeVerified(result.value, pendingNewEmail, onSuccess)
                     }
-                    is AuthResult.Failure -> {
+                    is AuthResult.Failure -> if (opGeneration == sessionGeneration) {
                         mutableState.update {
                             it.copy(
                                 isEmailChangeInFlight = false,
@@ -204,12 +228,46 @@ class AccountManagementViewModel @Inject constructor(
                     }
                 }
             } finally {
-                mutableState.update { current ->
-                    if (current.isEmailChangeInFlight) {
-                        current.copy(isEmailChangeInFlight = false)
-                    } else {
-                        current
+                if (opGeneration == sessionGeneration) {
+                    mutableState.update { current ->
+                        if (current.isEmailChangeInFlight) {
+                            current.copy(isEmailChangeInFlight = false)
+                        } else {
+                            current
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    private fun handleEmailChangeVerified(
+        outcome: EmailChangeVerificationOutcome,
+        pendingNewEmail: String,
+        onSuccess: () -> Unit
+    ) {
+        when (outcome) {
+            is EmailChangeVerificationOutcome.Completed -> {
+                mutableState.update {
+                    it.copy(
+                        isEmailChangeInFlight = false,
+                        pendingEmailChange = null,
+                        pendingCurrentEmailConfirmation = null,
+                        emailOverride = outcome.session.user.email.ifBlank { pendingNewEmail },
+                        emailChangeError = null,
+                        feedback = AccountFeedback.EMAIL_UPDATED
+                    )
+                }
+                onSuccess()
+            }
+            is EmailChangeVerificationOutcome.RequiresCurrentEmailConfirmation -> {
+                mutableState.update {
+                    it.copy(
+                        isEmailChangeInFlight = false,
+                        pendingEmailChange = outcome.newEmail,
+                        pendingCurrentEmailConfirmation = outcome.currentEmail,
+                        emailChangeError = null
+                    )
                 }
             }
         }
@@ -219,6 +277,7 @@ class AccountManagementViewModel @Inject constructor(
         mutableState.update {
             it.copy(
                 pendingEmailChange = null,
+                pendingCurrentEmailConfirmation = null,
                 emailChangeError = null,
                 isEmailChangeInFlight = false
             )
@@ -227,21 +286,22 @@ class AccountManagementViewModel @Inject constructor(
 
     fun deleteAccount(onDeleted: () -> Unit) {
         if (mutableState.value.isDeletingAccount) return
+        val opGeneration = sessionGeneration
         val key = deleteIdempotencyKey ?: "del-${UUID.randomUUID()}".also {
             deleteIdempotencyKey = it
         }
         mutableState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
-        viewModelScope.launch {
+        deleteAccountJob = viewModelScope.launch {
             try {
                 when (val result = useCases.deleteAccount(key)) {
-                    is AuthResult.Success -> {
+                    is AuthResult.Success -> if (opGeneration == sessionGeneration) {
                         deleteIdempotencyKey = null
                         mutableState.update {
                             it.copy(isDeletingAccount = false, deleteAccountError = null)
                         }
                         onDeleted()
                     }
-                    is AuthResult.Failure -> {
+                    is AuthResult.Failure -> if (opGeneration == sessionGeneration) {
                         if (result.error != AuthError.NetworkUnavailable) {
                             deleteIdempotencyKey = null
                         }
@@ -254,11 +314,13 @@ class AccountManagementViewModel @Inject constructor(
                     }
                 }
             } finally {
-                mutableState.update { current ->
-                    if (current.isDeletingAccount) {
-                        current.copy(isDeletingAccount = false)
-                    } else {
-                        current
+                if (opGeneration == sessionGeneration) {
+                    mutableState.update { current ->
+                        if (current.isDeletingAccount) {
+                            current.copy(isDeletingAccount = false)
+                        } else {
+                            current
+                        }
                     }
                 }
             }

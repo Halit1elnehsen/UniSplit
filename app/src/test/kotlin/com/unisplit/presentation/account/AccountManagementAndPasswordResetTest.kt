@@ -1,4 +1,4 @@
-@file:Suppress("MaxLineLength")
+@file:Suppress("LongMethod", "MaxLineLength")
 
 package com.unisplit.presentation.account
 
@@ -10,6 +10,7 @@ import com.unisplit.domain.auth.AuthState
 import com.unisplit.domain.auth.AuthUser
 import com.unisplit.domain.auth.CompletePasswordResetUseCase
 import com.unisplit.domain.auth.DeleteAccountUseCase
+import com.unisplit.domain.auth.EmailChangeVerificationOutcome
 import com.unisplit.domain.auth.ObserveAuthStateUseCase
 import com.unisplit.domain.auth.RefreshSessionUseCase
 import com.unisplit.domain.auth.RequestEmailChangeUseCase
@@ -26,7 +27,10 @@ import com.unisplit.domain.auth.VerifyPasswordResetOtpUseCase
 import com.unisplit.presentation.auth.AuthFormMode
 import com.unisplit.presentation.auth.AuthUseCases
 import com.unisplit.presentation.auth.AuthViewModel
+import com.unisplit.presentation.auth.InMemoryPasswordRecoverySessionStore
+import com.unisplit.presentation.auth.PasswordRecoverySessionStore
 import com.unisplit.presentation.auth.PasswordResetStep
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -228,21 +232,97 @@ class AccountManagementAndPasswordResetTest {
         assertEquals(AuthError.InvalidVerificationCode, vm.state.value.emailChangeError)
         assertNull(vm.state.value.emailOverride)
 
-        // Valid OTP updates emailOverride & emits feedback
+        // Valid OTP for new email triggers secure double-confirm (current email confirmation required)
         repo.verifyEmailChangeResult = AuthResult.Success(
-            AuthSession(
-                user = AuthUser(id = "u-1", email = "new@example.edu", emailVerified = true),
-                expiresAtEpochSeconds = 9_999_999L
+            EmailChangeVerificationOutcome.RequiresCurrentEmailConfirmation(
+                currentEmail = "student@example.edu",
+                newEmail = "new@example.edu"
             )
         )
         var verifiedCallback = false
         vm.verifyEmailChangeOtp("123456") { verifiedCallback = true }
         advanceUntilIdle()
+        assertFalse(verifiedCallback)
+        assertNull(vm.state.value.emailOverride)
+        assertEquals("student@example.edu", vm.state.value.pendingCurrentEmailConfirmation)
+        assertEquals("new@example.edu", repo.lastVerifiedEmailTarget)
+
+        // Second OTP (sent to current/old email) completes the secure email change
+        repo.verifyEmailChangeResult = AuthResult.Success(
+            EmailChangeVerificationOutcome.Completed(
+                AuthSession(
+                    user = AuthUser(id = "u-1", email = "new@example.edu", emailVerified = true),
+                    expiresAtEpochSeconds = 9_999_999L
+                )
+            )
+        )
+        vm.verifyEmailChangeOtp("654321") { verifiedCallback = true }
+        advanceUntilIdle()
         assertTrue(verifiedCallback)
+        assertEquals("student@example.edu", repo.lastVerifiedEmailTarget)
         assertEquals("new@example.edu", vm.state.value.emailOverride)
         assertNull(vm.state.value.pendingEmailChange)
+        assertNull(vm.state.value.pendingCurrentEmailConfirmation)
         assertEquals(AccountFeedback.EMAIL_UPDATED, vm.state.value.feedback)
     }
+
+    @Test
+    fun appRestartMidPasswordRecoveryBlocksDashboardAndRevokesRecoverySession() =
+        runTest(testDispatcher) {
+            val recoveryStore = InMemoryPasswordRecoverySessionStore()
+            val repo = FakeT12AuthRepository(emitAuthenticatedOnResetVerify = true)
+            val firstVm = createAuthViewModel(repo, recoveryStore)
+            advanceUntilIdle()
+
+            // Reach NEW_PASSWORD step (recovery session is persisted on disk)
+            firstVm.openForgotPassword()
+            firstVm.onPasswordResetEmailChanged("student@example.edu")
+            firstVm.submitPasswordResetEmail()
+            advanceUntilIdle()
+            firstVm.onPasswordResetCodeChanged("654321")
+            firstVm.verifyPasswordResetOtp()
+            advanceUntilIdle()
+            assertTrue(recoveryStore.isRecoveryPending())
+
+            // Simulate app process kill & restart: new ViewModel receives persisted Authenticated
+            val restartedVm = createAuthViewModel(repo, recoveryStore)
+            advanceUntilIdle()
+
+            assertEquals(AuthState.Unauthenticated, restartedVm.state.value.authState)
+            assertEquals(1, repo.signOutCalls)
+            assertFalse(recoveryStore.isRecoveryPending())
+        }
+
+    @Test
+    fun delayedProfileOperationsFromPreviousAccountDoNotAffectNewAccount() =
+        runTest(testDispatcher) {
+            val nameGate = CompletableDeferred<AuthResult<String>>()
+            val deleteGate = CompletableDeferred<AuthResult<Unit>>()
+            val repo = FakeT12AuthRepository(
+                updateDisplayNameGate = nameGate,
+                deleteAccountGate = deleteGate
+            )
+            val vm = createAccountViewModel(repo)
+            vm.syncUser("user-a")
+
+            var accountADeleted = false
+            var accountANameSaved = false
+            vm.updateDisplayName("Slow User A") { accountANameSaved = true }
+            vm.deleteAccount { accountADeleted = true }
+
+            // Switch to User B before User A's requests finish
+            vm.syncUser("user-b")
+            nameGate.complete(AuthResult.Success("Slow User A"))
+            deleteGate.complete(AuthResult.Success(Unit))
+            advanceUntilIdle()
+
+            assertFalse(accountANameSaved)
+            assertFalse(accountADeleted)
+            assertNull(vm.state.value.displayNameOverride)
+            assertNull(vm.state.value.feedback)
+            assertFalse(vm.state.value.isUpdatingDisplayName)
+            assertFalse(vm.state.value.isDeletingAccount)
+        }
 
     @Test
     fun displayNameEditValidatesAndUpdatesImmediately() = runTest(testDispatcher) {
@@ -272,7 +352,10 @@ class AccountManagementAndPasswordResetTest {
             )
         )
 
-    private fun createAuthViewModel(repo: FakeT12AuthRepository): AuthViewModel = AuthViewModel(
+    private fun createAuthViewModel(
+        repo: FakeT12AuthRepository,
+        recoveryStore: PasswordRecoverySessionStore = InMemoryPasswordRecoverySessionStore()
+    ): AuthViewModel = AuthViewModel(
         useCases = AuthUseCases(
             observeAuthState = ObserveAuthStateUseCase(repo),
             signUpWithEmail = SignUpWithEmailUseCase(repo),
@@ -286,7 +369,8 @@ class AccountManagementAndPasswordResetTest {
             verifyPasswordResetOtp = VerifyPasswordResetOtpUseCase(repo),
             completePasswordReset = CompletePasswordResetUseCase(repo)
         ),
-        isGoogleSignInConfigured = true
+        isGoogleSignInConfigured = true,
+        recoverySessionStore = recoveryStore
     )
 }
 
@@ -298,13 +382,17 @@ private class FakeT12AuthRepository(
             expiresAtEpochSeconds = 9_999_999L
         )
     ),
-    var verifyEmailChangeResult: AuthResult<AuthSession> = AuthResult.Success(
-        AuthSession(
-            user = AuthUser(id = "u-1", email = "new@example.edu", emailVerified = true),
-            expiresAtEpochSeconds = 9_999_999L
+    var verifyEmailChangeResult: AuthResult<EmailChangeVerificationOutcome> = AuthResult.Success(
+        EmailChangeVerificationOutcome.Completed(
+            AuthSession(
+                user = AuthUser(id = "u-1", email = "new@example.edu", emailVerified = true),
+                expiresAtEpochSeconds = 9_999_999L
+            )
         )
     ),
-    var emitAuthenticatedOnResetVerify: Boolean = false
+    var emitAuthenticatedOnResetVerify: Boolean = false,
+    private val updateDisplayNameGate: CompletableDeferred<AuthResult<String>>? = null,
+    private val deleteAccountGate: CompletableDeferred<AuthResult<Unit>>? = null
 ) : AuthRepository {
     private val stateFlow = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
     override val authState: Flow<AuthState> = stateFlow
@@ -312,6 +400,7 @@ private class FakeT12AuthRepository(
     val deleteIdempotencyKeys = mutableListOf<String>()
     var lastPasswordResetEmail: String? = null
     var lastCompletedNewPassword: String? = null
+    var lastVerifiedEmailTarget: String? = null
     var signOutCalls = 0
 
     override suspend fun signUpWithEmail(
@@ -365,18 +454,22 @@ private class FakeT12AuthRepository(
     }
 
     override suspend fun updateDisplayName(displayName: String): AuthResult<String> =
-        AuthResult.Success(displayName)
+        updateDisplayNameGate?.await() ?: AuthResult.Success(displayName)
 
     override suspend fun requestEmailChange(newEmail: String): AuthResult<String> =
         AuthResult.Success(newEmail)
 
     override suspend fun verifyEmailChangeOtp(
-        newEmail: String,
-        token: String
-    ): AuthResult<AuthSession> = verifyEmailChangeResult
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> {
+        lastVerifiedEmailTarget = emailToVerify
+        return verifyEmailChangeResult
+    }
 
     override suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> {
         deleteIdempotencyKeys.add(idempotencyKey)
-        return deleteResult
+        return deleteAccountGate?.await() ?: deleteResult
     }
 }

@@ -158,15 +158,29 @@ class RequestEmailChangeUseCase(private val authRepository: AuthRepository) {
 }
 
 class VerifyEmailChangeOtpUseCase(private val authRepository: AuthRepository) {
-    suspend operator fun invoke(newEmail: String, token: String): AuthResult<AuthSession> =
-        when (val emailResult = AuthValidator.validateEmail(newEmail)) {
+    suspend operator fun invoke(
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> =
+        when (val emailResult = AuthValidator.validateEmail(emailToVerify)) {
             is AuthResult.Failure -> emailResult
-            is AuthResult.Success -> when (val otpResult = AuthValidator.validateEmailOtp(token)) {
-                is AuthResult.Failure -> otpResult
-                is AuthResult.Success -> authRepository.verifyEmailChangeOtp(
-                    emailResult.value,
-                    otpResult.value
-                )
+            is AuthResult.Success -> when (
+                val expectedResult = AuthValidator.validateEmail(expectedNewEmail)
+            ) {
+                is AuthResult.Failure -> expectedResult
+                is AuthResult.Success -> when (
+                    val otpResult = AuthValidator.validateEmailOtp(
+                        token
+                    )
+                ) {
+                    is AuthResult.Failure -> otpResult
+                    is AuthResult.Success -> authRepository.verifyEmailChangeOtp(
+                        emailToVerify = emailResult.value,
+                        token = otpResult.value,
+                        expectedNewEmail = expectedResult.value
+                    )
+                }
             }
         }
 }

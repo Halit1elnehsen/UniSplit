@@ -194,6 +194,7 @@
     <string name="profile_change_email_new_label">Yeni e-posta adresi</string>
     <string name="profile_change_email_send_code">Kod gönder</string>
     <string name="profile_change_email_otp_subtitle">Değişikliği onaylamak için %1$s adresine gönderilen 6 haneli kodu girin.</string>
+    <string name="profile_change_email_current_otp_subtitle">Yeni e-posta doğrulandı. İşlemi tamamlamak için mevcut e-posta adresinize (%1$s) gönderilen 6 haneli kodu girin.</string>
     <string name="profile_change_email_otp_label">Doğrulama kodu</string>
     <string name="profile_change_email_verify">Doğrula ve güncelle</string>
     <string name="profile_change_email_success">E-posta adresi doğrulandı ve güncellendi.</string>

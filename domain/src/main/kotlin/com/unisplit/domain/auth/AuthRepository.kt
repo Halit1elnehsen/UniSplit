@@ -42,7 +42,11 @@ interface AuthRepository {
     suspend fun requestEmailChange(newEmail: String): AuthResult<String> =
         AuthResult.Failure(AuthError.ServiceNotConfigured)
 
-    suspend fun verifyEmailChangeOtp(newEmail: String, token: String): AuthResult<AuthSession> =
+    suspend fun verifyEmailChangeOtp(
+        emailToVerify: String,
+        token: String,
+        expectedNewEmail: String
+    ): AuthResult<EmailChangeVerificationOutcome> =
         AuthResult.Failure(AuthError.ServiceNotConfigured)
 
     suspend fun deleteAccount(idempotencyKey: String): AuthResult<Unit> =
