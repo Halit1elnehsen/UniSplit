@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.unisplit.R
+import com.unisplit.presentation.uifidelity.components.LocalThemeToggleAction
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAnimatedMinorAmountText
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
@@ -51,6 +52,7 @@ import com.unisplit.presentation.uifidelity.components.WarmCardContainer
 import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPullToRefreshBox
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
+import com.unisplit.presentation.uifidelity.components.WarmThemeToggleButton
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
 import com.unisplit.presentation.uifidelity.model.FidelityDashboardSummaryUi
 import com.unisplit.presentation.uifidelity.model.FidelityExpenseItemUi
@@ -127,39 +129,48 @@ fun DashboardFidelityScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(ext.surfaceFlat)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                        .warmSpringClickable(onClick = onOpenNotifications),
-                    contentAlignment = Alignment.Center
+                val onToggleTheme = LocalThemeToggleAction.current
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = UniSplitIcons.Bell,
-                        contentDescription = stringResource(R.string.ui_notif_title),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    if ((summary.unreadNotificationsCount ?: 0) > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = summary.unreadNotificationsCount!!.coerceAtMost(
-                                    9
-                                ).toString(),
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                    onToggleTheme?.let {
+                        WarmThemeToggleButton(onClick = it, sizeDp = 40.dp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(ext.surfaceFlat)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                            .warmSpringClickable(onClick = onOpenNotifications),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = UniSplitIcons.Bell,
+                            contentDescription = stringResource(R.string.ui_notif_title),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if ((summary.unreadNotificationsCount ?: 0) > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.error),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = summary.unreadNotificationsCount!!.coerceAtMost(
+                                        9
+                                    ).toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

@@ -62,6 +62,7 @@ import com.unisplit.R
 import com.unisplit.domain.expense.ExpenseResult
 import com.unisplit.domain.expense.ExpenseSplitCalculator
 import com.unisplit.domain.model.MinorAmount
+import com.unisplit.presentation.uifidelity.components.LocalThemeToggleAction
 import com.unisplit.presentation.uifidelity.components.StitchDarkChoice
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
@@ -71,6 +72,7 @@ import com.unisplit.presentation.uifidelity.components.WarmOutlinedButton
 import com.unisplit.presentation.uifidelity.components.WarmPrimaryButton
 import com.unisplit.presentation.uifidelity.components.WarmPullToRefreshBox
 import com.unisplit.presentation.uifidelity.components.WarmQuickExpenseFab
+import com.unisplit.presentation.uifidelity.components.WarmThemeToggleButton
 import com.unisplit.presentation.uifidelity.components.WarmTopBar
 import com.unisplit.presentation.uifidelity.components.warmOutlinedTextFieldColors
 import com.unisplit.presentation.uifidelity.components.warmSpringClickable
@@ -126,6 +128,9 @@ fun ExpensesListFidelityScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        LocalThemeToggleAction.current?.let {
+                            WarmThemeToggleButton(onClick = it, sizeDp = 36.dp)
+                        }
                         if (onOpenPaidExpenses != null) {
                             Surface(
                                 shape = CircleShape,

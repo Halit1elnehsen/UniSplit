@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -20,17 +22,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import kotlinx.coroutines.launch
 
 private val ResetAmber = Color(0xFFE5A93C)
 private val ResetEspresso = Color(0xFF1E1713)
@@ -93,6 +102,8 @@ private fun PasswordResetEmailStep(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    val emailBringIntoView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     OutlinedTextField(
         value = state.passwordResetEmail,
         onValueChange = actions.onPasswordResetEmailChanged,
@@ -100,8 +111,17 @@ private fun PasswordResetEmailStep(
         placeholder = { Text(stringResource(R.string.auth_email_placeholder)) },
         enabled = !state.isLoading,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-        modifier = Modifier.fillMaxWidth().testTag("auth.reset.email")
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(emailBringIntoView)
+            .onFocusEvent { if (it.isFocused) scope.launch { emailBringIntoView.bringIntoView() } }
+            .semantics { contentType = ContentType.EmailAddress }
+            .testTag("auth.reset.email")
     )
     Button(
         onClick = actions.onRequestPasswordReset,
@@ -139,14 +159,25 @@ private fun PasswordResetOtpStep(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    val otpBringIntoView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     OutlinedTextField(
         value = state.passwordResetCode,
         onValueChange = actions.onPasswordResetCodeChanged,
         label = { Text(stringResource(R.string.profile_change_email_otp_label)) },
         enabled = !state.isLoading,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().testTag("auth.reset.otp")
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(otpBringIntoView)
+            .onFocusEvent { if (it.isFocused) scope.launch { otpBringIntoView.bringIntoView() } }
+            .semantics { contentType = ContentType.SmsOtpCode }
+            .testTag("auth.reset.otp")
     )
     Button(
         onClick = actions.onVerifyPasswordResetOtp,
@@ -200,6 +231,9 @@ private fun PasswordResetNewPasswordStep(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    val newPwdBringIntoView = remember { BringIntoViewRequester() }
+    val confirmPwdBringIntoView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     OutlinedTextField(
         value = state.newPassword,
         onValueChange = actions.onNewPasswordChanged,
@@ -216,8 +250,19 @@ private fun PasswordResetNewPasswordStep(
                 Text(stringResource(R.string.auth_password_visibility))
             }
         },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth().testTag("auth.reset.newPassword")
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Next
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(newPwdBringIntoView)
+            .onFocusEvent {
+                if (it.isFocused) scope.launch { newPwdBringIntoView.bringIntoView() }
+            }
+            .semantics { contentType = ContentType.NewPassword }
+            .testTag("auth.reset.newPassword")
     )
     OutlinedTextField(
         value = state.newPasswordConfirmation,
@@ -235,8 +280,19 @@ private fun PasswordResetNewPasswordStep(
                 Text(stringResource(R.string.auth_password_visibility))
             }
         },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth().testTag("auth.reset.confirmPassword")
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(confirmPwdBringIntoView)
+            .onFocusEvent {
+                if (it.isFocused) scope.launch { confirmPwdBringIntoView.bringIntoView() }
+            }
+            .semantics { contentType = ContentType.NewPassword }
+            .testTag("auth.reset.confirmPassword")
     )
     Button(
         onClick = actions.onCompletePasswordReset,

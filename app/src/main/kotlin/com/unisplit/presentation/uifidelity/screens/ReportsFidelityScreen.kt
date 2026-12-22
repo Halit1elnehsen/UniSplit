@@ -40,10 +40,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.presentation.uifidelity.components.LocalThemeToggleAction
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmAvatarCircle
 import com.unisplit.presentation.uifidelity.components.WarmBottomNavBar
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
+import com.unisplit.presentation.uifidelity.components.WarmThemeToggleButton
 import com.unisplit.presentation.uifidelity.model.FidelityMoneyFormatter
 import com.unisplit.presentation.uifidelity.model.FidelityReportPeriodUi
 import com.unisplit.presentation.uifidelity.model.FidelityRoute
@@ -79,42 +81,50 @@ fun ReportsFidelityScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (active != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (active.isOpen) ext.successBg else ext.neutralBg
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LocalThemeToggleAction.current?.let {
+                        WarmThemeToggleButton(onClick = it, sizeDp = 36.dp)
+                    }
+                    if (active != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active.isOpen) ext.successBg else ext.neutralBg
                         ) {
-                            if (active.isOpen) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(ext.success)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = UniSplitIcons.Lock,
-                                    contentDescription = null,
-                                    tint = ext.neutral,
-                                    modifier = Modifier.size(12.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (active.isOpen) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(ext.success)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = UniSplitIcons.Lock,
+                                        contentDescription = null,
+                                        tint = ext.neutral,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(
+                                        if (active.isOpen) {
+                                            R.string.ui_status_open_period
+                                        } else {
+                                            R.string.ui_status_closed_period
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active.isOpen) ext.success else ext.neutral
                                 )
                             }
-                            Text(
-                                text = stringResource(
-                                    if (active.isOpen) {
-                                        R.string.ui_status_open_period
-                                    } else {
-                                        R.string.ui_status_closed_period
-                                    }
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active.isOpen) ext.success else ext.neutral
-                            )
                         }
                     }
                 }

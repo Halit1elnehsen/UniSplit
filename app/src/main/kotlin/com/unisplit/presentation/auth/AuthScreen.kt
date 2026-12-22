@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,11 +72,14 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -91,11 +97,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -114,6 +122,7 @@ import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.theme.DarkExtendedColors
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val Espresso = Color(0xFF2E1E16)
 private val DarkPageBg = Color(0xFF231711)
@@ -162,52 +171,65 @@ fun AuthScreen(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (state.authState !is AuthState.AwaitingEmailVerification) {
-                AuthHeroHeader(resolvedDarkTheme, onToggleTheme)
-            }
             when (val authState = state.authState) {
-                AuthState.Loading -> Box(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) { CircularProgressIndicator() }
+                AuthState.Loading -> {
+                    AuthHeroHeader(resolvedDarkTheme, onToggleTheme)
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) { CircularProgressIndicator() }
+                }
                 AuthState.Unauthenticated -> Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp)
-                        .padding(top = if (resolvedDarkTheme) 20.dp else 14.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (state.passwordResetStep != PasswordResetStep.NONE) {
-                        PasswordResetContent(state, actions, resolvedDarkTheme)
-                    } else {
-                        AuthFormContent(state, actions, resolvedDarkTheme)
+                    AuthHeroHeader(resolvedDarkTheme, onToggleTheme)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(top = if (resolvedDarkTheme) 20.dp else 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (state.passwordResetStep != PasswordResetStep.NONE) {
+                            PasswordResetContent(state, actions, resolvedDarkTheme)
+                        } else {
+                            AuthFormContent(state, actions, resolvedDarkTheme)
+                        }
+                        PrivacyFooter()
                     }
-                    PrivacyFooter()
                 }
                 is AuthState.AwaitingEmailVerification -> EmailVerificationContent(
                     email = authState.email,
                     state = state,
                     actions = actions,
-                    isDarkTheme = resolvedDarkTheme
+                    isDarkTheme = resolvedDarkTheme,
+                    onToggleTheme = onToggleTheme
                 )
-                is AuthState.Authenticated -> Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(stringResource(R.string.auth_signed_in_as, authState.session.user.email))
-                    OutlinedButton(
-                        onClick = actions.onRefreshSession,
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(stringResource(R.string.auth_refresh_session_action)) }
-                    Button(
-                        onClick = actions.onSignOut,
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(stringResource(R.string.auth_sign_out_action)) }
-                    state.error?.let { Text(stringResource(authErrorMessageRes(it))) }
+                is AuthState.Authenticated -> {
+                    AuthHeroHeader(resolvedDarkTheme, onToggleTheme)
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.auth_signed_in_as, authState.session.user.email)
+                        )
+                        OutlinedButton(
+                            onClick = actions.onRefreshSession,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(R.string.auth_refresh_session_action)) }
+                        Button(
+                            onClick = actions.onSignOut,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(R.string.auth_sign_out_action)) }
+                        state.error?.let { Text(stringResource(authErrorMessageRes(it))) }
+                    }
                 }
             }
         }
@@ -247,7 +269,8 @@ private fun ColumnScope.EmailVerificationContent(
     email: String,
     state: AuthUiState,
     actions: AuthScreenActions,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit
 ) {
     val shake = remember { Animatable(0f) }
     LaunchedEffect(state.verificationErrorSequence) {
@@ -300,6 +323,8 @@ private fun ColumnScope.EmailVerificationContent(
                     style = MaterialTheme.typography.labelLarge
                 )
             }
+            Spacer(Modifier.weight(1f))
+            AuthThemeTogglePill(isDarkTheme = isDarkTheme, onToggleTheme = onToggleTheme)
         }
         Spacer(Modifier.height(if (isDarkTheme) 142.dp else 48.dp))
         Box(
@@ -400,7 +425,10 @@ private fun OtpCodeInput(
                 .height(64.dp)
                 .offset(x = shake.value.dp)
                 .testTag("auth.otp.input")
-                .semantics { contentDescription = codeDescription },
+                .semantics {
+                    contentDescription = codeDescription
+                    contentType = ContentType.SmsOtpCode
+                },
             decorationBox = { innerTextField ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Row(
@@ -620,12 +648,56 @@ private val LightAuthHeroMetrics = AuthHeroMetrics(
 )
 
 @Composable
+private fun AuthThemeTogglePill(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
+    val palette = authHeroPalette(isDarkTheme)
+    val metrics = if (isDarkTheme) DarkAuthHeroMetrics else LightAuthHeroMetrics
+    val themeToggleDescription = stringResource(R.string.auth_theme_toggle) + ": " +
+        stringResource(palette.themeLabelRes)
+    Surface(
+        color = palette.pillBg,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, palette.pillBorder),
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onToggleTheme)
+            .testTag("auth.theme.toggle")
+            .semantics {
+                contentDescription = themeToggleDescription
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = 12.dp,
+                vertical = metrics.togglePadding
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (isDarkTheme) {
+                Icon(
+                    UniSplitIcons.Sun,
+                    contentDescription = null,
+                    tint = palette.pillText,
+                    modifier = Modifier.size(13.dp).testTag("auth.theme.sun")
+                )
+            } else {
+                Text("☾", color = palette.pillText, fontSize = 14.sp)
+            }
+            Text(
+                text = stringResource(palette.themeLabelRes),
+                color = palette.pillText,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
     val palette = authHeroPalette(isDarkTheme)
     val metrics = if (isDarkTheme) DarkAuthHeroMetrics else LightAuthHeroMetrics
     val imageShape = RoundedCornerShape(metrics.imageRadius)
-    val themeToggleDescription = stringResource(R.string.auth_theme_toggle) + ": " +
-        stringResource(palette.themeLabelRes)
     val appName = stringResource(R.string.app_name)
     val styledBrandName = buildAnnotatedString {
         if (appName == "UniSplit") {
@@ -691,43 +763,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.weight(1f))
-                Surface(
-                    color = palette.pillBg,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, palette.pillBorder),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleTheme)
-                        .semantics {
-                            contentDescription = themeToggleDescription
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = 12.dp,
-                            vertical = metrics.togglePadding
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (isDarkTheme) {
-                            Icon(
-                                UniSplitIcons.Sun,
-                                contentDescription = null,
-                                tint = palette.pillText,
-                                modifier = Modifier.size(13.dp).testTag("auth.theme.sun")
-                            )
-                        } else {
-                            Text("☾", color = palette.pillText, fontSize = 14.sp)
-                        }
-                        Text(
-                            text = stringResource(palette.themeLabelRes),
-                            color = palette.pillText,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
-                }
+                AuthThemeTogglePill(isDarkTheme = isDarkTheme, onToggleTheme = onToggleTheme)
             }
             Spacer(Modifier.height(12.dp))
             Text(
@@ -770,6 +806,7 @@ private fun AuthHeroHeader(isDarkTheme: Boolean, onToggleTheme: () -> Unit) {
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDarkTheme: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AuthModeTabs(state.mode, actions.onModeChanged, !state.isLoading, isDarkTheme)
@@ -783,6 +820,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
                 onValueChange = actions.onDisplayNameChanged,
                 enabled = !state.isLoading,
                 keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Next,
+                autofillContentType = ContentType.PersonFullName,
                 isDarkTheme = isDarkTheme,
                 testTag = "auth.name"
             )
@@ -796,6 +835,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
             onValueChange = actions.onEmailChanged,
             enabled = !state.isLoading,
             keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Next,
+            autofillContentType = ContentType.EmailAddress,
             isDarkTheme = isDarkTheme,
             testTag = "auth.email"
         )
@@ -810,6 +851,12 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
             isPassword = true,
             trailingText = stringResource(R.string.auth_password_visibility),
             keyboardType = KeyboardType.Password,
+            imeAction = if (state.mode == AuthFormMode.SIGN_UP) ImeAction.Next else ImeAction.Done,
+            autofillContentType = if (state.mode == AuthFormMode.SIGN_UP) {
+                ContentType.NewPassword
+            } else {
+                ContentType.Password
+            },
             headerAction = if (state.mode == AuthFormMode.SIGN_IN) {
                 stringResource(R.string.auth_forgot_password)
             } else {
@@ -843,6 +890,8 @@ private fun AuthFormContent(state: AuthUiState, actions: AuthScreenActions, isDa
                 isPassword = true,
                 trailingText = stringResource(R.string.auth_password_visibility),
                 keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+                autofillContentType = ContentType.NewPassword,
                 isDarkTheme = isDarkTheme,
                 testTag = "auth.password.confirm"
             )
@@ -1005,6 +1054,8 @@ private fun AuthInputField(
     onValueChange: (String) -> Unit,
     enabled: Boolean,
     keyboardType: KeyboardType,
+    imeAction: ImeAction = ImeAction.Next,
+    autofillContentType: ContentType? = null,
     isPassword: Boolean = false,
     trailingText: String? = null,
     headerAction: String? = null,
@@ -1012,6 +1063,8 @@ private fun AuthInputField(
     isDarkTheme: Boolean = false,
     testTag: String? = null
 ) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val focusScope = rememberCoroutineScope()
     var passwordVisible by remember(value.isEmpty(), isPassword) { mutableStateOf(false) }
     val passwordBorderColor by animateColorAsState(
         targetValue = when {
@@ -1043,7 +1096,10 @@ private fun AuthInputField(
     }
     val fieldHeight = if (isDarkTheme) 38.dp else 50.dp
     val fieldShape = RoundedCornerShape(fieldHeight / 2)
-    Column(verticalArrangement = Arrangement.spacedBy(if (isDarkTheme) 4.dp else 6.dp)) {
+    Column(
+        modifier = Modifier.bringIntoViewRequester(bringIntoViewRequester),
+        verticalArrangement = Arrangement.spacedBy(if (isDarkTheme) 4.dp else 6.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 label,
@@ -1078,8 +1134,7 @@ private fun AuthInputField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(fieldHeight)
-                    .clip(fieldShape)
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surface, fieldShape)
                     .border(
                         1.dp,
                         if (isPassword) passwordBorderColor else MaterialTheme.colorScheme.outline,
@@ -1093,7 +1148,11 @@ private fun AuthInputField(
                     onValueChange = onValueChange,
                     enabled = enabled,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = keyboardType,
+                        autoCorrectEnabled = keyboardType == KeyboardType.Text,
+                        imeAction = imeAction
+                    ),
                     visualTransformation = if (isPassword && !showPlainPassword) {
                         PasswordVisualTransformation()
                     } else {
@@ -1113,9 +1172,20 @@ private fun AuthInputField(
                             MaterialTheme.colorScheme.onSurface
                         }
                     ),
-                    modifier = Modifier.weight(1f).then(
-                        if (testTag != null) Modifier.testTag(testTag) else Modifier
-                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onFocusEvent { focusState ->
+                            if (focusState.isFocused) {
+                                focusScope.launch { bringIntoViewRequester.bringIntoView() }
+                            }
+                        }
+                        .semantics {
+                            autofillContentType?.let { contentType = it }
+                        }
+                        .then(
+                            if (testTag != null) Modifier.testTag(testTag) else Modifier
+                        ),
                     decorationBox = { innerTextField ->
                         if (isPassword) {
                             PasswordFieldDecoration(
@@ -1129,7 +1199,10 @@ private fun AuthInputField(
                                 innerTextField = innerTextField
                             )
                         } else {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
                                 if (value.isEmpty()) {
                                     Text(
                                         placeholder,
@@ -1255,7 +1328,7 @@ private fun PasswordFieldDecoration(
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val ballColors = passwordBallColors()
     BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("$tagPrefix.balls"),
+        modifier = Modifier.fillMaxSize().testTag("$tagPrefix.balls"),
         contentAlignment = Alignment.CenterStart
     ) {
         if (passwordVisible && !state.passwordSuccess) {
@@ -1316,7 +1389,10 @@ private fun PasswordFieldDecoration(
                     }
                 }
             }
-            Box(Modifier.fillMaxSize()) { innerTextField() }
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.CenterStart
+            ) { innerTextField() }
         }
         if (state.passwordSuccess) {
             AnimatedVisibility(
