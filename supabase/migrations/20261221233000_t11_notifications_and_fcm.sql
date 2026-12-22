@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS unisplit_security.notification_push_deliveries (
     status text NOT NULL DEFAULT 'processing',
     attempt_count integer NOT NULL DEFAULT 1,
     last_error text,
+    next_retry_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (notification_id, token_id),
     CONSTRAINT notification_push_deliveries_status_check CHECK (
@@ -136,6 +137,7 @@ BEGIN
         status,
         attempt_count,
         last_error,
+        next_retry_at,
         updated_at
     )
     VALUES (
@@ -144,16 +146,21 @@ BEGIN
         'processing',
         1,
         NULL,
+        NULL,
         v_now
     )
     ON CONFLICT (notification_id, token_id) DO UPDATE
         SET status = 'processing',
             attempt_count = d.attempt_count + 1,
             last_error = NULL,
+            next_retry_at = NULL,
             updated_at = v_now
         WHERE d.attempt_count < p_max_attempts
           AND (
-              d.status = 'failed'
+              (
+                  d.status = 'failed'
+                  AND (d.next_retry_at IS NULL OR d.next_retry_at <= v_now)
+              )
               OR (
                   d.status = 'processing'
                   AND d.updated_at <= v_now - make_interval(secs => p_lease_seconds)
@@ -179,7 +186,8 @@ CREATE OR REPLACE FUNCTION public.complete_push_delivery(
     p_notification_id uuid,
     p_token_id uuid,
     p_status text,
-    p_last_error text DEFAULT NULL
+    p_last_error text DEFAULT NULL,
+    p_retry_after_seconds integer DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -190,6 +198,8 @@ AS $$
 DECLARE
     v_status text := lower(trim(coalesce(p_status, '')));
     v_deleted boolean := false;
+    v_retry_secs integer := least(greatest(0, coalesce(p_retry_after_seconds, 0)), 86400);
+    v_next_retry timestamptz := NULL;
 BEGIN
     IF p_notification_id IS NULL
        OR p_token_id IS NULL
@@ -197,9 +207,14 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
     END IF;
 
+    IF v_status = 'failed' THEN
+        v_next_retry := clock_timestamp() + make_interval(secs => v_retry_secs);
+    END IF;
+
     UPDATE unisplit_security.notification_push_deliveries
        SET status = v_status,
            last_error = left(coalesce(p_last_error, ''), 200),
+           next_retry_at = v_next_retry,
            updated_at = clock_timestamp()
      WHERE notification_id = p_notification_id
        AND token_id = p_token_id;
@@ -214,14 +229,18 @@ BEGIN
         v_deleted := FOUND;
     END IF;
 
-    RETURN jsonb_build_object('ok', true, 'token_deleted', v_deleted);
+    RETURN jsonb_build_object(
+        'ok', true,
+        'token_deleted', v_deleted,
+        'next_retry_at', v_next_retry
+    );
 END;
 $$;
 
-ALTER FUNCTION public.complete_push_delivery(uuid, uuid, text, text) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
+ALTER FUNCTION public.complete_push_delivery(uuid, uuid, text, text, integer) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text, integer)
     FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text)
+GRANT EXECUTE ON FUNCTION public.complete_push_delivery(uuid, uuid, text, text, integer)
     TO service_role;
 
 -- List failed or lease-expired processing push deliveries eligible for safe retry (service_role only).
@@ -284,7 +303,10 @@ BEGIN
            AND t.platform = 'android'
           WHERE d.attempt_count < v_max
             AND (
-                d.status = 'failed'
+                (
+                    d.status = 'failed'
+                    AND (d.next_retry_at IS NULL OR d.next_retry_at <= v_now)
+                )
                 OR (
                     d.status = 'processing'
                     AND d.updated_at <= v_now - make_interval(secs => v_lease)

@@ -12,7 +12,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(38);
+SELECT plan(40);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user_id uuid)
 RETURNS void
@@ -58,7 +58,7 @@ SELECT ok(
 SELECT ok(
     NOT has_table_privilege('authenticated', 'unisplit_security.notification_push_deliveries', 'SELECT')
     AND NOT has_function_privilege('authenticated', 'public.claim_push_delivery(uuid, uuid, integer, integer)', 'EXECUTE')
-    AND NOT has_function_privilege('authenticated', 'public.complete_push_delivery(uuid, uuid, text, text)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.complete_push_delivery(uuid, uuid, text, text, integer)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'public.get_push_targets_for_notification(uuid, text)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'public.list_retryable_push_deliveries(integer, integer, integer)', 'EXECUTE'),
     'authenticated role has zero privileges on delivery ledger and service_role worker RPCs'
@@ -379,17 +379,31 @@ SELECT is(
     'Duplicate claim_push_delivery is blocked while processing'
 );
 
--- Mark failed via complete_push_delivery -> list_retryable_push_deliveries returns it, re-claim succeeds with attempt_count=2
+-- Mark failed with Retry-After=120s -> NOT eligible before next_retry_at!
 SELECT is(
-    (public.complete_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx), 'failed', 'http_503') ->> 'ok')::boolean,
+    (public.complete_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx), 'failed', 'http_429', 120) ->> 'ok')::boolean,
     true,
-    'complete_push_delivery returns ok=true for existing claimed delivery'
+    'complete_push_delivery persists failed status with retry_after_seconds=120'
 );
 
+SELECT ok(
+    jsonb_array_length(public.list_retryable_push_deliveries(60, 5, 25) -> 'items') = 0
+    AND (public.claim_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx)) ->> 'claimed')::boolean = false,
+    'Failed delivery with future next_retry_at is excluded from retry list and blocked from early claim'
+);
+
+-- Advance past next_retry_at -> now eligible and re-claimable with attempt_count=2
+RESET ROLE;
+UPDATE unisplit_security.notification_push_deliveries
+SET next_retry_at = clock_timestamp() - interval '1 second'
+WHERE notification_id = (SELECT notif_id FROM pg_temp.ctx)
+  AND token_id = (SELECT bob_token_id FROM pg_temp.ctx);
+
+SET LOCAL ROLE service_role;
 SELECT is(
     jsonb_array_length(public.list_retryable_push_deliveries(60, 5, 25) -> 'items'),
     1,
-    'list_retryable_push_deliveries includes failed delivery for active member'
+    'list_retryable_push_deliveries includes failed delivery once next_retry_at has elapsed'
 );
 
 SELECT is(
@@ -414,13 +428,13 @@ SELECT ok(
 
 -- complete_push_delivery returns ok=false for non-existent pair
 SELECT is(
-    (public.complete_push_delivery('99999999-9999-4999-8999-999999999999'::uuid, (SELECT bob_token_id FROM pg_temp.ctx), 'sent', NULL) ->> 'ok')::boolean,
+    (public.complete_push_delivery('99999999-9999-4999-8999-999999999999'::uuid, (SELECT bob_token_id FROM pg_temp.ctx), 'sent', NULL, NULL) ->> 'ok')::boolean,
     false,
     'complete_push_delivery returns ok=false when delivery row does not exist'
 );
 
 -- Mark sent via complete_push_delivery -> subsequent webhook retry is permanently blocked
-SELECT public.complete_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx), 'sent', NULL) INTO TEMP TABLE pg_temp.ignore_sent;
+SELECT public.complete_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx), 'sent', NULL, NULL) INTO TEMP TABLE pg_temp.ignore_sent;
 
 SELECT is(
     (public.claim_push_delivery((SELECT notif_id FROM pg_temp.ctx), (SELECT bob_token_id FROM pg_temp.ctx)) ->> 'claimed')::boolean,
@@ -428,7 +442,15 @@ SELECT is(
     'Already-sent delivery is permanently deduplicated and cannot be re-claimed'
 );
 
+-- Verify sent delivery clears next_retry_at to NULL
 RESET ROLE;
+SELECT is(
+    (SELECT next_retry_at IS NULL FROM unisplit_security.notification_push_deliveries
+      WHERE notification_id = (SELECT notif_id FROM pg_temp.ctx)
+        AND token_id = (SELECT bob_token_id FROM pg_temp.ctx)),
+    true,
+    'Sent delivery clears next_retry_at to NULL'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

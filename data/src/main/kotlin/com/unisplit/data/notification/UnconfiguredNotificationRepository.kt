@@ -25,6 +25,6 @@ class UnconfiguredNotificationRepository : NotificationRepository {
         locale: String
     ): NotificationResult<Unit> = NotificationResult.Failure(NotificationError.NotConfigured)
 
-    override suspend fun unregisterPushToken(token: String): NotificationResult<Unit> =
+    override suspend fun unregisterPushToken(token: String): NotificationResult<Boolean> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 }

@@ -531,7 +531,8 @@ class DashboardViewModel @Inject constructor(
         val pendingResolved = when {
             pending.isEmpty() -> true
             pending != current -> {
-                notificationRepository.unregisterPushToken(pending) is NotificationResult.Success
+                val res = notificationRepository.unregisterPushToken(pending)
+                res is NotificationResult.Success && res.value
             }
             else -> false
         }
@@ -558,7 +559,8 @@ class DashboardViewModel @Inject constructor(
         val candidate = (token ?: activePushToken)?.trim().orEmpty()
         activePushToken = null
         return if (candidate.isNotEmpty()) {
-            notificationRepository.unregisterPushToken(candidate) is NotificationResult.Success
+            val res = notificationRepository.unregisterPushToken(candidate)
+            res is NotificationResult.Success && res.value
         } else {
             true
         }
@@ -1128,6 +1130,6 @@ private object NoOpNotificationRepository : NotificationRepository {
         locale: String
     ): NotificationResult<Unit> = NotificationResult.Failure(NotificationError.NotConfigured)
 
-    override suspend fun unregisterPushToken(token: String): NotificationResult<Unit> =
+    override suspend fun unregisterPushToken(token: String): NotificationResult<Boolean> =
         NotificationResult.Failure(NotificationError.NotConfigured)
 }

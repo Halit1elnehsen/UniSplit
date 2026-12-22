@@ -183,8 +183,17 @@ class DashboardViewModelNotificationTest {
         assertEquals(false, resolvedWhileOffline)
         assertEquals(listOf(oldToken), fakeNotifRepo.unregisteredTokens)
 
-        // Once back online -> unregister succeeds and returns true so store can clear pending token.
+        // Cross-account isolation: removed=false (token belongs to another user) MUST NOT be treated as deleted.
         fakeNotifRepo.failUnregister = false
+        fakeNotifRepo.unregisterRemoved = false
+        val resolvedWhenNotOwned = vm.syncPushTokens(
+            currentToken = newToken,
+            pendingUnregisterToken = oldToken
+        )
+        assertEquals(false, resolvedWhenNotOwned)
+
+        // Once the owning user signs in online -> removed=true clears pending token.
+        fakeNotifRepo.unregisterRemoved = true
         val resolvedOnline = vm.syncPushTokens(
             currentToken = newToken,
             pendingUnregisterToken = oldToken
@@ -254,6 +263,7 @@ class DashboardViewModelNotificationTest {
         val unregisteredTokens = mutableListOf<String>()
         var failRegister = false
         var failUnregister = false
+        var unregisterRemoved = true
 
         override suspend fun listNotifications(
             householdId: String,
@@ -309,12 +319,12 @@ class DashboardViewModelNotificationTest {
             }
         }
 
-        override suspend fun unregisterPushToken(token: String): NotificationResult<Unit> {
+        override suspend fun unregisterPushToken(token: String): NotificationResult<Boolean> {
             unregisteredTokens += token
             return if (failUnregister) {
                 NotificationResult.Failure(NotificationError.NetworkUnavailable)
             } else {
-                NotificationResult.Success(Unit)
+                NotificationResult.Success(unregisterRemoved)
             }
         }
     }

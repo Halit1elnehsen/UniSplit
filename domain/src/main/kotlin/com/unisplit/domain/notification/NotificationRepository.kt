@@ -17,7 +17,7 @@ interface NotificationRepository {
         locale: String = DEFAULT_LOCALE
     ): NotificationResult<Unit>
 
-    suspend fun unregisterPushToken(token: String): NotificationResult<Unit>
+    suspend fun unregisterPushToken(token: String): NotificationResult<Boolean>
 
     companion object {
         const val DEFAULT_PAGE_LIMIT = 50

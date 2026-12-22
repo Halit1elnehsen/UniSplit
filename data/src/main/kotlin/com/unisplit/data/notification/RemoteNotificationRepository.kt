@@ -75,12 +75,14 @@ class RemoteNotificationRepository(private val gateway: NotificationGateway) :
         }
     ) { Unit }
 
-    override suspend fun unregisterPushToken(token: String): NotificationResult<Unit> = callRpc(
+    override suspend fun unregisterPushToken(token: String): NotificationResult<Boolean> = callRpc(
         name = RPC_UNREGISTER_PUSH_TOKEN,
         params = buildJsonObject {
             put("p_token", token.trim())
         }
-    ) { Unit }
+    ) { data ->
+        data["removed"]?.jsonPrimitive?.booleanOrNull == true
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun <T> callRpc(

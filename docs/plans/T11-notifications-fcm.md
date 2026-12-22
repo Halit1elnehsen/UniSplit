@@ -51,6 +51,12 @@ Perform these steps manually when ready to enable live push delivery on Supabase
      - **Events:** `INSERT`
      - **Type:** `Supabase Edge Functions` → `send-push-notification`
      - **HTTP Headers:** `X-UniSplit-Webhook-Secret: <same-secret-as-above>`
-5. **Build & Test on Device:**
+5. **Free Automatic Retry Scheduler (GitHub Actions — Free on Public Repos):**
+   - `.github/workflows/push-retry-scheduler.yml` runs every 5 minutes (and via manual `workflow_dispatch`) to reprocess `failed` (respecting persisted `next_retry_at` / `Retry-After`) and lease-expired `processing` deliveries.
+   - In GitHub Repository **Settings → Secrets and variables → Actions**, add:
+     - `SUPABASE_PUSH_FUNCTION_URL`: `https://<project-ref>.supabase.co/functions/v1/send-push-notification`
+     - `PUSH_WEBHOOK_SECRET`: `<same-secret-as-above>`
+   - Until these two secrets are configured, the workflow safely exits `0` without errors.
+6. **Build & Test on Device:**
    - Rebuild the Android APK locally with `app/google-services.json` present.
    - Sign in on two accounts in the same household and verify foreground, background, and app-closed push notifications with UniSplit Logo 02.

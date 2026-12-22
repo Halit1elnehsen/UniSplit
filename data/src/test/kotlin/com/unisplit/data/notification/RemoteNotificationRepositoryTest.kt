@@ -102,11 +102,18 @@ class RemoteNotificationRepositoryTest {
     @Test
     fun registerAndUnregisterPushTokenNormalizesLocaleAndCallsRpc() = runTest {
         val calls = mutableListOf<Pair<String, JsonObject>>()
+        var unregisterRemoved = true
         val repository = RemoteNotificationRepository { name, params ->
             calls += name to params
-            buildJsonObject {
-                put("ok", true)
-                put("data", buildJsonObject { put("registered", true) })
+            when (name) {
+                "unregister_push_token" -> buildJsonObject {
+                    put("ok", true)
+                    put("data", buildJsonObject { put("removed", unregisterRemoved) })
+                }
+                else -> buildJsonObject {
+                    put("ok", true)
+                    put("data", buildJsonObject { put("registered", true) })
+                }
             }
         }
 
@@ -124,9 +131,13 @@ class RemoteNotificationRepositoryTest {
         assertEquals("android", calls[0].second["p_platform"]?.jsonPrimitive?.content)
         assertEquals("tr", calls[0].second["p_locale"]?.jsonPrimitive?.content)
 
-        val unreg = repository.unregisterPushToken("fcm_token_abcdefghijklmnopqrstuvwxyz")
-        assertTrue(unreg is NotificationResult.Success)
+        val unregRemoved = repository.unregisterPushToken("fcm_token_abcdefghijklmnopqrstuvwxyz")
+        assertEquals(NotificationResult.Success(true), unregRemoved)
         assertEquals("unregister_push_token", calls[1].first)
+
+        unregisterRemoved = false
+        val unregNotOwned = repository.unregisterPushToken("fcm_token_owned_by_other_account")
+        assertEquals(NotificationResult.Success(false), unregNotOwned)
     }
 
     @Test
