@@ -202,4 +202,16 @@
     <string name="profile_delete_account_title">هل تريد حذف حسابك؟</string>
     <string name="profile_delete_account_body">سيتم حذف ملفك الشخصي وبيانات الدخول نهائياً مع الاحتفاظ بالسجل المالي المشترك بشكل مجهول الهوية. يجب تسوية أي ديون أو مستحقات أو مدفوعات معلّقة أولاً، ويجب على مدير المنزل نقل الإدارة أولاً.</string>
     <string name="profile_delete_account_confirm">حذف الحساب</string>
+    <string name="exp_receipt_gallery">المعرض</string>
+    <string name="exp_receipt_camera">الكاميرا</string>
+    <string name="exp_receipt_remove">إزالة</string>
+    <string name="exp_receipt_attached">تم إرفاق الإيصال</string>
+    <string name="exp_receipt_empty_hint">أضف صورة الإيصال من المعرض أو الكاميرا</string>
+    <string name="exp_paid_title">المصاريف المدفوعة</string>
+    <string name="exp_paid_button">المدفوعة</string>
+    <string name="exp_paid_badge">مدفوع</string>
+    <string name="exp_paid_subtitle">تُخفى المصاريف المسددة بالكامل بعد 7 أيام من القائمة الرئيسية مع حفظ السجل المالي هنا.</string>
+    <string name="exp_paid_empty">لا توجد مصاريف مسددة بالكامل بعد.</string>
+    <string name="feedback_expense_updated">تم تحديث المصروف وإعادة حساب الديون.</string>
+    <string name="feedback_expense_cancelled">تم إلغاء المصروف.</string>
 </resources>

@@ -7,6 +7,7 @@ enum class FidelityRoute {
     HOUSE_MANAGE,
     DASHBOARD,
     EXPENSES,
+    PAID_EXPENSES,
     EXPENSE_FORM,
     EXPENSE_DETAIL,
     DEBTS,
@@ -97,7 +98,10 @@ data class FidelityExpenseItemUi(
     val isCreator: Boolean,
     val isCancelled: Boolean,
     val shares: List<FidelityExpenseShareUi>,
-    val revisions: List<FidelityExpenseRevisionUi>
+    val revisions: List<FidelityExpenseRevisionUi>,
+    val isSettled: Boolean = false,
+    val settledAt: String? = null,
+    val receiptPath: String? = null
 )
 
 data class FidelityDebtPairUi(

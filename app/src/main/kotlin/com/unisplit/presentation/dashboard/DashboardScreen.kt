@@ -210,7 +210,15 @@ data class DashboardActions(
     val onLocaleChanged: (String) -> Unit = {},
     val onPullToRefresh: () -> Unit = {},
     val onMarkNotificationRead: (String) -> Unit = {},
-    val onMarkAllNotificationsRead: () -> Unit = {}
+    val onMarkAllNotificationsRead: () -> Unit = {},
+    val onExpenseDateChanged: (String) -> Unit = {},
+    val onPrepareAddExpense: () -> Unit = {},
+    val onPrepareEditExpense: (String) -> Unit = {},
+    val onCancelEditingExpense: () -> Unit = {},
+    val onPickReceiptFromGallery: () -> Unit = {},
+    val onCaptureReceiptFromCamera: () -> Unit = {},
+    val onClearReceipt: () -> Unit = {},
+    val onLoadReceipt: (String) -> Unit = {}
 )
 
 private val bottomRoutes = setOf(
@@ -1344,6 +1352,8 @@ private fun feedbackLabel(feedback: DashboardFeedback): Int = when (feedback) {
     DashboardFeedback.HOUSEHOLD_CREATED -> R.string.feedback_household_created
     DashboardFeedback.HOUSEHOLD_JOINED -> R.string.feedback_household_joined
     DashboardFeedback.EXPENSE_CREATED -> R.string.feedback_expense_created
+    DashboardFeedback.EXPENSE_UPDATED -> R.string.feedback_expense_updated
+    DashboardFeedback.EXPENSE_CANCELLED -> R.string.feedback_expense_cancelled
     DashboardFeedback.PAYMENT_REQUESTED -> R.string.feedback_payment_requested
     DashboardFeedback.PAYMENT_CONFIRMED -> R.string.feedback_payment_confirmed
     DashboardFeedback.PAYMENT_REJECTED -> R.string.feedback_payment_rejected

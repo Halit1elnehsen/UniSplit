@@ -23,6 +23,21 @@ data class CreateExpenseRequest(
     val description: String = ""
 )
 
+data class UpdateExpenseRequest(
+    val householdId: String,
+    val expenseId: String,
+    val expectedVersion: Int,
+    val payerMemberId: String,
+    val categoryId: String,
+    val amount: MinorAmount,
+    val expenseDateIso: String,
+    val splitMode: SplitMode,
+    val participantMemberIds: List<String> = emptyList(),
+    val customSplits: List<ExpenseSplit> = emptyList(),
+    val description: String = "",
+    val reason: String = ""
+)
+
 data class CreatedExpense(
     val expenseId: String,
     val revisionId: String,
@@ -44,7 +59,8 @@ data class ExpenseRevision(
     val changedByMemberId: String,
     val status: String,
     val createdAt: String,
-    val splits: List<ExpenseSplit>
+    val splits: List<ExpenseSplit>,
+    val receiptPath: String? = null
 )
 
 data class ExpenseSummary(
@@ -52,7 +68,9 @@ data class ExpenseSummary(
     val createdByMemberId: String,
     val createdAt: String,
     val revisionCount: Int,
-    val currentRevision: ExpenseRevision
+    val currentRevision: ExpenseRevision,
+    val isSettled: Boolean = false,
+    val settledAt: String? = null
 )
 
 enum class ExpenseError {
@@ -61,6 +79,7 @@ enum class ExpenseError {
     InvalidInput,
     PeriodClosed,
     PendingConflict,
+    VersionConflict,
     IdempotencyConflict,
     NotFound,
     NetworkUnavailable,

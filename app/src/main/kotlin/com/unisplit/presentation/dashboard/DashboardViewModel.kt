@@ -18,6 +18,7 @@ import com.unisplit.domain.expense.ExpenseSplit
 import com.unisplit.domain.expense.ExpenseSplitCalculator
 import com.unisplit.domain.expense.ExpenseSummary
 import com.unisplit.domain.expense.SplitMode
+import com.unisplit.domain.expense.UpdateExpenseRequest
 import com.unisplit.domain.household.HouseholdError
 import com.unisplit.domain.household.HouseholdRepository
 import com.unisplit.domain.household.HouseholdResult
@@ -71,12 +72,20 @@ enum class DashboardFeedback {
     HOUSEHOLD_CREATED,
     HOUSEHOLD_JOINED,
     EXPENSE_CREATED,
+    EXPENSE_UPDATED,
+    EXPENSE_CANCELLED,
     PAYMENT_REQUESTED,
     PAYMENT_CONFIRMED,
     PAYMENT_REJECTED,
     PAYMENT_CANCELLED,
     ACTION_FAILED,
     REFRESH_FAILED
+}
+
+class ReceiptDraft(val id: Long, val bytes: ByteArray, val contentType: String = "image/jpeg") {
+    override fun equals(other: Any?): Boolean = other is ReceiptDraft && other.id == id
+
+    override fun hashCode(): Int = id.hashCode()
 }
 
 data class DashboardUiState(
@@ -101,11 +110,17 @@ data class DashboardUiState(
     val selectedCreditorMemberId: String = "",
     val expenseAmount: String = "",
     val expenseDescription: String = "",
+    val expenseDateIso: String = AppTime.today().toString(),
     val expenseCategoryId: String = "",
     val expensePayerMemberId: String = "",
     val expenseParticipantIds: Set<String> = emptySet(),
     val expenseMode: ExpenseEntryMode = ExpenseEntryMode.EQUAL,
     val customAmounts: Map<String, String> = emptyMap(),
+    val editingExpenseId: String? = null,
+    val editingExpectedVersion: Int? = null,
+    val pendingReceipt: ReceiptDraft? = null,
+    val existingReceiptPath: String? = null,
+    val loadedReceipts: Map<String, ByteArray> = emptyMap(),
     val invitationToken: String = "",
     val householdName: String = "",
     val paymentAmount: String = "",
@@ -792,27 +807,34 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onExpenseAmountChanged(value: String) {
-        if (mutableState.value.expenseAmount != value) operationKeys.remove("create-expense")
+        if (mutableState.value.expenseAmount != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseAmount = value, actionError = null) }
     }
     fun onExpenseDescriptionChanged(value: String) {
-        if (mutableState.value.expenseDescription != value) operationKeys.remove("create-expense")
+        if (mutableState.value.expenseDescription != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseDescription = value) }
     }
+    fun onExpenseDateChanged(dateIso: String) {
+        val parsed = runCatching { java.time.LocalDate.parse(dateIso.trim()) }.getOrNull() ?: return
+        if (parsed.isAfter(AppTime.today())) return
+        val normalized = parsed.toString()
+        if (mutableState.value.expenseDateIso != normalized) clearExpenseMutationKeys()
+        mutableState.update { it.copy(expenseDateIso = normalized, actionError = null) }
+    }
     fun onExpenseCategoryChanged(value: String) {
-        if (mutableState.value.expenseCategoryId != value) operationKeys.remove("create-expense")
+        if (mutableState.value.expenseCategoryId != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseCategoryId = value) }
     }
     fun onExpensePayerChanged(value: String) {
-        if (mutableState.value.expensePayerMemberId != value) operationKeys.remove("create-expense")
+        if (mutableState.value.expensePayerMemberId != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expensePayerMemberId = value) }
     }
     fun onExpenseModeChanged(value: ExpenseEntryMode) {
-        if (mutableState.value.expenseMode != value) operationKeys.remove("create-expense")
+        if (mutableState.value.expenseMode != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseMode = value) }
     }
     fun onParticipantToggled(id: String) {
-        operationKeys.remove("create-expense")
+        clearExpenseMutationKeys()
         mutableState.update {
             it.copy(
                 expenseParticipantIds = it.expenseParticipantIds.let { ids ->
@@ -822,11 +844,144 @@ class DashboardViewModel @Inject constructor(
         }
     }
     fun onCustomAmountChanged(id: String, value: String) {
-        if (mutableState.value.customAmounts[id] != value) operationKeys.remove("create-expense")
+        if (mutableState.value.customAmounts[id] != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(customAmounts = it.customAmounts + (id to value)) }
     }
 
-    @Suppress("LongMethod", "ReturnCount")
+    fun onReceiptSelected(bytes: ByteArray, contentType: String = "image/jpeg") {
+        if (bytes.isEmpty()) return
+        mutableState.update {
+            it.copy(
+                pendingReceipt = ReceiptDraft(
+                    id = System.nanoTime(),
+                    bytes = bytes,
+                    contentType = contentType
+                ),
+                actionError = null
+            )
+        }
+    }
+
+    fun onReceiptCleared() {
+        mutableState.update { it.copy(pendingReceipt = null, existingReceiptPath = null) }
+    }
+
+    fun prepareAddExpense() {
+        clearExpenseMutationKeys()
+        val snapshot = mutableState.value
+        val household = snapshot.household
+        val defaultCategory = snapshot.categories.firstOrNull()?.id.orEmpty()
+        mutableState.update {
+            it.copy(
+                editingExpenseId = null,
+                editingExpectedVersion = null,
+                expenseAmount = "",
+                expenseDescription = "",
+                expenseDateIso = AppTime.today().toString(),
+                expenseCategoryId = it.expenseCategoryId.ifBlank { defaultCategory },
+                expensePayerMemberId = household?.currentMemberId ?: it.expensePayerMemberId,
+                expenseParticipantIds = household?.members?.map { m -> m.memberId }?.toSet()
+                    ?: it.expenseParticipantIds,
+                expenseMode = ExpenseEntryMode.EQUAL,
+                customAmounts = emptyMap(),
+                pendingReceipt = null,
+                existingReceiptPath = null,
+                actionError = null
+            )
+        }
+    }
+
+    fun prepareEditExpense(expenseId: String) {
+        val snapshot = mutableState.value
+        val expense = snapshot.expenses.firstOrNull { it.expenseId == expenseId } ?: return
+        val rev = expense.currentRevision
+        clearExpenseMutationKeys()
+        val participantIds = rev.splits.map { it.memberId }.toSet()
+        val equalCheck = ExpenseSplitCalculator.calculateEqualSplits(
+            total = rev.amount,
+            participantMemberIds = participantIds.toList().sorted()
+        )
+        val isEqual = equalCheck is ExpenseResult.Success &&
+            equalCheck.value.associate { it.memberId to it.amount.value } ==
+            rev.splits.associate { it.memberId to it.amount.value }
+        mutableState.update {
+            it.copy(
+                editingExpenseId = expense.expenseId,
+                editingExpectedVersion = rev.version,
+                expenseAmount = MoneyText.formatInput(rev.amount.value),
+                expenseDescription = rev.description,
+                expenseDateIso = rev.expenseDateIso,
+                expenseCategoryId = rev.categoryId,
+                expensePayerMemberId = rev.payerMemberId,
+                expenseParticipantIds = participantIds,
+                expenseMode = if (isEqual) ExpenseEntryMode.EQUAL else ExpenseEntryMode.CUSTOM,
+                customAmounts = rev.splits.associate { s ->
+                    s.memberId to MoneyText.formatInput(s.amount.value)
+                },
+                pendingReceipt = null,
+                existingReceiptPath = rev.receiptPath,
+                actionError = null
+            )
+        }
+    }
+
+    fun loadReceiptImage(storagePath: String) {
+        val trimmed = storagePath.trim()
+        val currentUser = boundUserId ?: return
+        if (trimmed.isEmpty() || mutableState.value.loadedReceipts.containsKey(trimmed)) return
+        viewModelScope.launch {
+            val result = expenseRepository.downloadReceipt(trimmed)
+            if (result is ExpenseResult.Success && boundUserId == currentUser) {
+                mutableState.update {
+                    it.copy(loadedReceipts = it.loadedReceipts + (trimmed to result.value))
+                }
+            }
+        }
+    }
+
+    @Suppress("ReturnCount")
+    fun cancelEditingExpense() {
+        val snapshot = mutableState.value
+        val household = snapshot.household ?: return fail()
+        val expenseId = snapshot.editingExpenseId ?: return fail()
+        val expectedVersion = snapshot.editingExpectedVersion ?: return fail()
+        val opKey = "cancel-expense-$expenseId"
+        mutate {
+            when (
+                val result = expenseRepository.cancelExpense(
+                    householdId = household.householdId,
+                    expenseId = expenseId,
+                    expectedVersion = expectedVersion,
+                    reason = "",
+                    idempotencyKey = keyFor(opKey)
+                )
+            ) {
+                is ExpenseResult.Success -> {
+                    operationKeys.remove(opKey)
+                    mutableState.update {
+                        it.copy(
+                            editingExpenseId = null,
+                            editingExpectedVersion = null,
+                            pendingReceipt = null,
+                            existingReceiptPath = null,
+                            expenseRevisionHistory = it.expenseRevisionHistory - expenseId,
+                            route = DashboardRoute.EXPENSES,
+                            feedback = DashboardFeedback.EXPENSE_CANCELLED
+                        )
+                    }
+                    refresh()
+                }
+                is ExpenseResult.Failure -> fail(result.error.toLoadError())
+            }
+        }
+    }
+
+    private fun clearExpenseMutationKeys() {
+        operationKeys.remove("create-expense")
+        mutableState.value.editingExpenseId?.let { operationKeys.remove("update-expense-$it") }
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
     fun createExpense() {
         val snapshot = mutableState.value
         val household = snapshot.household ?: return fail()
@@ -869,29 +1024,85 @@ class DashboardViewModel @Inject constructor(
         ) {
             return fail()
         }
-        val request = CreateExpenseRequest(
-            householdId = household.householdId,
-            payerMemberId = snapshot.expensePayerMemberId,
-            categoryId = snapshot.expenseCategoryId,
-            amount = MinorAmount(amountMinor),
-            expenseDateIso = AppTime.today().toString(),
-            splitMode = splitMode,
-            participantMemberIds = if (splitMode == SplitMode.EQUAL) ids else emptyList(),
-            customSplits = customSplits,
-            description = snapshot.expenseDescription.trim()
-        )
+        val dateIso = snapshot.expenseDateIso.ifBlank { AppTime.today().toString() }
+        val editingId = snapshot.editingExpenseId
+        val editingVersion = snapshot.editingExpectedVersion
         mutate {
-            when (val result = expenseRepository.createExpense(request, keyFor("create-expense"))) {
+            val result = if (editingId != null && editingVersion != null) {
+                expenseRepository.updateExpense(
+                    UpdateExpenseRequest(
+                        householdId = household.householdId,
+                        expenseId = editingId,
+                        expectedVersion = editingVersion,
+                        payerMemberId = snapshot.expensePayerMemberId,
+                        categoryId = snapshot.expenseCategoryId,
+                        amount = MinorAmount(amountMinor),
+                        expenseDateIso = dateIso,
+                        splitMode = splitMode,
+                        participantMemberIds = if (splitMode ==
+                            SplitMode.EQUAL
+                        ) {
+                            ids
+                        } else {
+                            emptyList()
+                        },
+                        customSplits = customSplits,
+                        description = snapshot.expenseDescription.trim(),
+                        reason = ""
+                    ),
+                    keyFor("update-expense-$editingId")
+                )
+            } else {
+                expenseRepository.createExpense(
+                    CreateExpenseRequest(
+                        householdId = household.householdId,
+                        payerMemberId = snapshot.expensePayerMemberId,
+                        categoryId = snapshot.expenseCategoryId,
+                        amount = MinorAmount(amountMinor),
+                        expenseDateIso = dateIso,
+                        splitMode = splitMode,
+                        participantMemberIds = if (splitMode ==
+                            SplitMode.EQUAL
+                        ) {
+                            ids
+                        } else {
+                            emptyList()
+                        },
+                        customSplits = customSplits,
+                        description = snapshot.expenseDescription.trim()
+                    ),
+                    keyFor("create-expense")
+                )
+            }
+            when (result) {
                 is ExpenseResult.Success -> {
-                    operationKeys.remove("create-expense")
+                    val saved = result.value
+                    attachPendingOrExistingReceipt(
+                        householdId = household.householdId,
+                        expenseId = saved.expenseId,
+                        revisionId = saved.revisionId,
+                        pending = snapshot.pendingReceipt,
+                        existingPath = snapshot.existingReceiptPath
+                    )
+                    clearExpenseMutationKeys()
                     mutableState.update {
                         it.copy(
                             expenseAmount = "",
                             expenseDescription = "",
+                            expenseDateIso = AppTime.today().toString(),
                             expenseMode = ExpenseEntryMode.EQUAL,
                             customAmounts = emptyMap(),
+                            editingExpenseId = null,
+                            editingExpectedVersion = null,
+                            pendingReceipt = null,
+                            existingReceiptPath = null,
+                            expenseRevisionHistory = it.expenseRevisionHistory - saved.expenseId,
                             route = DashboardRoute.EXPENSES,
-                            feedback = DashboardFeedback.EXPENSE_CREATED
+                            feedback = if (editingId != null) {
+                                DashboardFeedback.EXPENSE_UPDATED
+                            } else {
+                                DashboardFeedback.EXPENSE_CREATED
+                            }
                         )
                     }
                     refresh()
@@ -899,6 +1110,33 @@ class DashboardViewModel @Inject constructor(
                 is ExpenseResult.Failure -> fail(result.error.toLoadError())
             }
         }
+    }
+
+    private suspend fun attachPendingOrExistingReceipt(
+        householdId: String,
+        expenseId: String,
+        revisionId: String,
+        pending: ReceiptDraft?,
+        existingPath: String?
+    ) {
+        val targetPath = when {
+            pending != null -> {
+                val uploaded = expenseRepository.uploadReceipt(
+                    householdId = householdId,
+                    bytes = pending.bytes,
+                    contentType = pending.contentType
+                )
+                if (uploaded is ExpenseResult.Success) uploaded.value else null
+            }
+            !existingPath.isNullOrBlank() -> existingPath
+            else -> null
+        } ?: return
+        expenseRepository.attachReceipt(
+            householdId = householdId,
+            expenseId = expenseId,
+            revisionId = revisionId,
+            storagePath = targetPath
+        )
     }
 
     fun preparePayment(creditorMemberId: String) {

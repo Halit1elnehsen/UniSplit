@@ -121,7 +121,10 @@ internal object FidelityUiMapper {
                         dateLabel = item.createdAt,
                         reason = item.reason.takeIf(String::isNotBlank)
                     )
-                }
+                },
+                isSettled = expense.isSettled,
+                settledAt = expense.settledAt,
+                receiptPath = revision.receiptPath
             )
         }
     }

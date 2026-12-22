@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.unisplit.R
+import com.unisplit.domain.expense.ExpenseVisibilityPolicy
 import com.unisplit.presentation.account.AccountFeedback
 import com.unisplit.presentation.account.AccountManagementUiState
 import com.unisplit.presentation.account.ProfileAccountActions
@@ -73,6 +74,7 @@ import com.unisplit.presentation.uifidelity.screens.HouseholdManageFidelityScree
 import com.unisplit.presentation.uifidelity.screens.JoinHouseholdFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.NoHouseholdFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.NotificationsFidelityScreen
+import com.unisplit.presentation.uifidelity.screens.PaidExpensesFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaymentFormFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaymentsListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
@@ -150,6 +152,10 @@ fun FidelityApplication(
                 R.string.feedback_household_joined to FidelityToastType.SUCCESS
             DashboardFeedback.EXPENSE_CREATED ->
                 R.string.feedback_expense_created to FidelityToastType.SUCCESS
+            DashboardFeedback.EXPENSE_UPDATED ->
+                R.string.feedback_expense_updated to FidelityToastType.SUCCESS
+            DashboardFeedback.EXPENSE_CANCELLED ->
+                R.string.feedback_expense_cancelled to FidelityToastType.INFO
             DashboardFeedback.PAYMENT_REQUESTED ->
                 R.string.feedback_payment_requested to FidelityToastType.SUCCESS
             DashboardFeedback.PAYMENT_CONFIRMED ->
@@ -187,7 +193,9 @@ fun FidelityApplication(
 
     LaunchedEffect(state.feedback) {
         when (state.feedback) {
-            DashboardFeedback.EXPENSE_CREATED -> {
+            DashboardFeedback.EXPENSE_CREATED,
+            DashboardFeedback.EXPENSE_UPDATED,
+            DashboardFeedback.EXPENSE_CANCELLED -> {
                 backStackNames = backStack
                     .replaceAfterSubmit(FidelityRoute.EXPENSES, rootRoute)
                     .serialize()
@@ -338,34 +346,69 @@ fun FidelityApplication(
                                 actions.onLoadExpenseRevisions(id)
                                 navigate(FidelityRoute.EXPENSE_DETAIL)
                             },
-                            onOpenAddExpense = { navigate(FidelityRoute.EXPENSE_FORM) },
-                            onNavigateTab = ::navigateTab,
-                            isRefreshing = state.isRefreshing,
-                            onRefresh = actions.onPullToRefresh
-                        )
-                        FidelityRoute.EXPENSES -> ExpensesListFidelityScreen(
-                            periodLabel = state.periodBalance?.period?.let {
-                                "%04d-%02d".format(it.year, it.month)
-                            }.orEmpty(),
-                            categories = categories,
-                            selectedCategoryCode = selectedCategory,
-                            expenses = expenses,
-                            onSelectCategory = { selectedCategory = it },
-                            onOpenExpenseDetail = { id ->
-                                selectedExpenseId = id
-                                actions.onLoadExpenseRevisions(id)
-                                navigate(FidelityRoute.EXPENSE_DETAIL)
+                            onOpenAddExpense = {
+                                actions.onPrepareAddExpense()
+                                navigate(FidelityRoute.EXPENSE_FORM)
                             },
-                            onOpenAddExpense = { navigate(FidelityRoute.EXPENSE_FORM) },
                             onNavigateTab = ::navigateTab,
                             isRefreshing = state.isRefreshing,
                             onRefresh = actions.onPullToRefresh
                         )
+                        FidelityRoute.EXPENSES -> {
+                            val nowMs = System.currentTimeMillis()
+                            val visibleActiveIds = ExpenseVisibilityPolicy.filterActiveList(
+                                state.expenses,
+                                nowMs
+                            ).mapTo(hashSetOf()) { it.expenseId }
+                            val paidIds = ExpenseVisibilityPolicy.filterPaidExpenses(
+                                state.expenses
+                            ).mapTo(hashSetOf()) { it.expenseId }
+                            ExpensesListFidelityScreen(
+                                periodLabel = state.periodBalance?.period?.let {
+                                    "%04d-%02d".format(it.year, it.month)
+                                }.orEmpty(),
+                                categories = categories,
+                                selectedCategoryCode = selectedCategory,
+                                expenses = expenses.filter { it.expenseId in visibleActiveIds },
+                                onSelectCategory = { selectedCategory = it },
+                                onOpenExpenseDetail = { id ->
+                                    selectedExpenseId = id
+                                    actions.onLoadExpenseRevisions(id)
+                                    navigate(FidelityRoute.EXPENSE_DETAIL)
+                                },
+                                onOpenAddExpense = {
+                                    actions.onPrepareAddExpense()
+                                    navigate(FidelityRoute.EXPENSE_FORM)
+                                },
+                                onNavigateTab = ::navigateTab,
+                                isRefreshing = state.isRefreshing,
+                                onRefresh = actions.onPullToRefresh,
+                                paidCount = paidIds.size,
+                                onOpenPaidExpenses = { navigate(FidelityRoute.PAID_EXPENSES) }
+                            )
+                        }
+                        FidelityRoute.PAID_EXPENSES -> {
+                            val paidIds = ExpenseVisibilityPolicy.filterPaidExpenses(
+                                state.expenses
+                            ).mapTo(hashSetOf()) { it.expenseId }
+                            PaidExpensesFidelityScreen(
+                                expenses = expenses.filter { it.expenseId in paidIds },
+                                onOpenExpenseDetail = { id ->
+                                    selectedExpenseId = id
+                                    actions.onLoadExpenseRevisions(id)
+                                    navigate(FidelityRoute.EXPENSE_DETAIL)
+                                },
+                                onBack = ::navigateBack
+                            )
+                        }
                         FidelityRoute.EXPENSE_FORM -> ExpenseFormFidelityScreen(
                             form = ExpenseFormUiState(
+                                isEditing = state.editingExpenseId != null,
                                 title = state.expenseDescription,
                                 amountInput = state.expenseAmount,
-                                dateIso = AppTime.today().toString(),
+                                dateIso = state.expenseDateIso.ifBlank {
+                                    AppTime.today().toString()
+                                },
                                 payerMemberId = state.expensePayerMemberId,
                                 categoryId = state.expenseCategoryId,
                                 isEqualSplit = state.expenseMode.name == "EQUAL",
@@ -388,10 +431,39 @@ fun FidelityApplication(
                             onParticipantToggled = actions.onParticipantToggled,
                             onCustomAmountChanged = actions.onCustomAmountChanged,
                             onEditReasonChanged = {},
-                            onSave = actions.onCreateExpense
+                            onSave = actions.onCreateExpense,
+                            onCancelExpense = if (state.editingExpenseId != null) {
+                                actions.onCancelEditingExpense
+                            } else {
+                                null
+                            },
+                            onDateChanged = actions.onExpenseDateChanged,
+                            pendingReceiptBytes = state.pendingReceipt?.bytes,
+                            existingReceiptBytes = state.existingReceiptPath?.let {
+                                state.loadedReceipts[it]
+                            },
+                            hasExistingReceipt = !state.existingReceiptPath.isNullOrBlank(),
+                            onPickFromGallery = actions.onPickReceiptFromGallery,
+                            onCaptureFromCamera = actions.onCaptureReceiptFromCamera,
+                            onClearReceipt = actions.onClearReceipt
                         )
-                        FidelityRoute.EXPENSE_DETAIL -> currentExpense?.let {
-                            ExpenseDetailFidelityScreen(it, onBack = ::navigateBack)
+                        FidelityRoute.EXPENSE_DETAIL -> currentExpense?.let { detail ->
+                            ExpenseDetailFidelityScreen(
+                                expense = detail,
+                                onBack = ::navigateBack,
+                                onEdit = if (detail.isCreator && !detail.isCancelled) {
+                                    {
+                                        actions.onPrepareEditExpense(detail.expenseId)
+                                        navigate(FidelityRoute.EXPENSE_FORM)
+                                    }
+                                } else {
+                                    null
+                                },
+                                receiptBytes = detail.receiptPath?.let {
+                                    state.loadedReceipts[it]
+                                },
+                                onLoadReceipt = actions.onLoadReceipt
+                            )
                         } ?: UnavailableFidelityScreen(onBack = ::navigateBack)
                         FidelityRoute.DEBTS -> DebtsListFidelityScreen(
                             showOweTab = oweTab,
