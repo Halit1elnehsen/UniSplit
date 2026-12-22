@@ -90,27 +90,28 @@ class GoogleSignInTest {
     @Test
     fun signOutCoordinatorAlwaysSignsOutSupabaseOnCredentialErrorTimeoutAndCancellation() =
         runTest {
-            // 1. Credential Manager throws an unexpected error -> FCM cleanup & Supabase sign-out still run.
+            // 1. Credential Manager throws -> FCM cleanup & Supabase sign-out still run.
             var localCleared = false
-            var fcmCleaned = false
+            var fcmDeleted = false
             var supabaseSignedOut = false
-            SignOutCoordinator.executeSignOut(
-                clearLocalSessionImmediately = { localCleared = true },
-                cleanupFcmPushToken = { fcmCleaned = true },
-                clearCredentialState = { throw IllegalStateException("Play Services crashed") },
-                signOutSupabase = { supabaseSignedOut = true },
-                timeoutMs = 100L
+            assertTrue(
+                SignOutCoordinator.executeSignOut(
+                    clearLocalSessionImmediately = { localCleared = true },
+                    deleteFcmToken = { fcmDeleted = true },
+                    clearCredentialState = { throw IllegalStateException("Play Services crashed") },
+                    signOutSupabase = { supabaseSignedOut = true },
+                    timeoutMs = 100L
+                )
             )
             assertTrue(localCleared)
-            assertTrue(fcmCleaned)
+            assertTrue(fcmDeleted)
             assertTrue(supabaseSignedOut)
 
-            // 2. Credential Manager hangs past timeout -> times out safely and Supabase sign-out still runs.
+            // 2. Credential Manager hangs past timeout -> times out and Supabase sign-out runs.
             supabaseSignedOut = false
             val timeoutJob = launch {
                 SignOutCoordinator.executeSignOut(
                     clearLocalSessionImmediately = {},
-                    cleanupFcmPushToken = {},
                     clearCredentialState = { delay(10_000L) },
                     signOutSupabase = { supabaseSignedOut = true },
                     timeoutMs = 100L
@@ -127,7 +128,10 @@ class GoogleSignInTest {
             val cancelJob = launch {
                 SignOutCoordinator.executeSignOut(
                     clearLocalSessionImmediately = { localCleared = true },
-                    cleanupFcmPushToken = { delay(5_000L) },
+                    fetchFcmToken = {
+                        delay(5_000L)
+                        null
+                    },
                     clearCredentialState = {},
                     signOutSupabase = { supabaseSignedOut = true },
                     timeoutMs = 10_000L
@@ -139,6 +143,124 @@ class GoogleSignInTest {
             assertTrue(localCleared)
             assertTrue(supabaseSignedOut)
         }
+
+    @Test
+    fun signOutCoordinatorBlocksDoubleClickAndPreservesPendingTokenOnFcmTimeout() = runTest {
+        val guard = SignOutInFlightGuard()
+        var pendingToken: String? = null
+        var signOutCount = 0
+        val token = "fcm_token_timeout_0123456789abcdef"
+
+        // Concurrent double-click while FCM unregister hangs past timeoutMs.
+        val first = launch {
+            assertTrue(
+                SignOutCoordinator.executeSignOut(
+                    inFlightGuard = guard,
+                    clearLocalSessionImmediately = {},
+                    cachedPushToken = { token },
+                    fetchFcmToken = { token },
+                    savePendingUnregisterToken = { pendingToken = it },
+                    clearPendingUnregisterToken = { pendingToken = null },
+                    unregisterPushToken = {
+                        delay(10_000L)
+                        true
+                    },
+                    clearCredentialState = {},
+                    signOutSupabase = { signOutCount += 1 },
+                    timeoutMs = 100L
+                )
+            )
+        }
+        val second = launch {
+            assertFalse(
+                SignOutCoordinator.executeSignOut(
+                    inFlightGuard = guard,
+                    clearLocalSessionImmediately = {},
+                    clearCredentialState = {},
+                    signOutSupabase = { signOutCount += 1 },
+                    timeoutMs = 100L
+                )
+            )
+        }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        assertTrue(first.isCompleted && second.isCompleted)
+        assertEquals(1, signOutCount)
+        assertEquals(token, pendingToken)
+
+        // When unregister succeeds cleanly, pending token is cleared.
+        assertTrue(
+            SignOutCoordinator.executeSignOut(
+                inFlightGuard = guard,
+                clearLocalSessionImmediately = {},
+                cachedPushToken = { token },
+                fetchFcmToken = { token },
+                savePendingUnregisterToken = { pendingToken = it },
+                clearPendingUnregisterToken = { pendingToken = null },
+                unregisterPushToken = { true },
+                clearCredentialState = {},
+                signOutSupabase = { signOutCount += 1 },
+                timeoutMs = 100L
+            )
+        )
+        assertNull(pendingToken)
+    }
+
+    @Test
+    fun signOutIsNotSkippedWhenLoadingAndBlocksConcurrentSignOut() = runTest {
+        val repo = FakeGoogleAuthRepository(refreshDelayMs = 5_000L, signOutDelayMs = 200L)
+        val vm = createViewModel(repo, googleConfigured = true)
+        advanceUntilIdle()
+
+        val nonce = SecureGoogleSignInNonceGenerator().generate()
+        val req = vm.beginGoogleSignIn()!!
+        vm.onGoogleCredentialResult(req, GoogleCredentialResult.Success("tok-a", nonce.rawNonce))
+        advanceUntilIdle()
+
+        vm.refreshSession()
+        assertTrue(vm.state.value.isLoading)
+
+        // Sign-out MUST NOT be skipped because refreshSession() set isLoading == true.
+        vm.signOut()
+        // Second rapid sign-out click while sign-out is in flight MUST be ignored.
+        vm.signOut()
+        advanceUntilIdle()
+
+        assertEquals(1, repo.signOutCalls)
+        assertEquals(AuthState.Unauthenticated, vm.state.value.authState)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
+    fun delayedSignOutDoesNotOverwriteNewlyAuthenticatedAccount() = runTest {
+        val repo = FakeGoogleAuthRepository(
+            signOutDelayMs = 500L,
+            mutateAuthStateOnSignOut = false
+        )
+        val vm = createViewModel(repo, googleConfigured = true)
+        advanceUntilIdle()
+
+        val sessionA = AuthSession(
+            user = AuthUser("user-a", "a@example.edu", true),
+            expiresAtEpochSeconds = 1_900_000_000L
+        )
+        val sessionB = AuthSession(
+            user = AuthUser("user-b", "b@example.edu", true),
+            expiresAtEpochSeconds = 1_900_000_000L
+        )
+        repo.authState.value = AuthState.Authenticated(sessionA)
+        advanceUntilIdle()
+
+        vm.signOut()
+        advanceTimeBy(100L)
+
+        // Account B authenticates before delayed Account A sign-out returns.
+        repo.authState.value = AuthState.Authenticated(sessionB)
+        advanceUntilIdle()
+
+        val finalState = vm.state.value.authState as AuthState.Authenticated
+        assertEquals("user-b", finalState.session.user.id)
+    }
 
     @Test
     fun googleSignInEnforcesSingleRequestAndRejectsStaleDuplicates() = runTest {
@@ -285,8 +407,12 @@ class GoogleSignInTest {
             isGoogleSignInConfigured = googleConfigured
         )
 
-    private class FakeGoogleAuthRepository(private val cancelOnGoogleExchange: Boolean = false) :
-        AuthRepository {
+    private class FakeGoogleAuthRepository(
+        private val cancelOnGoogleExchange: Boolean = false,
+        private val refreshDelayMs: Long = 0L,
+        private val signOutDelayMs: Long = 0L,
+        private val mutateAuthStateOnSignOut: Boolean = true
+    ) : AuthRepository {
         override val authState = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
         val googleCalls = mutableListOf<Pair<String, String?>>()
         var refreshCalls = 0
@@ -332,6 +458,7 @@ class GoogleSignInTest {
 
         override suspend fun refreshSession(): AuthResult<AuthSession> {
             refreshCalls += 1
+            if (refreshDelayMs > 0L) delay(refreshDelayMs)
             val current = (authState.value as? AuthState.Authenticated)?.session
                 ?: return AuthResult.Failure(AuthError.SessionExpired)
             return AuthResult.Success(current)
@@ -339,7 +466,10 @@ class GoogleSignInTest {
 
         override suspend fun signOut(): AuthResult<Unit> {
             signOutCalls += 1
-            authState.value = AuthState.Unauthenticated
+            if (signOutDelayMs > 0L) delay(signOutDelayMs)
+            if (mutateAuthStateOnSignOut) {
+                authState.value = AuthState.Unauthenticated
+            }
             return AuthResult.Success(Unit)
         }
     }

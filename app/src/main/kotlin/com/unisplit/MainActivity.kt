@@ -37,6 +37,7 @@ import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.auth.GoogleCredentialClient
 import com.unisplit.presentation.auth.GoogleCredentialResult
 import com.unisplit.presentation.auth.SignOutCoordinator
+import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
     lateinit var googleCredentialClient: GoogleCredentialClient
 
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
+    private val signOutGuard = SignOutInFlightGuard()
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -157,20 +159,24 @@ class MainActivity : ComponentActivity() {
             val handleSignOut: () -> Unit = {
                 activityScope.launch {
                     SignOutCoordinator.executeSignOut(
+                        inFlightGuard = signOutGuard,
                         clearLocalSessionImmediately = {
                             notificationSessionStore.setActiveUserId(null)
                             pushNotificationManager.clearDisplayedNotifications()
                             pendingNotificationTarget = null
                         },
-                        cleanupFcmPushToken = {
-                            val token = pushNotificationManager.fetchFcmToken()
-                            val unregistered =
-                                dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
-                            if (!unregistered && !token.isNullOrBlank()) {
-                                notificationSessionStore.setPendingUnregisterToken(token)
-                            }
-                            pushNotificationManager.deleteFcmToken()
+                        cachedPushToken = { dashboardViewModel.currentPushToken() },
+                        fetchFcmToken = { pushNotificationManager.fetchFcmToken() },
+                        savePendingUnregisterToken = { token ->
+                            notificationSessionStore.setPendingUnregisterToken(token)
                         },
+                        clearPendingUnregisterToken = {
+                            notificationSessionStore.setPendingUnregisterToken(null)
+                        },
+                        unregisterPushToken = { token ->
+                            dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                        },
+                        deleteFcmToken = { pushNotificationManager.deleteFcmToken() },
                         clearCredentialState = {
                             googleCredentialClient.clearCredentialState(this@MainActivity)
                         },

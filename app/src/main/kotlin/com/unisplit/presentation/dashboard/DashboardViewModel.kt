@@ -555,6 +555,8 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun currentPushToken(): String? = activePushToken
+
     suspend fun unregisterPushTokenBeforeSignOut(token: String? = null): Boolean {
         val candidate = (token ?: activePushToken)?.trim().orEmpty()
         activePushToken = null

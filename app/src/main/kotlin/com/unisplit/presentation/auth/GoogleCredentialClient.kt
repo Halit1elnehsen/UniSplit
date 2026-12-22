@@ -38,23 +38,47 @@ interface GoogleCredentialClient {
 object SignOutCoordinator {
     const val CLEANUP_TIMEOUT_MS = 3_000L
 
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "LongParameterList")
     suspend fun executeSignOut(
+        inFlightGuard: SignOutInFlightGuard = SignOutInFlightGuard(),
         clearLocalSessionImmediately: () -> Unit,
-        cleanupFcmPushToken: suspend () -> Unit,
+        cachedPushToken: () -> String? = { null },
+        fetchFcmToken: suspend () -> String? = { null },
+        savePendingUnregisterToken: (String) -> Unit = {},
+        clearPendingUnregisterToken: () -> Unit = {},
+        unregisterPushToken: suspend (String) -> Boolean = { true },
+        deleteFcmToken: suspend () -> Unit = {},
         clearCredentialState: suspend () -> Unit,
         signOutSupabase: () -> Unit,
         timeoutMs: Long = CLEANUP_TIMEOUT_MS
-    ) {
+    ): Boolean {
+        if (!inFlightGuard.tryAcquire()) return false
         clearLocalSessionImmediately()
         try {
+            // Persist any known cached push token synchronously BEFORE network calls so
+            // timeouts or cancellations can never lose the pending unregister record.
+            var candidateToken = cachedPushToken()?.trim()?.takeIf(String::isNotBlank)
+            candidateToken?.let(savePendingUnregisterToken)
+
             withTimeoutOrNull(timeoutMs) {
                 try {
-                    cleanupFcmPushToken()
+                    val fetched = fetchFcmToken()?.trim()?.takeIf(String::isNotBlank)
+                    if (fetched != null) {
+                        candidateToken = fetched
+                        savePendingUnregisterToken(fetched)
+                    }
+                    val tokenToUnregister = candidateToken
+                    if (tokenToUnregister != null) {
+                        val removed = unregisterPushToken(tokenToUnregister)
+                        if (removed) {
+                            clearPendingUnregisterToken()
+                        }
+                    }
+                    deleteFcmToken()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    // Best-effort FCM token cleanup; never block Supabase sign-out.
+                    // Best-effort FCM cleanup; pending token remains saved on failure/timeout.
                 }
             }
             withTimeoutOrNull(timeoutMs) {
@@ -67,8 +91,20 @@ object SignOutCoordinator {
                 }
             }
         } finally {
+            inFlightGuard.release()
             signOutSupabase()
         }
+        return true
+    }
+}
+
+class SignOutInFlightGuard {
+    private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun tryAcquire(): Boolean = inFlight.compareAndSet(false, true)
+
+    fun release() {
+        inFlight.set(false)
     }
 }
 
