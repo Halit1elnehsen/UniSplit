@@ -5,7 +5,10 @@ import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class GoogleSignInNonce(val rawNonce: String, val hashedNonce: String)
+data class GoogleSignInNonce(val rawNonce: String, val hashedNonce: String) {
+    override fun toString(): String =
+        "GoogleSignInNonce(rawNonce=[REDACTED], hashedNonce=[REDACTED])"
+}
 
 fun interface GoogleSignInNonceGenerator {
     fun generate(): GoogleSignInNonce

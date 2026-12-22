@@ -36,6 +36,7 @@ import com.unisplit.presentation.auth.AuthScreenActions
 import com.unisplit.presentation.auth.AuthViewModel
 import com.unisplit.presentation.auth.GoogleCredentialClient
 import com.unisplit.presentation.auth.GoogleCredentialResult
+import com.unisplit.presentation.auth.SignOutCoordinator
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
@@ -154,20 +155,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val handleSignOut: () -> Unit = {
-                // Immediately fail-closed before any network call so offline sign-out
-                // cannot display notifications belonging to the signed-out account.
-                notificationSessionStore.setActiveUserId(null)
-                pushNotificationManager.clearDisplayedNotifications()
-                pendingNotificationTarget = null
                 activityScope.launch {
-                    val token = pushNotificationManager.fetchFcmToken()
-                    val unregistered = dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
-                    if (!unregistered && !token.isNullOrBlank()) {
-                        notificationSessionStore.setPendingUnregisterToken(token)
-                    }
-                    pushNotificationManager.deleteFcmToken()
-                    googleCredentialClient.clearCredentialState(this@MainActivity)
-                    authViewModel.signOut()
+                    SignOutCoordinator.executeSignOut(
+                        clearLocalSessionImmediately = {
+                            notificationSessionStore.setActiveUserId(null)
+                            pushNotificationManager.clearDisplayedNotifications()
+                            pendingNotificationTarget = null
+                        },
+                        cleanupFcmPushToken = {
+                            val token = pushNotificationManager.fetchFcmToken()
+                            val unregistered =
+                                dashboardViewModel.unregisterPushTokenBeforeSignOut(token)
+                            if (!unregistered && !token.isNullOrBlank()) {
+                                notificationSessionStore.setPendingUnregisterToken(token)
+                            }
+                            pushNotificationManager.deleteFcmToken()
+                        },
+                        clearCredentialState = {
+                            googleCredentialClient.clearCredentialState(this@MainActivity)
+                        },
+                        signOutSupabase = { authViewModel.signOut() }
+                    )
                 }
             }
             val authActions = AuthScreenActions(
@@ -183,17 +191,19 @@ class MainActivity : ComponentActivity() {
                 onResendVerification = authViewModel::resendVerificationEmail,
                 onReturnToSignIn = authViewModel::onReturnToSignIn,
                 onGoogleSignInRequested = {
-                    if (authViewModel.onGoogleSignInStarted()) {
+                    val requestId = authViewModel.beginGoogleSignIn()
+                    if (requestId != null) {
                         activityScope.launch {
                             val result = try {
                                 googleCredentialClient.requestGoogleIdToken(this@MainActivity)
                             } catch (cancelled: CancellationException) {
                                 authViewModel.onGoogleCredentialResult(
+                                    requestId,
                                     GoogleCredentialResult.Cancelled
                                 )
                                 throw cancelled
                             }
-                            authViewModel.onGoogleCredentialResult(result)
+                            authViewModel.onGoogleCredentialResult(requestId, result)
                         }
                     }
                 },

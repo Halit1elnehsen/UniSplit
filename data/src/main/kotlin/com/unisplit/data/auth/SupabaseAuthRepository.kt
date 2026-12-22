@@ -80,12 +80,17 @@ class SupabaseAuthRepository(
     override suspend fun signInWithGoogleIdToken(
         idToken: String,
         rawNonce: String?
-    ): AuthResult<AuthSession> = if (!config.isGoogleSignInConfigured) {
-        AuthResult.Failure(AuthError.GoogleSignInNotConfigured)
-    } else {
-        executeGuarded {
-            val remote = dataSource.signInWithGoogleIdToken(idToken, rawNonce)
-            validatePermanentSession(remote)
+    ): AuthResult<AuthSession> {
+        val nonce = rawNonce?.trim().orEmpty()
+        return when {
+            !config.isGoogleSignInConfigured -> AuthResult.Failure(
+                AuthError.GoogleSignInNotConfigured
+            )
+            nonce.isEmpty() -> AuthResult.Failure(AuthError.InvalidCredentials)
+            else -> executeGuarded {
+                val remote = dataSource.signInWithGoogleIdToken(idToken, nonce)
+                validatePermanentSession(remote)
+            }
         }
     }
 

@@ -5,7 +5,6 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.ClearCredentialException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialInterruptedException
@@ -17,9 +16,14 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface GoogleCredentialResult {
-    data class Success(val idToken: String, val rawNonce: String) : GoogleCredentialResult
+    data class Success(val idToken: String, val rawNonce: String) : GoogleCredentialResult {
+        override fun toString(): String =
+            "GoogleCredentialResult.Success(idToken=[REDACTED], rawNonce=[REDACTED])"
+    }
+
     data object Cancelled : GoogleCredentialResult
     data object NotConfigured : GoogleCredentialResult
     data object NetworkError : GoogleCredentialResult
@@ -29,6 +33,43 @@ sealed interface GoogleCredentialResult {
 interface GoogleCredentialClient {
     suspend fun requestGoogleIdToken(activityContext: Context): GoogleCredentialResult
     suspend fun clearCredentialState(context: Context)
+}
+
+object SignOutCoordinator {
+    const val CLEANUP_TIMEOUT_MS = 3_000L
+
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun executeSignOut(
+        clearLocalSessionImmediately: () -> Unit,
+        cleanupFcmPushToken: suspend () -> Unit,
+        clearCredentialState: suspend () -> Unit,
+        signOutSupabase: () -> Unit,
+        timeoutMs: Long = CLEANUP_TIMEOUT_MS
+    ) {
+        clearLocalSessionImmediately()
+        try {
+            withTimeoutOrNull(timeoutMs) {
+                try {
+                    cleanupFcmPushToken()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort FCM token cleanup; never block Supabase sign-out.
+                }
+            }
+            withTimeoutOrNull(timeoutMs) {
+                try {
+                    clearCredentialState()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort Credential Manager cleanup; never block Supabase sign-out.
+                }
+            }
+        } finally {
+            signOutSupabase()
+        }
+    }
 }
 
 @Singleton
@@ -89,14 +130,15 @@ class AndroidGoogleCredentialClient @Inject constructor(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun clearCredentialState(context: Context) {
         try {
             CredentialManager.create(context)
                 .clearCredentialState(ClearCredentialStateRequest())
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: ClearCredentialException) {
-            // Best-effort cleanup during sign-out; never block local session teardown.
+        } catch (_: Exception) {
+            // Best-effort cleanup during sign-out; never block local or remote session teardown.
         }
     }
 }

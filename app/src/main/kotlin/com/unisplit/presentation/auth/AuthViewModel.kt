@@ -76,6 +76,8 @@ class AuthViewModel @Inject constructor(
     private var verificationStateGeneration = 0L
     private var verificationInFlight = false
     private var signInInFlight = false
+    private var activeGoogleSignInRequestId: Long? = null
+    private var nextGoogleSignInRequestId = 0L
 
     init {
         viewModelScope.launch {
@@ -130,6 +132,7 @@ class AuthViewModel @Inject constructor(
 
     fun onReturnToSignIn() {
         if (mutableState.value.isLoading) return
+        activeGoogleSignInRequestId = null
         clearVerificationState()
         mutableState.update {
             it.copy(
@@ -327,19 +330,25 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    fun onGoogleSignInStarted(): Boolean = when {
-        mutableState.value.isLoading -> false
+    fun beginGoogleSignIn(): Long? = when {
+        mutableState.value.isLoading || activeGoogleSignInRequestId != null -> null
         !mutableState.value.isGoogleSignInConfigured -> {
             mutableState.update { it.copy(error = AuthError.GoogleSignInNotConfigured) }
-            false
+            null
         }
         else -> {
+            val requestId = ++nextGoogleSignInRequestId
+            activeGoogleSignInRequestId = requestId
             mutableState.update { it.copy(isLoading = true, error = null) }
-            true
+            requestId
         }
     }
 
-    fun onGoogleCredentialResult(result: GoogleCredentialResult) {
+    fun onGoogleCredentialResult(requestId: Long, result: GoogleCredentialResult) {
+        if (activeGoogleSignInRequestId == null || activeGoogleSignInRequestId != requestId) {
+            return
+        }
+        activeGoogleSignInRequestId = null
         when (result) {
             is GoogleCredentialResult.Success -> {
                 val nonce = result.rawNonce.trim()
@@ -350,17 +359,23 @@ class AuthViewModel @Inject constructor(
                     return
                 }
                 viewModelScope.launch {
-                    when (val authResult = useCases.signInWithGoogle(result.idToken, nonce)) {
-                        is AuthResult.Success -> mutableState.update {
-                            it.copy(
-                                isLoading = false,
-                                password = "",
-                                error = null,
-                                authState = AuthState.Authenticated(authResult.value)
-                            )
+                    try {
+                        when (val authResult = useCases.signInWithGoogle(result.idToken, nonce)) {
+                            is AuthResult.Success -> mutableState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    password = "",
+                                    error = null,
+                                    authState = AuthState.Authenticated(authResult.value)
+                                )
+                            }
+                            is AuthResult.Failure -> mutableState.update {
+                                it.copy(isLoading = false, error = authResult.error)
+                            }
                         }
-                        is AuthResult.Failure -> mutableState.update {
-                            it.copy(isLoading = false, error = authResult.error)
+                    } finally {
+                        mutableState.update { current ->
+                            if (current.isLoading) current.copy(isLoading = false) else current
                         }
                     }
                 }
@@ -381,28 +396,19 @@ class AuthViewModel @Inject constructor(
     }
 
     fun onGoogleIdTokenReceived(idToken: String, rawNonce: String? = null) {
-        if (mutableState.value.isLoading) return
-        if (!mutableState.value.isGoogleSignInConfigured) {
-            mutableState.update { it.copy(error = AuthError.GoogleSignInNotConfigured) }
+        val requestId = beginGoogleSignIn() ?: return
+        val nonce = rawNonce?.trim().orEmpty()
+        if (nonce.isEmpty()) {
+            activeGoogleSignInRequestId = null
+            mutableState.update {
+                it.copy(isLoading = false, error = AuthError.InvalidCredentials)
+            }
             return
         }
-
-        mutableState.update { it.copy(isLoading = true, error = null) }
-        viewModelScope.launch {
-            when (val result = useCases.signInWithGoogle(idToken, rawNonce)) {
-                is AuthResult.Success -> mutableState.update {
-                    it.copy(
-                        isLoading = false,
-                        password = "",
-                        error = null,
-                        authState = AuthState.Authenticated(result.value)
-                    )
-                }
-                is AuthResult.Failure -> mutableState.update {
-                    it.copy(isLoading = false, error = result.error)
-                }
-            }
-        }
+        onGoogleCredentialResult(
+            requestId,
+            GoogleCredentialResult.Success(idToken = idToken, rawNonce = nonce)
+        )
     }
 
     fun refreshSession() {
@@ -428,6 +434,7 @@ class AuthViewModel @Inject constructor(
     fun signOut() {
         if (mutableState.value.isLoading) return
 
+        activeGoogleSignInRequestId = null
         clearVerificationState()
         mutableState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {

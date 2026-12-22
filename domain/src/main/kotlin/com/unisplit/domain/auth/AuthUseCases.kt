@@ -44,9 +44,16 @@ class SignInWithGoogleUseCase(private val authRepository: AuthRepository) {
     suspend operator fun invoke(
         idToken: String,
         rawNonce: String? = null
-    ): AuthResult<AuthSession> = when (val result = AuthValidator.validateGoogleIdToken(idToken)) {
-        is AuthResult.Success -> authRepository.signInWithGoogleIdToken(result.value, rawNonce)
-        is AuthResult.Failure -> result
+    ): AuthResult<AuthSession> {
+        val nonce = rawNonce?.trim().orEmpty()
+        return if (nonce.isEmpty()) {
+            AuthResult.Failure(AuthError.InvalidCredentials)
+        } else {
+            when (val result = AuthValidator.validateGoogleIdToken(idToken)) {
+                is AuthResult.Success -> authRepository.signInWithGoogleIdToken(result.value, nonce)
+                is AuthResult.Failure -> result
+            }
+        }
     }
 }
 
