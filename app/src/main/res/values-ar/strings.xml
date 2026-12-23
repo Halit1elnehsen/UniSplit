@@ -59,6 +59,7 @@
     <string name="payments_title">المدفوعات</string>
     <string name="household_invitation_token">رمز الدعوة</string>
     <string name="feedback_household_joined">تم الانضمام إلى المنزل.</string>
+    <string name="feedback_household_left">غادرت المنزل.</string>
     <string name="payment_form_no_transfer">سينشئ هذا سجلاً يراجعه العضو الآخر. لن يتم تحويل الأموال.</string>
     <string name="dashboard_error_not_configured">الخدمة غير مهيأة.</string>
     <string name="household_empty_body">أنشئ منزلاً أو انضم إلى منزل باستخدام رمز دعوة.</string>

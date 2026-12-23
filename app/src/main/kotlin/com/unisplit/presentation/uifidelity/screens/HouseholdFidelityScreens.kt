@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -363,9 +364,11 @@ fun HouseholdManageFidelityScreen(
     onShareInvitation: (String) -> Unit,
     onTransferOwnership: (String) -> Unit,
     onLeaveHousehold: () -> Unit,
-    canLeaveHousehold: Boolean = false
+    canLeaveHousehold: Boolean = true,
+    leaveErrorMessage: String? = null
 ) {
     var transferTarget by remember { mutableStateOf<FidelityMemberItem?>(null) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -633,32 +636,110 @@ fun HouseholdManageFidelityScreen(
             }
 
             item {
-                WarmOutlinedButton(
-                    text = stringResource(R.string.ui_house_leave),
-                    onClick = onLeaveHousehold,
+                LeaveHouseholdSection(
+                    leaveErrorMessage = leaveErrorMessage,
                     enabled = !isSubmitting && canLeaveHousehold,
-                    modifier = Modifier.fillMaxWidth()
+                    onRequestLeave = { showLeaveConfirm = true }
                 )
             }
         }
     }
 
+    LeaveHouseholdConfirmDialog(
+        visible = showLeaveConfirm,
+        isSoloOwner = household.isCurrentUserOwner && household.members.size <= 1,
+        onConfirm = {
+            showLeaveConfirm = false
+            onLeaveHousehold()
+        },
+        onDismiss = { showLeaveConfirm = false }
+    )
+
     transferTarget?.let { target ->
-        WarmConfirmDialog(
-            title = stringResource(R.string.ui_house_transfer_confirm_title),
-            description = stringResource(
-                R.string.ui_house_transfer_confirm_desc,
-                target.displayName
-            ),
-            confirmLabel = stringResource(R.string.ui_common_confirm),
-            dismissLabel = stringResource(R.string.ui_common_cancel),
+        TransferOwnershipConfirmDialog(
+            targetName = target.displayName,
             onConfirm = {
                 val targetId = target.memberId
                 transferTarget = null
                 onTransferOwnership(targetId)
             },
-            onDismiss = { transferTarget = null },
-            isDestructive = false
+            onDismiss = { transferTarget = null }
         )
     }
+}
+
+@Composable
+private fun LeaveHouseholdSection(
+    leaveErrorMessage: String?,
+    enabled: Boolean,
+    onRequestLeave: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (leaveErrorMessage != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("household.leave.error"),
+                shape = RoundedCornerShape(14.dp),
+                color = LocalUniSplitColors.current.errorBg
+            ) {
+                Text(
+                    text = leaveErrorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+        WarmOutlinedButton(
+            text = stringResource(R.string.ui_house_leave),
+            onClick = onRequestLeave,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("household.leave.button")
+        )
+    }
+}
+
+@Composable
+private fun TransferOwnershipConfirmDialog(
+    targetName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    WarmConfirmDialog(
+        title = stringResource(R.string.ui_house_transfer_confirm_title),
+        description = stringResource(R.string.ui_house_transfer_confirm_desc, targetName),
+        confirmLabel = stringResource(R.string.ui_common_confirm),
+        dismissLabel = stringResource(R.string.ui_common_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        isDestructive = false
+    )
+}
+
+@Composable
+private fun LeaveHouseholdConfirmDialog(
+    visible: Boolean,
+    isSoloOwner: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!visible) return
+    WarmConfirmDialog(
+        title = stringResource(R.string.ui_house_leave_confirm_title),
+        description = stringResource(
+            if (isSoloOwner) {
+                R.string.ui_house_leave_confirm_solo_owner_desc
+            } else {
+                R.string.ui_house_leave_confirm_desc
+            }
+        ),
+        confirmLabel = stringResource(R.string.ui_house_leave),
+        dismissLabel = stringResource(R.string.ui_common_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        isDestructive = true
+    )
 }

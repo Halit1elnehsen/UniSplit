@@ -76,6 +76,10 @@ enum class ExpenseEntryMode {
 enum class DashboardFeedback {
     HOUSEHOLD_CREATED,
     HOUSEHOLD_JOINED,
+    HOUSEHOLD_LEFT,
+    LEAVE_BLOCKED_OWNER_TRANSFER,
+    LEAVE_BLOCKED_OPEN_BALANCE,
+    LEAVE_BLOCKED_PENDING_SETTLEMENT,
     EXPENSE_CREATED,
     EXPENSE_UPDATED,
     EXPENSE_CANCELLED,
@@ -160,7 +164,8 @@ data class DashboardUiState(
     val availablePaymentMinor: Long = 0L,
     val error: DashboardLoadError? = null,
     val actionError: DashboardLoadError? = null,
-    val feedback: DashboardFeedback? = null
+    val feedback: DashboardFeedback? = null,
+    val leaveErrorFeedback: DashboardFeedback? = null
 )
 
 enum class DashboardLoadError {
@@ -957,11 +962,90 @@ class DashboardViewModel @Inject constructor(
             ) {
                 is HouseholdResult.Success -> {
                     operationKeys.remove("transfer-ownership")
-                    mutableState.update { it.copy(feedback = null) }
+                    mutableState.update { it.copy(feedback = null, leaveErrorFeedback = null) }
                     refresh()
                 }
                 is HouseholdResult.Failure -> fail(result.error.toLoadError())
             }
+        }
+    }
+
+    fun leaveHousehold() {
+        val household = mutableState.value.household ?: return fail()
+        val opName = "leave-household-${household.householdId}"
+        mutate {
+            mutableState.update { it.copy(leaveErrorFeedback = null) }
+            when (
+                val result = householdRepository.leaveHousehold(
+                    household.householdId,
+                    keyFor(opName)
+                )
+            ) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove(opName)
+                    handleLeaveHouseholdSuccess()
+                }
+                is HouseholdResult.Failure -> handleLeaveHouseholdFailure(opName, result.error)
+            }
+        }
+    }
+
+    private fun handleLeaveHouseholdSuccess() {
+        stopRealtimeSubscription()
+        mutableState.update {
+            it.copy(
+                household = null,
+                balance = null,
+                periodBalance = null,
+                expenses = emptyList(),
+                settlements = emptyList(),
+                notifications = emptyList(),
+                unreadNotificationsCount = 0,
+                expenseRevisionHistory = emptyMap(),
+                activeInvitationCode = null,
+                invitationTokenCandidate = null,
+                invitationExpiresAt = null,
+                leaveErrorFeedback = null,
+                actionError = null,
+                error = null,
+                route = DashboardRoute.HOME,
+                feedback = DashboardFeedback.HOUSEHOLD_LEFT
+            )
+        }
+    }
+
+    private fun handleLeaveHouseholdFailure(opName: String, error: HouseholdError) {
+        if (error in setOf(
+                HouseholdError.LeaveBlockedOwnerMustTransfer,
+                HouseholdError.LeaveBlockedOpenBalance,
+                HouseholdError.LeaveBlockedPendingSettlement,
+                HouseholdError.MembershipConflict,
+                HouseholdError.IdempotencyConflict
+            )
+        ) {
+            operationKeys.remove(opName)
+        }
+        when (error) {
+            HouseholdError.LeaveBlockedOwnerMustTransfer -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER
+            )
+            HouseholdError.LeaveBlockedOpenBalance -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE
+            )
+            HouseholdError.LeaveBlockedPendingSettlement -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT
+            )
+            else -> fail(error.toLoadError())
+        }
+    }
+
+    private fun failLeave(reason: DashboardFeedback) {
+        mutableState.update {
+            it.copy(
+                actionError = DashboardLoadError.GENERAL,
+                feedback = reason,
+                leaveErrorFeedback = reason
+            )
         }
     }
 
@@ -1264,6 +1348,11 @@ class DashboardViewModel @Inject constructor(
             return fail()
         }
         val dateIso = snapshot.expenseDateIso.ifBlank { AppTime.today().toString() }
+        val resolvedPayerId = snapshot.expensePayerMemberId.ifBlank { household.currentMemberId }
+        val resolvedCategoryId = snapshot.expenseCategoryId.ifBlank {
+            snapshot.categories.firstOrNull()?.id.orEmpty()
+        }
+        if (resolvedPayerId.isBlank() || resolvedCategoryId.isBlank()) return fail()
         val editingId = snapshot.editingExpenseId
         val editingVersion = snapshot.editingExpectedVersion
         mutate {
@@ -1276,8 +1365,8 @@ class DashboardViewModel @Inject constructor(
                         householdId = household.householdId,
                         expenseId = editingId,
                         expectedVersion = editingVersion,
-                        payerMemberId = snapshot.expensePayerMemberId,
-                        categoryId = snapshot.expenseCategoryId,
+                        payerMemberId = resolvedPayerId,
+                        categoryId = resolvedCategoryId,
                         amount = MinorAmount(amountMinor),
                         expenseDateIso = dateIso,
                         splitMode = splitMode,
@@ -1301,8 +1390,8 @@ class DashboardViewModel @Inject constructor(
                 expenseRepository.createExpense(
                     CreateExpenseRequest(
                         householdId = household.householdId,
-                        payerMemberId = snapshot.expensePayerMemberId,
-                        categoryId = snapshot.expenseCategoryId,
+                        payerMemberId = resolvedPayerId,
+                        categoryId = resolvedCategoryId,
                         amount = MinorAmount(amountMinor),
                         expenseDateIso = dateIso,
                         splitMode = splitMode,

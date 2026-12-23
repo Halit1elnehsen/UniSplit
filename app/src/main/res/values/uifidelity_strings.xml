@@ -70,6 +70,12 @@
     <string name="ui_house_admin_only_invite">Invite generation and sharing is restricted to the house admin.</string>
     <string name="ui_house_transfer_admin">Transfer Admin</string>
     <string name="ui_house_leave">Leave House</string>
+    <string name="ui_house_leave_confirm_title">Leave Household</string>
+    <string name="ui_house_leave_confirm_desc">Are you sure you want to leave this household? Past financial history will remain preserved.</string>
+    <string name="ui_house_leave_confirm_solo_owner_desc">You are the only active member. Leaving will archive this household while keeping financial history intact.</string>
+    <string name="ui_house_leave_blocked_owner">You must transfer admin rights to another member before leaving the household.</string>
+    <string name="ui_house_leave_blocked_balance">You cannot leave the household while you have an unsettled debt or receivable.</string>
+    <string name="ui_house_leave_blocked_pending">You cannot leave the household while you have a pending payment waiting for confirmation.</string>
     <string name="ui_house_transfer_confirm_title">Confirm Admin Transfer</string>
     <string name="ui_house_transfer_confirm_desc">Transferring admin rights to %1$s will change your role to regular member.</string>
 

@@ -35,4 +35,7 @@ class UnconfiguredHouseholdRepository : HouseholdRepository {
         memberId: String,
         key: String
     ): HouseholdResult<OwnershipTransfer> = unavailable
+
+    override suspend fun leaveHousehold(householdId: String, key: String): HouseholdResult<Unit> =
+        unavailable
 }

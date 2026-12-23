@@ -22,4 +22,7 @@ interface HouseholdRepository {
         memberId: String,
         key: String
     ): HouseholdResult<OwnershipTransfer>
+
+    suspend fun leaveHousehold(householdId: String, key: String): HouseholdResult<Unit> =
+        HouseholdResult.Failure(HouseholdError.NotConfigured)
 }

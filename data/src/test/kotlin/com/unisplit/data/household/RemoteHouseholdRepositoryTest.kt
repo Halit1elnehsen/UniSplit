@@ -124,4 +124,66 @@ class RemoteHouseholdRepositoryTest {
         }
         assertEquals(HouseholdResult.Failure(HouseholdError.NotFound), repo.getMyHousehold())
     }
+
+    @Test
+    fun leaveHouseholdMapsSuccessAndStructuredBlockReasons() = runTest {
+        val gateway = FakeGateway(
+            buildJsonObject {
+                put("ok", true)
+                put(
+                    "data",
+                    buildJsonObject {
+                        put("household_id", "house-1")
+                        put("member_id", "member-1")
+                        put("left", true)
+                        put("household_archived", false)
+                    }
+                )
+            }
+        )
+        val repo = RemoteHouseholdRepository(gateway)
+        assertEquals(HouseholdResult.Success(Unit), repo.leaveHousehold("house-1", "leave-k1"))
+        assertEquals("leave_household", gateway.method)
+        assertEquals("house-1", gateway.params["p_household_id"]?.jsonPrimitive?.content)
+        assertEquals("leave-k1", gateway.params["p_idempotency_key"]?.jsonPrimitive?.content)
+
+        gateway.response = buildJsonObject {
+            put("ok", false)
+            put("code", "MEMBERSHIP_CONFLICT")
+            put("reason", "OWNER_MUST_TRANSFER")
+        }
+        assertEquals(
+            HouseholdResult.Failure(HouseholdError.LeaveBlockedOwnerMustTransfer),
+            repo.leaveHousehold("house-1", "leave-k2")
+        )
+
+        gateway.response = buildJsonObject {
+            put("ok", false)
+            put("code", "MEMBERSHIP_CONFLICT")
+            put("reason", "OPEN_BALANCE")
+        }
+        assertEquals(
+            HouseholdResult.Failure(HouseholdError.LeaveBlockedOpenBalance),
+            repo.leaveHousehold("house-1", "leave-k3")
+        )
+
+        gateway.response = buildJsonObject {
+            put("ok", false)
+            put("code", "MEMBERSHIP_CONFLICT")
+            put("reason", "PENDING_SETTLEMENT")
+        }
+        assertEquals(
+            HouseholdResult.Failure(HouseholdError.LeaveBlockedPendingSettlement),
+            repo.leaveHousehold("house-1", "leave-k4")
+        )
+
+        gateway.response = buildJsonObject {
+            put("ok", false)
+            put("code", "MEMBERSHIP_CONFLICT")
+        }
+        assertEquals(
+            HouseholdResult.Failure(HouseholdError.MembershipConflict),
+            repo.leaveHousehold("house-1", "leave-k5")
+        )
+    }
 }

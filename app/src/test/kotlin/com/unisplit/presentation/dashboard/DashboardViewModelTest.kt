@@ -420,6 +420,108 @@ class DashboardViewModelTest {
             assertEquals("JJJJ9999", viewModel.state.value.activeInvitationCode)
         }
 
+    @Test
+    fun `leaveHousehold surfaces exact block reasons and issues fresh key after conflict`() =
+        runTest(dispatcher) {
+            val keys = mutableListOf<String>()
+            val responses = ArrayDeque(
+                listOf(
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedOwnerMustTransfer),
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedOpenBalance),
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedPendingSettlement),
+                    HouseholdResult.Success(Unit)
+                )
+            )
+            coEvery { householdRepository.leaveHousehold("house-1", any()) } coAnswers {
+                keys += secondArg<String>()
+                responses.removeFirst()
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(DashboardFeedback.HOUSEHOLD_LEFT, viewModel.state.value.feedback)
+            assertEquals(null, viewModel.state.value.household)
+            assertEquals(null, viewModel.state.value.leaveErrorFeedback)
+            assertEquals(4, keys.toSet().size)
+        }
+
+    @Test
+    fun `non-owner member creates expense cleanly with default payer and category fallback`() =
+        runTest(dispatcher) {
+            val memberHousehold = HouseholdSnapshot(
+                householdId = "house-1",
+                currentMemberId = "member-b",
+                name = "Test home",
+                members = listOf(
+                    HouseholdMember("member-a", "Owner A", "owner"),
+                    HouseholdMember("member-b", "Member B", "member")
+                )
+            )
+            coEvery { householdRepository.getMyHousehold() } returns
+                HouseholdResult.Success(memberHousehold)
+            val requestSlot = slot<com.unisplit.domain.expense.CreateExpenseRequest>()
+            coEvery { expenseRepository.createExpense(capture(requestSlot), any()) } returns
+                ExpenseResult.Success(
+                    com.unisplit.domain.expense.CreatedExpense(
+                        expenseId = "exp-1",
+                        revisionId = "rev-1",
+                        version = 1,
+                        periodId = "period-1",
+                        amount = MinorAmount(25_000L),
+                        splits = emptyList()
+                    )
+                )
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.onExpensePayerChanged("")
+            viewModel.onExpenseCategoryChanged("")
+            viewModel.onExpenseAmountChanged("250")
+            viewModel.onExpenseDescriptionChanged("Groceries")
+            viewModel.createExpense()
+            advanceUntilIdle()
+
+            assertEquals("member-b", requestSlot.captured.payerMemberId)
+            assertEquals("category-1", requestSlot.captured.categoryId)
+            assertEquals(DashboardFeedback.EXPENSE_CREATED, viewModel.state.value.feedback)
+        }
+
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
         householdRepository,
         balanceRepository,

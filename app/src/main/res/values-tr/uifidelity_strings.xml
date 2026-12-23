@@ -70,6 +70,12 @@
     <string name="ui_house_admin_only_invite">Davet kodu oluşturma ve paylaşma yalnızca ev yöneticisine açıktır.</string>
     <string name="ui_house_transfer_admin">Yetki Devret</string>
     <string name="ui_house_leave">Evden Ayrıl</string>
+    <string name="ui_house_leave_confirm_title">Evden Ayrılma Onayı</string>
+    <string name="ui_house_leave_confirm_desc">Bu evden ayrılmak istediğine emin misin? Geçmiş finansal kayıtlar korunmaya devam eder.</string>
+    <string name="ui_house_leave_confirm_solo_owner_desc">Evdeki tek aktif üyesin. Ayrıldığında ev arşivlenir, geçmiş finansal kayıtlar korunur.</string>
+    <string name="ui_house_leave_blocked_owner">Evden ayrılmadan önce yöneticilik yetkisini başka bir üyeye devretmelisin.</string>
+    <string name="ui_house_leave_blocked_balance">Ödenmemiş borcun veya alacağın varken evden ayrılamazsın.</string>
+    <string name="ui_house_leave_blocked_pending">Onay bekleyen bir ödeme talebin varken evden ayrılamazsın.</string>
     <string name="ui_house_transfer_confirm_title">Yönetici Devri Onayı</string>
     <string name="ui_house_transfer_confirm_desc">%1$s adlı üyeye yönetici yetkisini devrettiğinde standart üye rolüne geçeceksin.</string>
 

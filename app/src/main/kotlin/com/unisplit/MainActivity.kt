@@ -338,6 +338,7 @@ class MainActivity : ComponentActivity() {
                 onCancelPayment = dashboardViewModel::cancelPayment,
                 onCreateInvitation = dashboardViewModel::createInvitation,
                 onTransferOwnership = dashboardViewModel::transferOwnership,
+                onLeaveHousehold = dashboardViewModel::leaveHousehold,
                 onLoadExpenseRevisions = dashboardViewModel::loadExpenseRevisions,
                 onCopyInvitation = { code ->
                     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
