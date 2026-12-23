@@ -6,7 +6,22 @@ import com.unisplit.presentation.dashboard.ExpenseEntryMode
 import com.unisplit.presentation.dashboard.ReceiptDraft
 import java.io.File
 
+internal data class PersistedReceiptRetryTarget(
+    val householdId: String,
+    val expenseId: String,
+    val revisionId: String,
+    val isEdit: Boolean,
+    val uploadedStoragePath: String? = null
+)
+
+internal data class PendingPickSession(
+    val userId: String,
+    val formToken: String,
+    val cameraUri: String?
+)
+
 internal data class RestoredExpenseDraft(
+    val formToken: String,
     val editingExpenseId: String?,
     val editingExpectedVersion: Int?,
     val expenseAmount: String,
@@ -18,27 +33,69 @@ internal data class RestoredExpenseDraft(
     val expenseMode: ExpenseEntryMode,
     val customAmounts: Map<String, String>,
     val existingReceiptPath: String?,
-    val pendingReceipt: ReceiptDraft?
+    val pendingReceipt: ReceiptDraft?,
+    val pendingReceiptFilePath: String?,
+    val mutationOperationName: String?,
+    val mutationIdempotencyKey: String?,
+    val retryTarget: PersistedReceiptRetryTarget?
 )
 
 /**
- * Persists in-progress expense form fields, temporary camera capture URI, receipt draft file path,
- * and active Fidelity navigation back-stack inside [SavedStateHandle] so Activity recreation or
- * process death while using the Gallery / Camera picker never drops the form or navigates away.
+ * Persists in-progress expense form fields, form token, pending picker session (user + form +
+ * camera URI), receipt draft file path, expense idempotency key, receipt retry target, and
+ * active Fidelity navigation back-stack inside [SavedStateHandle].
  */
+@Suppress("TooManyFunctions")
 internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHandle) {
 
-    fun savePendingCameraUri(uriString: String?) {
-        savedStateHandle[KEY_PENDING_CAMERA_URI] = uriString
+    fun savePendingPickSession(userId: String, formToken: String, cameraUri: String?) {
+        savedStateHandle[KEY_PICK_USER_ID] = userId
+        savedStateHandle[KEY_PICK_FORM_TOKEN] = formToken
+        savedStateHandle[KEY_PENDING_CAMERA_URI] = cameraUri
     }
 
-    fun consumePendingCameraUri(): String? {
-        val uri = savedStateHandle.get<String>(KEY_PENDING_CAMERA_URI)
+    fun consumePendingPickSession(): PendingPickSession? {
+        val userId = savedStateHandle.get<String>(KEY_PICK_USER_ID)
+        val formToken = savedStateHandle.get<String>(KEY_PICK_FORM_TOKEN)
+        val cameraUri = savedStateHandle.get<String>(KEY_PENDING_CAMERA_URI)
+        savedStateHandle[KEY_PICK_USER_ID] = null
+        savedStateHandle[KEY_PICK_FORM_TOKEN] = null
         savedStateHandle[KEY_PENDING_CAMERA_URI] = null
-        return uri
+        if (userId.isNullOrBlank() || formToken.isNullOrBlank()) return null
+        return PendingPickSession(userId = userId, formToken = formToken, cameraUri = cameraUri)
     }
 
-    fun peekPendingCameraUri(): String? = savedStateHandle.get<String>(KEY_PENDING_CAMERA_URI)
+    fun clearPendingPickSession() {
+        savedStateHandle[KEY_PICK_USER_ID] = null
+        savedStateHandle[KEY_PICK_FORM_TOKEN] = null
+        savedStateHandle[KEY_PENDING_CAMERA_URI] = null
+    }
+
+    fun saveMutationKey(operationName: String, idempotencyKey: String) {
+        savedStateHandle[KEY_MUTATION_OP_NAME] = operationName
+        savedStateHandle[KEY_MUTATION_OP_KEY] = idempotencyKey
+    }
+
+    fun clearMutationKey() {
+        savedStateHandle[KEY_MUTATION_OP_NAME] = null
+        savedStateHandle[KEY_MUTATION_OP_KEY] = null
+    }
+
+    fun saveRetryTarget(target: PersistedReceiptRetryTarget?) {
+        if (target == null) {
+            savedStateHandle[KEY_RETRY_HOUSEHOLD_ID] = null
+            savedStateHandle[KEY_RETRY_EXPENSE_ID] = null
+            savedStateHandle[KEY_RETRY_REVISION_ID] = null
+            savedStateHandle[KEY_RETRY_IS_EDIT] = null
+            savedStateHandle[KEY_RETRY_UPLOADED_PATH] = null
+            return
+        }
+        savedStateHandle[KEY_RETRY_HOUSEHOLD_ID] = target.householdId
+        savedStateHandle[KEY_RETRY_EXPENSE_ID] = target.expenseId
+        savedStateHandle[KEY_RETRY_REVISION_ID] = target.revisionId
+        savedStateHandle[KEY_RETRY_IS_EDIT] = target.isEdit
+        savedStateHandle[KEY_RETRY_UPLOADED_PATH] = target.uploadedStoragePath
+    }
 
     fun saveBackStackNames(names: List<String>) {
         savedStateHandle[KEY_BACK_STACK] = ArrayList(names)
@@ -49,13 +106,18 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
             ?.takeIf { it.isNotEmpty() }
             ?: defaultNames
 
+    fun getPendingReceiptFilePath(): String? =
+        savedStateHandle.get<String>(KEY_PENDING_RECEIPT_FILE)
+
     fun saveDraft(
         userId: String,
+        formToken: String,
         state: DashboardUiState,
         pendingReceiptFilePath: String? = savedStateHandle.get<String>(KEY_PENDING_RECEIPT_FILE)
     ) {
         if (userId.isBlank()) return
         savedStateHandle[KEY_DRAFT_USER_ID] = userId
+        savedStateHandle[KEY_FORM_TOKEN] = formToken
         savedStateHandle[KEY_HAS_DRAFT] = true
         savedStateHandle[KEY_EDITING_EXPENSE_ID] = state.editingExpenseId
         savedStateHandle[KEY_EDITING_EXPECTED_VERSION] = state.editingExpectedVersion
@@ -78,7 +140,8 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
     fun restoreDraft(userId: String): RestoredExpenseDraft? {
         val hasDraft = savedStateHandle.get<Boolean>(KEY_HAS_DRAFT) == true
         val savedUserId = savedStateHandle.get<String>(KEY_DRAFT_USER_ID)
-        if (!hasDraft || savedUserId != userId) return null
+        val formToken = savedStateHandle.get<String>(KEY_FORM_TOKEN)
+        if (!hasDraft || savedUserId != userId || formToken.isNullOrBlank()) return null
 
         val keys = savedStateHandle.get<ArrayList<String>>(KEY_CUSTOM_KEYS).orEmpty()
         val values = savedStateHandle.get<ArrayList<String>>(KEY_CUSTOM_VALUES).orEmpty()
@@ -105,7 +168,10 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
             }.getOrNull()
         }
 
+        val retryTarget = restoreRetryTarget()
+
         return RestoredExpenseDraft(
+            formToken = formToken,
             editingExpenseId = savedStateHandle.get<String>(KEY_EDITING_EXPENSE_ID),
             editingExpectedVersion = savedStateHandle.get<Int>(KEY_EDITING_EXPECTED_VERSION),
             expenseAmount = savedStateHandle.get<String>(KEY_AMOUNT).orEmpty(),
@@ -118,13 +184,38 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
             expenseMode = mode,
             customAmounts = customMap,
             existingReceiptPath = savedStateHandle.get<String>(KEY_EXISTING_RECEIPT_PATH),
-            pendingReceipt = restoredReceipt
+            pendingReceipt = restoredReceipt,
+            pendingReceiptFilePath = receiptFilePath,
+            mutationOperationName = savedStateHandle.get<String>(KEY_MUTATION_OP_NAME),
+            mutationIdempotencyKey = savedStateHandle.get<String>(KEY_MUTATION_OP_KEY),
+            retryTarget = retryTarget
         )
     }
 
-    fun clearDraft() {
+    private fun restoreRetryTarget(): PersistedReceiptRetryTarget? {
+        val retryHousehold = savedStateHandle.get<String>(KEY_RETRY_HOUSEHOLD_ID)
+        val retryExpense = savedStateHandle.get<String>(KEY_RETRY_EXPENSE_ID)
+        val retryRevision = savedStateHandle.get<String>(KEY_RETRY_REVISION_ID)
+        if (retryHousehold.isNullOrBlank() ||
+            retryExpense.isNullOrBlank() ||
+            retryRevision.isNullOrBlank()
+        ) {
+            return null
+        }
+        return PersistedReceiptRetryTarget(
+            householdId = retryHousehold,
+            expenseId = retryExpense,
+            revisionId = retryRevision,
+            isEdit = savedStateHandle.get<Boolean>(KEY_RETRY_IS_EDIT) == true,
+            uploadedStoragePath = savedStateHandle.get<String>(KEY_RETRY_UPLOADED_PATH)
+        )
+    }
+
+    fun clearDraft(): String? {
+        val oldFile = savedStateHandle.get<String>(KEY_PENDING_RECEIPT_FILE)
         savedStateHandle[KEY_HAS_DRAFT] = false
         savedStateHandle[KEY_DRAFT_USER_ID] = null
+        savedStateHandle[KEY_FORM_TOKEN] = null
         savedStateHandle[KEY_EDITING_EXPENSE_ID] = null
         savedStateHandle[KEY_EDITING_EXPECTED_VERSION] = null
         savedStateHandle[KEY_AMOUNT] = null
@@ -139,19 +230,26 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
         savedStateHandle[KEY_EXISTING_RECEIPT_PATH] = null
         savedStateHandle[KEY_PENDING_RECEIPT_FILE] = null
         savedStateHandle[KEY_PENDING_RECEIPT_CONTENT_TYPE] = null
-        savedStateHandle[KEY_PENDING_CAMERA_URI] = null
+        clearPendingPickSession()
+        clearMutationKey()
+        saveRetryTarget(null)
+        return oldFile
     }
 
-    fun clearAll() {
-        clearDraft()
+    fun clearAll(): String? {
+        val oldFile = clearDraft()
         savedStateHandle[KEY_BACK_STACK] = null
+        return oldFile
     }
 
     companion object {
         private const val KEY_BACK_STACK = "t15_fidelity_back_stack"
         private const val KEY_PENDING_CAMERA_URI = "t15_pending_camera_uri"
+        private const val KEY_PICK_USER_ID = "t15_pick_user_id"
+        private const val KEY_PICK_FORM_TOKEN = "t15_pick_form_token"
         private const val KEY_HAS_DRAFT = "t15_expense_has_draft"
         private const val KEY_DRAFT_USER_ID = "t15_expense_draft_user_id"
+        private const val KEY_FORM_TOKEN = "t15_expense_form_token"
         private const val KEY_EDITING_EXPENSE_ID = "t15_expense_editing_id"
         private const val KEY_EDITING_EXPECTED_VERSION = "t15_expense_editing_version"
         private const val KEY_AMOUNT = "t15_expense_amount"
@@ -166,5 +264,12 @@ internal class ExpenseFormDraftStore(private val savedStateHandle: SavedStateHan
         private const val KEY_EXISTING_RECEIPT_PATH = "t15_expense_existing_receipt"
         private const val KEY_PENDING_RECEIPT_FILE = "t15_expense_pending_receipt_file"
         private const val KEY_PENDING_RECEIPT_CONTENT_TYPE = "t15_expense_pending_receipt_mime"
+        private const val KEY_MUTATION_OP_NAME = "t15_expense_mutation_op_name"
+        private const val KEY_MUTATION_OP_KEY = "t15_expense_mutation_op_key"
+        private const val KEY_RETRY_HOUSEHOLD_ID = "t15_retry_household_id"
+        private const val KEY_RETRY_EXPENSE_ID = "t15_retry_expense_id"
+        private const val KEY_RETRY_REVISION_ID = "t15_retry_revision_id"
+        private const val KEY_RETRY_IS_EDIT = "t15_retry_is_edit"
+        private const val KEY_RETRY_UPLOADED_PATH = "t15_retry_uploaded_path"
     }
 }

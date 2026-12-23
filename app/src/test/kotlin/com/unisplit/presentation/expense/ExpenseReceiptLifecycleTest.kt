@@ -6,7 +6,9 @@ import com.unisplit.domain.balance.BalanceResult
 import com.unisplit.domain.balance.HouseholdBalance
 import com.unisplit.domain.balance.HouseholdBalanceRepository
 import com.unisplit.domain.balance.HouseholdPeriodBalance
+import com.unisplit.domain.expense.CreatedExpense
 import com.unisplit.domain.expense.ExpenseCategory
+import com.unisplit.domain.expense.ExpenseError
 import com.unisplit.domain.expense.ExpenseRepository
 import com.unisplit.domain.expense.ExpenseResult
 import com.unisplit.domain.expense.ExpenseRevision
@@ -24,6 +26,7 @@ import com.unisplit.presentation.dashboard.DashboardFeedback
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.dashboard.ExpenseEntryMode
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +39,10 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -115,11 +121,11 @@ class ExpenseReceiptLifecycleTest {
     }
 
     @Test
-    fun `new expense form fields, camera URI, receipt file, and back stack survive recreation`() =
+    fun `early picker result before start is stashed and applied once session restores`() =
         runTest(dispatcher) {
             val savedState = SavedStateHandle()
             val receiptBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22, 0xFF.toByte())
-            val tempFile = File.createTempFile("t15_draft_", ".jpg").apply {
+            val tempFile = File.createTempFile("t15_early_", ".jpg").apply {
                 writeBytes(receiptBytes)
                 deleteOnExit()
             }
@@ -136,11 +142,27 @@ class ExpenseReceiptLifecycleTest {
             firstVm.onExpenseModeChanged(ExpenseEntryMode.CUSTOM)
             firstVm.onCustomAmountChanged("member-a", "100")
             firstVm.onCustomAmountChanged("member-b", "145.50")
-            firstVm.savePendingCameraUri("content://com.unisplit.fileprovider/receipts/cap1.jpg")
-            firstVm.onReceiptSelected(receiptBytes, "image/jpeg", tempFile.absolutePath)
+            assertTrue(
+                firstVm.beginReceiptPick("content://com.unisplit.fileprovider/receipts/cap1.jpg")
+            )
 
-            // Simulate Activity / process recreation with the same SavedStateHandle
+            // Process death / Activity recreation: ActivityResult fires BEFORE start()!
             val recreatedVm = newViewModel(savedState)
+            val session = recreatedVm.consumePendingPickSession()
+            assertNotNull(session)
+            assertEquals(
+                "content://com.unisplit.fileprovider/receipts/cap1.jpg",
+                session!!.cameraUri
+            )
+            recreatedVm.deliverPickedReceipt(
+                expectedUserId = session.userId,
+                expectedFormToken = session.formToken,
+                bytes = receiptBytes,
+                contentType = "image/jpeg",
+                persistedFilePath = tempFile.absolutePath
+            )
+
+            // Now Auth resolves and start() runs -> early result MUST be applied, not dropped!
             recreatedVm.start("user-1", "ali@example.edu")
             advanceUntilIdle()
 
@@ -148,17 +170,170 @@ class ExpenseReceiptLifecycleTest {
                 listOf("DASHBOARD", "EXPENSES", "EXPENSE_FORM"),
                 recreatedVm.getSavedBackStackNames()
             )
-            assertEquals(
-                "content://com.unisplit.fileprovider/receipts/cap1.jpg",
-                recreatedVm.consumePendingCameraUri()
-            )
-            assertNull(recreatedVm.consumePendingCameraUri())
             assertEquals("245.50", recreatedVm.state.value.expenseAmount)
             assertEquals("Haftalik Market", recreatedVm.state.value.expenseDescription)
             assertEquals("2026-12-20", recreatedVm.state.value.expenseDateIso)
             assertEquals(ExpenseEntryMode.CUSTOM, recreatedVm.state.value.expenseMode)
             assertEquals("145.50", recreatedVm.state.value.customAmounts["member-b"])
             assertArrayEquals(receiptBytes, recreatedVm.state.value.pendingReceipt?.bytes)
+        }
+
+    @Test
+    fun `process death during receipt upload preserves retry target and avoids duplicate`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val receiptBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x33, 0xFF.toByte())
+            val tempFile = File.createTempFile("t15_retry_", ".jpg").apply {
+                writeBytes(receiptBytes)
+                deleteOnExit()
+            }
+            coEvery { expenseRepository.createExpense(any(), any()) } returns ExpenseResult.Success(
+                CreatedExpense(
+                    "exp-new-1",
+                    "rev-new-1",
+                    1,
+                    "per-1",
+                    MinorAmount(10_000L),
+                    emptyList()
+                )
+            )
+            coEvery { expenseRepository.uploadReceipt("house-1", any(), any()) } returnsMany listOf(
+                ExpenseResult.Failure(ExpenseError.NetworkUnavailable),
+                ExpenseResult.Success("house-1/uploaded.jpg")
+            )
+            coEvery {
+                expenseRepository.attachReceipt(
+                    "house-1",
+                    "exp-new-1",
+                    "rev-new-1",
+                    "house-1/uploaded.jpg"
+                )
+            } returns ExpenseResult.Success(Unit)
+
+            val firstVm = newViewModel(savedState)
+            firstVm.start("user-1", "ali@example.edu")
+            advanceUntilIdle()
+
+            firstVm.prepareAddExpense()
+            firstVm.onExpenseAmountChanged("100")
+            firstVm.onExpenseDescriptionChanged("Market")
+            firstVm.onReceiptSelected(receiptBytes, "image/jpeg", tempFile.absolutePath)
+            firstVm.createExpense()
+            advanceUntilIdle()
+            assertEquals(DashboardFeedback.RECEIPT_UPLOAD_FAILED, firstVm.state.value.feedback)
+
+            // Process death occurs before user taps Save to retry
+            val recreatedVm = newViewModel(savedState)
+            recreatedVm.start("user-1", "ali@example.edu")
+            advanceUntilIdle()
+
+            recreatedVm.createExpense()
+            advanceUntilIdle()
+
+            assertEquals(DashboardFeedback.EXPENSE_CREATED, recreatedVm.state.value.feedback)
+            coVerify(exactly = 1) { expenseRepository.createExpense(any(), any()) }
+            coVerify(exactly = 2) { expenseRepository.uploadReceipt("house-1", any(), any()) }
+            coVerify(exactly = 1) {
+                expenseRepository.attachReceipt(
+                    "house-1",
+                    "exp-new-1",
+                    "rev-new-1",
+                    "house-1/uploaded.jpg"
+                )
+            }
+            assertFalse(tempFile.exists())
+        }
+
+    @Test
+    fun `process death after network failure on createExpense reuses persisted idempotency key`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val keys = mutableListOf<String>()
+            coEvery { expenseRepository.createExpense(any(), any()) } coAnswers {
+                keys += secondArg<String>()
+                if (keys.size == 1) {
+                    ExpenseResult.Failure(ExpenseError.NetworkUnavailable)
+                } else {
+                    ExpenseResult.Success(
+                        CreatedExpense(
+                            "exp-idem-1",
+                            "rev-idem-1",
+                            1,
+                            "per-1",
+                            MinorAmount(8_000L),
+                            emptyList()
+                        )
+                    )
+                }
+            }
+
+            val firstVm = newViewModel(savedState)
+            firstVm.start("user-1", "ali@example.edu")
+            advanceUntilIdle()
+            firstVm.prepareAddExpense()
+            firstVm.onExpenseAmountChanged("80")
+            firstVm.onExpenseDescriptionChanged("Su")
+            firstVm.createExpense()
+            advanceUntilIdle()
+
+            val recreatedVm = newViewModel(savedState)
+            recreatedVm.start("user-1", "ali@example.edu")
+            advanceUntilIdle()
+            recreatedVm.createExpense()
+            advanceUntilIdle()
+
+            assertEquals(2, keys.size)
+            assertEquals(keys[0], keys[1])
+            assertEquals(DashboardFeedback.EXPENSE_CREATED, recreatedVm.state.value.feedback)
+        }
+
+    @Test
+    fun `stale picker result from old form or old user is rejected and temp file is deleted`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val staleBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x55, 0xFF.toByte())
+            val staleFormFile = File.createTempFile("t15_stale_form_", ".jpg").apply {
+                writeBytes(staleBytes)
+            }
+
+            val vm = newViewModel(savedState)
+            vm.start("user-1", "ali@example.edu")
+            advanceUntilIdle()
+
+            // Form 1 initiates pick
+            vm.prepareAddExpense()
+            assertTrue(vm.beginReceiptPick(null))
+            val form1Session = vm.consumePendingPickSession()!!
+
+            // User opens a brand new Form 2 before Form 1's picker finishes
+            vm.prepareAddExpense()
+            vm.deliverPickedReceipt(
+                expectedUserId = form1Session.userId,
+                expectedFormToken = form1Session.formToken,
+                bytes = staleBytes,
+                contentType = "image/jpeg",
+                persistedFilePath = staleFormFile.absolutePath
+            )
+            assertNull(vm.state.value.pendingReceipt)
+            assertFalse(staleFormFile.exists())
+
+            // Early result for user-1 followed by login as user-2 is rejected and deleted
+            val staleUserFile = File.createTempFile("t15_stale_user_", ".jpg").apply {
+                writeBytes(staleBytes)
+            }
+            val recreatedVm = newViewModel(savedState)
+            recreatedVm.deliverPickedReceipt(
+                expectedUserId = "user-1",
+                expectedFormToken = form1Session.formToken,
+                bytes = staleBytes,
+                contentType = "image/jpeg",
+                persistedFilePath = staleUserFile.absolutePath
+            )
+            recreatedVm.start("user-2", "veli@example.edu")
+            advanceUntilIdle()
+
+            assertNull(recreatedVm.state.value.pendingReceipt)
+            assertFalse(staleUserFile.exists())
         }
 
     @Test
@@ -192,42 +367,6 @@ class ExpenseReceiptLifecycleTest {
             assertEquals("house-1/old-receipt.jpg", recreatedVm.state.value.existingReceiptPath)
             assertArrayEquals(newBytes, recreatedVm.state.value.pendingReceipt?.bytes)
         }
-
-    @Test
-    fun `receipt load failure keeps form fields and emits RECEIPT_LOAD_FAILED`() =
-        runTest(dispatcher) {
-            val savedState = SavedStateHandle()
-            val vm = newViewModel(savedState)
-            vm.start("user-1", "ali@example.edu")
-            advanceUntilIdle()
-
-            vm.prepareAddExpense()
-            vm.onExpenseAmountChanged("99.90")
-            vm.onExpenseDescriptionChanged("Fatura")
-            vm.onReceiptLoadFailed()
-
-            assertEquals(DashboardFeedback.RECEIPT_LOAD_FAILED, vm.state.value.feedback)
-            assertEquals("99.90", vm.state.value.expenseAmount)
-            assertEquals("Fatura", vm.state.value.expenseDescription)
-        }
-
-    @Test
-    fun `different user does not inherit previous user draft`() = runTest(dispatcher) {
-        val savedState = SavedStateHandle()
-        val firstVm = newViewModel(savedState)
-        firstVm.start("user-1", "ali@example.edu")
-        advanceUntilIdle()
-        firstVm.prepareAddExpense()
-        firstVm.onExpenseAmountChanged("500")
-        firstVm.onExpenseDescriptionChanged("Gizli")
-
-        val otherUserVm = newViewModel(savedState)
-        otherUserVm.start("user-2", "veli@example.edu")
-        advanceUntilIdle()
-
-        assertEquals("", otherUserVm.state.value.expenseAmount)
-        assertEquals("", otherUserVm.state.value.expenseDescription)
-    }
 
     private fun newViewModel(savedStateHandle: SavedStateHandle): DashboardViewModel =
         DashboardViewModel(

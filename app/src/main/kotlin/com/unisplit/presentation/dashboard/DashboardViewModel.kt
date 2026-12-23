@@ -40,6 +40,9 @@ import com.unisplit.domain.settlement.SettlementRecord
 import com.unisplit.domain.settlement.SettlementRepository
 import com.unisplit.domain.settlement.SettlementResult
 import com.unisplit.presentation.expense.ExpenseFormDraftStore
+import com.unisplit.presentation.expense.PendingPickSession
+import com.unisplit.presentation.expense.PersistedReceiptRetryTarget
+import com.unisplit.presentation.expense.ReceiptImageProcessor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -92,6 +95,23 @@ private data class PendingReceiptAttachTarget(
     val revisionId: String,
     val isEdit: Boolean,
     val uploadedStoragePath: String? = null
+) {
+    fun toPersisted() = PersistedReceiptRetryTarget(
+        householdId = householdId,
+        expenseId = expenseId,
+        revisionId = revisionId,
+        isEdit = isEdit,
+        uploadedStoragePath = uploadedStoragePath
+    )
+}
+
+private data class EarlyReceiptDelivery(
+    val expectedUserId: String,
+    val expectedFormToken: String,
+    val bytes: ByteArray?,
+    val contentType: String,
+    val persistedFilePath: String?,
+    val isFailure: Boolean
 )
 
 class ReceiptDraft(val id: Long, val bytes: ByteArray, val contentType: String = "image/jpeg") {
@@ -177,6 +197,8 @@ class DashboardViewModel @Inject constructor(
     private var pendingPullRefresh = false
     private var activePushToken: String? = null
     private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
+    private var activeFormToken: String = UUID.randomUUID().toString()
+    private var pendingEarlyDelivery: EarlyReceiptDelivery? = null
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
@@ -191,6 +213,21 @@ class DashboardViewModel @Inject constructor(
         pendingReceiptRetryTarget = null
         val restored = draftStore.restoreDraft(userId)
         val initialState = if (restored != null) {
+            activeFormToken = restored.formToken
+            if (!restored.mutationOperationName.isNullOrBlank() &&
+                !restored.mutationIdempotencyKey.isNullOrBlank()
+            ) {
+                operationKeys[restored.mutationOperationName] = restored.mutationIdempotencyKey
+            }
+            pendingReceiptRetryTarget = restored.retryTarget?.let { rt ->
+                PendingReceiptAttachTarget(
+                    householdId = rt.householdId,
+                    expenseId = rt.expenseId,
+                    revisionId = rt.revisionId,
+                    isEdit = rt.isEdit,
+                    uploadedStoragePath = rt.uploadedStoragePath
+                )
+            }
             DashboardUiState(
                 userId = userId,
                 userEmail = email,
@@ -208,10 +245,12 @@ class DashboardViewModel @Inject constructor(
                 pendingReceipt = restored.pendingReceipt
             )
         } else {
-            draftStore.clearDraft()
+            activeFormToken = UUID.randomUUID().toString()
+            ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
             DashboardUiState(userId = userId, userEmail = email)
         }
         mutableState.value = initialState.copy(isLoading = true)
+        flushPendingEarlyDelivery(userId)
         launchSync(showInitialLoading = true, showPullRefresh = false)
     }
 
@@ -225,15 +264,94 @@ class DashboardViewModel @Inject constructor(
         activePushToken = null
         operationKeys.clear()
         pendingReceiptRetryTarget = null
-        draftStore.clearAll()
+        activeFormToken = UUID.randomUUID().toString()
+        pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
+        pendingEarlyDelivery = null
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearAll())
         mutableState.value = DashboardUiState()
     }
 
-    fun savePendingCameraUri(uriString: String?) {
-        draftStore.savePendingCameraUri(uriString)
+    fun beginReceiptPick(cameraUri: String? = null): Boolean {
+        val uid = boundUserId ?: return false
+        draftStore.savePendingPickSession(uid, activeFormToken, cameraUri)
+        return true
     }
 
-    fun consumePendingCameraUri(): String? = draftStore.consumePendingCameraUri()
+    internal fun consumePendingPickSession(): PendingPickSession? =
+        draftStore.consumePendingPickSession()
+
+    fun clearPendingPickSession() {
+        draftStore.clearPendingPickSession()
+    }
+
+    fun deliverPickedReceipt(
+        expectedUserId: String,
+        expectedFormToken: String,
+        bytes: ByteArray,
+        contentType: String = "image/jpeg",
+        persistedFilePath: String? = null
+    ) {
+        val currentUser = boundUserId
+        when {
+            bytes.isEmpty() -> {
+                ReceiptImageProcessor.deleteFileQuietly(persistedFilePath)
+                deliverPickedReceiptFailure(expectedUserId, expectedFormToken)
+            }
+            currentUser == null -> {
+                pendingEarlyDelivery?.let {
+                    ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath)
+                }
+                pendingEarlyDelivery = EarlyReceiptDelivery(
+                    expectedUserId = expectedUserId,
+                    expectedFormToken = expectedFormToken,
+                    bytes = bytes,
+                    contentType = contentType,
+                    persistedFilePath = persistedFilePath,
+                    isFailure = false
+                )
+            }
+            currentUser != expectedUserId || activeFormToken != expectedFormToken -> {
+                ReceiptImageProcessor.deleteFileQuietly(persistedFilePath)
+            }
+            else -> onReceiptSelected(bytes, contentType, persistedFilePath)
+        }
+    }
+
+    fun deliverPickedReceiptFailure(expectedUserId: String, expectedFormToken: String) {
+        val currentUser = boundUserId
+        if (currentUser == null) {
+            pendingEarlyDelivery?.let {
+                ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath)
+            }
+            pendingEarlyDelivery = EarlyReceiptDelivery(
+                expectedUserId = expectedUserId,
+                expectedFormToken = expectedFormToken,
+                bytes = null,
+                contentType = "image/jpeg",
+                persistedFilePath = null,
+                isFailure = true
+            )
+            return
+        }
+        if (currentUser != expectedUserId || activeFormToken != expectedFormToken) return
+        onReceiptLoadFailed()
+    }
+
+    private fun flushPendingEarlyDelivery(activeUserId: String) {
+        val delivery = pendingEarlyDelivery ?: return
+        pendingEarlyDelivery = null
+        if (delivery.expectedUserId != activeUserId ||
+            delivery.expectedFormToken != activeFormToken
+        ) {
+            ReceiptImageProcessor.deleteFileQuietly(delivery.persistedFilePath)
+            return
+        }
+        if (delivery.isFailure || delivery.bytes == null) {
+            onReceiptLoadFailed()
+        } else {
+            onReceiptSelected(delivery.bytes, delivery.contentType, delivery.persistedFilePath)
+        }
+    }
 
     fun getSavedBackStackNames(): List<String> = draftStore.getBackStackNames(listOf("DASHBOARD"))
 
@@ -924,7 +1042,12 @@ class DashboardViewModel @Inject constructor(
         persistedFilePath: String? = null
     ) {
         if (bytes.isEmpty()) return
+        val previousPath = draftStore.getPendingReceiptFilePath()
+        if (previousPath != null && previousPath != persistedFilePath) {
+            ReceiptImageProcessor.deleteFileQuietly(previousPath)
+        }
         pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
+        draftStore.saveRetryTarget(pendingReceiptRetryTarget?.toPersisted())
         mutableState.update {
             it.copy(
                 pendingReceipt = ReceiptDraft(
@@ -940,7 +1063,9 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onReceiptCleared() {
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.getPendingReceiptFilePath())
         pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
+        draftStore.saveRetryTarget(pendingReceiptRetryTarget?.toPersisted())
         mutableState.update { it.copy(pendingReceipt = null, existingReceiptPath = null) }
         persistCurrentExpenseDraft(pendingReceiptFilePath = null)
     }
@@ -948,7 +1073,8 @@ class DashboardViewModel @Inject constructor(
     fun prepareAddExpense() {
         clearExpenseMutationKeys()
         pendingReceiptRetryTarget = null
-        draftStore.clearDraft()
+        activeFormToken = UUID.randomUUID().toString()
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
         val snapshot = mutableState.value
         val household = snapshot.household
         val defaultCategory = snapshot.categories.firstOrNull()?.id.orEmpty()
@@ -980,7 +1106,8 @@ class DashboardViewModel @Inject constructor(
         val rev = expense.currentRevision
         clearExpenseMutationKeys()
         pendingReceiptRetryTarget = null
-        draftStore.clearDraft()
+        activeFormToken = UUID.randomUUID().toString()
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
         val participantIds = rev.splits.map { it.memberId }.toSet()
         val equalCheck = ExpenseSplitCalculator.calculateEqualSplits(
             total = rev.amount,
@@ -1017,9 +1144,9 @@ class DashboardViewModel @Inject constructor(
         val uid = boundUserId ?: current.userId
         if (uid.isBlank()) return
         if (pendingReceiptFilePath == UNCHANGED_PATH) {
-            draftStore.saveDraft(uid, current)
+            draftStore.saveDraft(uid, activeFormToken, current)
         } else {
-            draftStore.saveDraft(uid, current, pendingReceiptFilePath)
+            draftStore.saveDraft(uid, activeFormToken, current, pendingReceiptFilePath)
         }
     }
 
@@ -1056,7 +1183,8 @@ class DashboardViewModel @Inject constructor(
             ) {
                 is ExpenseResult.Success -> {
                     operationKeys.remove(opKey)
-                    draftStore.clearDraft()
+                    activeFormToken = UUID.randomUUID().toString()
+                    ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
                     mutableState.update {
                         it.copy(
                             editingExpenseId = null,
@@ -1078,6 +1206,7 @@ class DashboardViewModel @Inject constructor(
     private fun clearExpenseMutationKeys() {
         operationKeys.remove("create-expense")
         mutableState.value.editingExpenseId?.let { operationKeys.remove("update-expense-$it") }
+        draftStore.clearMutationKey()
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
@@ -1139,6 +1268,9 @@ class DashboardViewModel @Inject constructor(
         val editingVersion = snapshot.editingExpectedVersion
         mutate {
             val result = if (editingId != null && editingVersion != null) {
+                val opName = "update-expense-$editingId"
+                val idempotencyKey = keyFor(opName)
+                draftStore.saveMutationKey(opName, idempotencyKey)
                 expenseRepository.updateExpense(
                     UpdateExpenseRequest(
                         householdId = household.householdId,
@@ -1160,9 +1292,12 @@ class DashboardViewModel @Inject constructor(
                         description = snapshot.expenseDescription.trim(),
                         reason = ""
                     ),
-                    keyFor("update-expense-$editingId")
+                    idempotencyKey
                 )
             } else {
+                val opName = "create-expense"
+                val idempotencyKey = keyFor(opName)
+                draftStore.saveMutationKey(opName, idempotencyKey)
                 expenseRepository.createExpense(
                     CreateExpenseRequest(
                         householdId = household.householdId,
@@ -1181,7 +1316,7 @@ class DashboardViewModel @Inject constructor(
                         customSplits = customSplits,
                         description = snapshot.expenseDescription.trim()
                     ),
-                    keyFor("create-expense")
+                    idempotencyKey
                 )
             }
             when (result) {
@@ -1194,6 +1329,10 @@ class DashboardViewModel @Inject constructor(
                         revisionId = saved.revisionId,
                         isEdit = editingId != null
                     )
+                    // Persist retry target BEFORE uploading receipt so process death mid-upload
+                    // cannot create a duplicate expense on retry.
+                    pendingReceiptRetryTarget = target
+                    draftStore.saveRetryTarget(target.toPersisted())
                     attemptReceiptAttachAndFinish(
                         target = target,
                         pending = snapshot.pendingReceipt,
@@ -1236,6 +1375,8 @@ class DashboardViewModel @Inject constructor(
             else -> existingPath.orEmpty()
         }
         val withUploaded = target.copy(uploadedStoragePath = resolvedPath)
+        pendingReceiptRetryTarget = withUploaded
+        draftStore.saveRetryTarget(withUploaded.toPersisted())
         when (
             val attached = expenseRepository.attachReceipt(
                 householdId = target.householdId,
@@ -1254,6 +1395,7 @@ class DashboardViewModel @Inject constructor(
 
     private fun failReceiptAttach(target: PendingReceiptAttachTarget, error: DashboardLoadError) {
         pendingReceiptRetryTarget = target
+        draftStore.saveRetryTarget(target.toPersisted())
         mutableState.update {
             it.copy(
                 actionError = error,
@@ -1265,7 +1407,8 @@ class DashboardViewModel @Inject constructor(
 
     private fun finishExpenseSave(expenseId: String, isEdit: Boolean) {
         pendingReceiptRetryTarget = null
-        draftStore.clearDraft()
+        activeFormToken = UUID.randomUUID().toString()
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
         mutableState.update {
             it.copy(
                 expenseAmount = "",

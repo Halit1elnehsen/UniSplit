@@ -46,6 +46,7 @@ import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
 import com.unisplit.presentation.dashboard.DashboardViewModel
+import com.unisplit.presentation.expense.PendingPickSession
 import com.unisplit.presentation.expense.ReceiptImageProcessor
 import com.unisplit.presentation.notifications.NotificationAuthAction
 import com.unisplit.presentation.notifications.NotificationDeepLink
@@ -88,43 +89,61 @@ class MainActivity : ComponentActivity() {
     private val receiptGalleryLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        val session = dashboardViewModel.consumePendingPickSession()
+            ?: return@registerForActivityResult
         if (uri != null) {
-            processPickedReceiptUri(uri)
+            processPickedReceiptUri(uri, session, deleteSourceCaptureUri = false)
         }
     }
 
     private val receiptCameraLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
-        val uriString = dashboardViewModel.consumePendingCameraUri()
-        if (!success) return@registerForActivityResult
-        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        if (uri == null) {
-            dashboardViewModel.onReceiptLoadFailed()
+        val session = dashboardViewModel.consumePendingPickSession()
+            ?: return@registerForActivityResult
+        val captureUri = session.cameraUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        if (!success) {
+            ReceiptImageProcessor.deleteCaptureUriQuietly(applicationContext, captureUri)
             return@registerForActivityResult
         }
-        processPickedReceiptUri(uri)
+        if (captureUri == null) {
+            dashboardViewModel.deliverPickedReceiptFailure(session.userId, session.formToken)
+            return@registerForActivityResult
+        }
+        processPickedReceiptUri(captureUri, session, deleteSourceCaptureUri = true)
     }
 
-    private fun processPickedReceiptUri(uri: Uri) {
+    private fun processPickedReceiptUri(
+        uri: Uri,
+        session: PendingPickSession,
+        deleteSourceCaptureUri: Boolean
+    ) {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                val bytes = ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
-                    ?: return@withContext null
-                val persistedPath = ReceiptImageProcessor.persistDraftReceipt(
-                    applicationContext,
-                    bytes
-                )
-                bytes to persistedPath
+                try {
+                    val bytes = ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
+                        ?: return@withContext null
+                    val persistedPath = ReceiptImageProcessor.persistDraftReceipt(
+                        applicationContext,
+                        bytes
+                    )
+                    bytes to persistedPath
+                } finally {
+                    if (deleteSourceCaptureUri) {
+                        ReceiptImageProcessor.deleteCaptureUriQuietly(applicationContext, uri)
+                    }
+                }
             }
             if (result != null) {
-                dashboardViewModel.onReceiptSelected(
+                dashboardViewModel.deliverPickedReceipt(
+                    expectedUserId = session.userId,
+                    expectedFormToken = session.formToken,
                     bytes = result.first,
                     contentType = "image/jpeg",
                     persistedFilePath = result.second
                 )
             } else {
-                dashboardViewModel.onReceiptLoadFailed()
+                dashboardViewModel.deliverPickedReceiptFailure(session.userId, session.formToken)
             }
         }
     }
@@ -220,6 +239,7 @@ class MainActivity : ComponentActivity() {
                         pushNotificationManager.clearDisplayedNotifications()
                         pendingNotificationTarget = null
                         dashboardViewModel.clear()
+                        ReceiptImageProcessor.clearAllTemporaryReceipts(applicationContext)
                     }
                 }
             }
@@ -346,25 +366,43 @@ class MainActivity : ComponentActivity() {
                 onPrepareEditExpense = dashboardViewModel::prepareEditExpense,
                 onCancelEditingExpense = dashboardViewModel::cancelEditingExpense,
                 onPickReceiptFromGallery = {
-                    runCatching {
-                        receiptGalleryLauncher.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                    if (dashboardViewModel.beginReceiptPick(cameraUri = null)) {
+                        runCatching {
+                            receiptGalleryLauncher.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
                             )
-                        )
-                    }.onFailure {
-                        dashboardViewModel.onReceiptLoadFailed()
+                        }.onFailure {
+                            dashboardViewModel.clearPendingPickSession()
+                            dashboardViewModel.onReceiptLoadFailed()
+                        }
                     }
                 },
                 onCaptureReceiptFromCamera = {
+                    var createdUri: Uri? = null
                     runCatching {
                         val captureUri = ReceiptImageProcessor.createCameraCaptureUri(
                             this@MainActivity
                         )
-                        dashboardViewModel.savePendingCameraUri(captureUri.toString())
-                        receiptCameraLauncher.launch(captureUri)
+                        createdUri = captureUri
+                        if (dashboardViewModel.beginReceiptPick(
+                                cameraUri = captureUri.toString()
+                            )
+                        ) {
+                            receiptCameraLauncher.launch(captureUri)
+                        } else {
+                            ReceiptImageProcessor.deleteCaptureUriQuietly(
+                                applicationContext,
+                                captureUri
+                            )
+                        }
                     }.onFailure {
-                        dashboardViewModel.savePendingCameraUri(null)
+                        dashboardViewModel.clearPendingPickSession()
+                        ReceiptImageProcessor.deleteCaptureUriQuietly(
+                            applicationContext,
+                            createdUri
+                        )
                         dashboardViewModel.onReceiptLoadFailed()
                     }
                 },

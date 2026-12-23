@@ -34,6 +34,25 @@ object ReceiptImageProcessor {
         file.absolutePath
     }.getOrNull()
 
+    fun deleteFileQuietly(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching { File(path).delete() }
+    }
+
+    fun deleteCaptureUriQuietly(context: Context, uri: Uri?) {
+        if (uri == null) return
+        runCatching {
+            context.contentResolver.delete(uri, null, null)
+        }
+    }
+
+    fun clearAllTemporaryReceipts(context: Context) {
+        runCatching {
+            File(context.cacheDir, "receipt_drafts").listFiles()?.forEach { it.delete() }
+            File(context.cacheDir, "receipt_captures").listFiles()?.forEach { it.delete() }
+        }
+    }
+
     @Suppress("ReturnCount")
     fun compressReceiptUri(contentResolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
