@@ -96,10 +96,17 @@ fun FidelityApplication(
     accountState: AccountManagementUiState = AccountManagementUiState(),
     accountActions: ProfileAccountActions = ProfileAccountActions(),
     isGoogleOnlyAccount: Boolean = false,
-    hasGoogleProvider: Boolean = false
+    hasGoogleProvider: Boolean = false,
+    initialBackStackNames: List<String> = listOf(FidelityRoute.DASHBOARD.name),
+    onBackStackChanged: (List<String>) -> Unit = {}
 ) {
     var backStackNames by rememberSaveable {
-        mutableStateOf(listOf(FidelityRoute.DASHBOARD.name))
+        mutableStateOf(
+            initialBackStackNames.ifEmpty { listOf(FidelityRoute.DASHBOARD.name) }
+        )
+    }
+    LaunchedEffect(backStackNames) {
+        onBackStackChanged(backStackNames)
     }
     var selectedCategory by rememberSaveable { mutableStateOf("all") }
     var selectedDebtId by rememberSaveable { mutableStateOf("") }
@@ -173,6 +180,8 @@ fun FidelityApplication(
                     FidelityToastType.ERROR
             DashboardFeedback.RECEIPT_UPLOAD_FAILED ->
                 R.string.feedback_receipt_upload_failed to FidelityToastType.ERROR
+            DashboardFeedback.RECEIPT_LOAD_FAILED ->
+                R.string.feedback_receipt_load_failed to FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     } ?: accountState.feedback?.let { accountFeedback ->
@@ -664,7 +673,10 @@ private val fidelityBottomNavRoutes = setOf(
 )
 
 private fun shouldShowNoHousehold(state: DashboardUiState, route: FidelityRoute): Boolean {
-    if (state.isLoading || state.household != null || state.error != null) return false
+    val waitingForSession = state.userId.isBlank() || state.isLoading
+    if (waitingForSession || state.household != null || state.error != null) {
+        return false
+    }
     return route !in
         setOf(FidelityRoute.HOUSE_CREATE, FidelityRoute.HOUSE_JOIN, FidelityRoute.PROFILE)
 }

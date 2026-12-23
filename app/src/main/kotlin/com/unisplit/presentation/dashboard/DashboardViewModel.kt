@@ -1,5 +1,6 @@
 package com.unisplit.presentation.dashboard
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.unisplit.domain.balance.BalanceError
@@ -38,6 +39,7 @@ import com.unisplit.domain.settlement.SettlementError
 import com.unisplit.domain.settlement.SettlementRecord
 import com.unisplit.domain.settlement.SettlementRepository
 import com.unisplit.domain.settlement.SettlementResult
+import com.unisplit.presentation.expense.ExpenseFormDraftStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -80,7 +82,8 @@ enum class DashboardFeedback {
     PAYMENT_CANCELLED,
     ACTION_FAILED,
     REFRESH_FAILED,
-    RECEIPT_UPLOAD_FAILED
+    RECEIPT_UPLOAD_FAILED,
+    RECEIPT_LOAD_FAILED
 }
 
 private data class PendingReceiptAttachTarget(
@@ -157,8 +160,10 @@ class DashboardViewModel @Inject constructor(
     private val invitationTokenGenerator: InvitationTokenGenerator,
     private val realtimeRepository: HouseholdRealtimeRepository =
         HouseholdRealtimeRepository { emptyFlow() },
-    private val notificationRepository: NotificationRepository = NoOpNotificationRepository
+    private val notificationRepository: NotificationRepository = NoOpNotificationRepository,
+    savedStateHandle: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
+    private val draftStore = ExpenseFormDraftStore(savedStateHandle)
     private val mutableState = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
     private val operationKeys = mutableMapOf<String, String>()
@@ -184,8 +189,30 @@ class DashboardViewModel @Inject constructor(
         selectedLocale = systemLocale()
         operationKeys.clear()
         pendingReceiptRetryTarget = null
-        mutableState.value = DashboardUiState(userId = userId, userEmail = email)
-        refresh()
+        val restored = draftStore.restoreDraft(userId)
+        val initialState = if (restored != null) {
+            DashboardUiState(
+                userId = userId,
+                userEmail = email,
+                editingExpenseId = restored.editingExpenseId,
+                editingExpectedVersion = restored.editingExpectedVersion,
+                expenseAmount = restored.expenseAmount,
+                expenseDescription = restored.expenseDescription,
+                expenseDateIso = restored.expenseDateIso.ifBlank { AppTime.today().toString() },
+                expenseCategoryId = restored.expenseCategoryId,
+                expensePayerMemberId = restored.expensePayerMemberId,
+                expenseParticipantIds = restored.expenseParticipantIds,
+                expenseMode = restored.expenseMode,
+                customAmounts = restored.customAmounts,
+                existingReceiptPath = restored.existingReceiptPath,
+                pendingReceipt = restored.pendingReceipt
+            )
+        } else {
+            draftStore.clearDraft()
+            DashboardUiState(userId = userId, userEmail = email)
+        }
+        mutableState.value = initialState.copy(isLoading = true)
+        launchSync(showInitialLoading = true, showPullRefresh = false)
     }
 
     fun clear() {
@@ -198,7 +225,29 @@ class DashboardViewModel @Inject constructor(
         activePushToken = null
         operationKeys.clear()
         pendingReceiptRetryTarget = null
+        draftStore.clearAll()
         mutableState.value = DashboardUiState()
+    }
+
+    fun savePendingCameraUri(uriString: String?) {
+        draftStore.savePendingCameraUri(uriString)
+    }
+
+    fun consumePendingCameraUri(): String? = draftStore.consumePendingCameraUri()
+
+    fun getSavedBackStackNames(): List<String> = draftStore.getBackStackNames(listOf("DASHBOARD"))
+
+    fun saveBackStackNames(names: List<String>) {
+        draftStore.saveBackStackNames(names)
+    }
+
+    fun onReceiptLoadFailed() {
+        mutableState.update {
+            it.copy(
+                actionError = DashboardLoadError.GENERAL,
+                feedback = DashboardFeedback.RECEIPT_LOAD_FAILED
+            )
+        }
     }
 
     override fun onCleared() {
@@ -395,13 +444,14 @@ class DashboardViewModel @Inject constructor(
     private fun applyHouseholdSnapshot(household: HouseholdSnapshot) {
         val activeMemberIds = household.members.map { member -> member.memberId }.toSet()
         mutableState.update { old ->
-            val sameHousehold = old.household?.householdId == household.householdId
-            val nextPayer = if (sameHousehold && old.expensePayerMemberId in activeMemberIds) {
+            val preserveDraft =
+                old.household == null || old.household.householdId == household.householdId
+            val nextPayer = if (preserveDraft && old.expensePayerMemberId in activeMemberIds) {
                 old.expensePayerMemberId
             } else {
                 household.currentMemberId
             }
-            val nextParticipants = if (sameHousehold && old.expenseParticipantIds.isNotEmpty()) {
+            val nextParticipants = if (preserveDraft && old.expenseParticipantIds.isNotEmpty()) {
                 old.expenseParticipantIds.intersect(activeMemberIds).ifEmpty { activeMemberIds }
             } else {
                 activeMemberIds
@@ -821,10 +871,12 @@ class DashboardViewModel @Inject constructor(
     fun onExpenseAmountChanged(value: String) {
         if (mutableState.value.expenseAmount != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseAmount = value, actionError = null) }
+        persistCurrentExpenseDraft()
     }
     fun onExpenseDescriptionChanged(value: String) {
         if (mutableState.value.expenseDescription != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseDescription = value) }
+        persistCurrentExpenseDraft()
     }
     fun onExpenseDateChanged(dateIso: String) {
         val parsed = runCatching { java.time.LocalDate.parse(dateIso.trim()) }.getOrNull() ?: return
@@ -832,18 +884,22 @@ class DashboardViewModel @Inject constructor(
         val normalized = parsed.toString()
         if (mutableState.value.expenseDateIso != normalized) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseDateIso = normalized, actionError = null) }
+        persistCurrentExpenseDraft()
     }
     fun onExpenseCategoryChanged(value: String) {
         if (mutableState.value.expenseCategoryId != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseCategoryId = value) }
+        persistCurrentExpenseDraft()
     }
     fun onExpensePayerChanged(value: String) {
         if (mutableState.value.expensePayerMemberId != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expensePayerMemberId = value) }
+        persistCurrentExpenseDraft()
     }
     fun onExpenseModeChanged(value: ExpenseEntryMode) {
         if (mutableState.value.expenseMode != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(expenseMode = value) }
+        persistCurrentExpenseDraft()
     }
     fun onParticipantToggled(id: String) {
         clearExpenseMutationKeys()
@@ -854,13 +910,19 @@ class DashboardViewModel @Inject constructor(
                 }
             )
         }
+        persistCurrentExpenseDraft()
     }
     fun onCustomAmountChanged(id: String, value: String) {
         if (mutableState.value.customAmounts[id] != value) clearExpenseMutationKeys()
         mutableState.update { it.copy(customAmounts = it.customAmounts + (id to value)) }
+        persistCurrentExpenseDraft()
     }
 
-    fun onReceiptSelected(bytes: ByteArray, contentType: String = "image/jpeg") {
+    fun onReceiptSelected(
+        bytes: ByteArray,
+        contentType: String = "image/jpeg",
+        persistedFilePath: String? = null
+    ) {
         if (bytes.isEmpty()) return
         pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
         mutableState.update {
@@ -870,19 +932,23 @@ class DashboardViewModel @Inject constructor(
                     bytes = bytes,
                     contentType = contentType
                 ),
-                actionError = null
+                actionError = null,
+                feedback = null
             )
         }
+        persistCurrentExpenseDraft(pendingReceiptFilePath = persistedFilePath)
     }
 
     fun onReceiptCleared() {
         pendingReceiptRetryTarget = pendingReceiptRetryTarget?.copy(uploadedStoragePath = null)
         mutableState.update { it.copy(pendingReceipt = null, existingReceiptPath = null) }
+        persistCurrentExpenseDraft(pendingReceiptFilePath = null)
     }
 
     fun prepareAddExpense() {
         clearExpenseMutationKeys()
         pendingReceiptRetryTarget = null
+        draftStore.clearDraft()
         val snapshot = mutableState.value
         val household = snapshot.household
         val defaultCategory = snapshot.categories.firstOrNull()?.id.orEmpty()
@@ -901,9 +967,11 @@ class DashboardViewModel @Inject constructor(
                 customAmounts = emptyMap(),
                 pendingReceipt = null,
                 existingReceiptPath = null,
-                actionError = null
+                actionError = null,
+                feedback = null
             )
         }
+        persistCurrentExpenseDraft(pendingReceiptFilePath = null)
     }
 
     fun prepareEditExpense(expenseId: String) {
@@ -912,6 +980,7 @@ class DashboardViewModel @Inject constructor(
         val rev = expense.currentRevision
         clearExpenseMutationKeys()
         pendingReceiptRetryTarget = null
+        draftStore.clearDraft()
         val participantIds = rev.splits.map { it.memberId }.toSet()
         val equalCheck = ExpenseSplitCalculator.calculateEqualSplits(
             total = rev.amount,
@@ -936,8 +1005,21 @@ class DashboardViewModel @Inject constructor(
                 },
                 pendingReceipt = null,
                 existingReceiptPath = rev.receiptPath,
-                actionError = null
+                actionError = null,
+                feedback = null
             )
+        }
+        persistCurrentExpenseDraft(pendingReceiptFilePath = null)
+    }
+
+    private fun persistCurrentExpenseDraft(pendingReceiptFilePath: String? = UNCHANGED_PATH) {
+        val current = mutableState.value
+        val uid = boundUserId ?: current.userId
+        if (uid.isBlank()) return
+        if (pendingReceiptFilePath == UNCHANGED_PATH) {
+            draftStore.saveDraft(uid, current)
+        } else {
+            draftStore.saveDraft(uid, current, pendingReceiptFilePath)
         }
     }
 
@@ -974,6 +1056,7 @@ class DashboardViewModel @Inject constructor(
             ) {
                 is ExpenseResult.Success -> {
                     operationKeys.remove(opKey)
+                    draftStore.clearDraft()
                     mutableState.update {
                         it.copy(
                             editingExpenseId = null,
@@ -1182,6 +1265,7 @@ class DashboardViewModel @Inject constructor(
 
     private fun finishExpenseSave(expenseId: String, isEdit: Boolean) {
         pendingReceiptRetryTarget = null
+        draftStore.clearDraft()
         mutableState.update {
             it.copy(
                 expenseAmount = "",
@@ -1413,6 +1497,7 @@ class DashboardViewModel @Inject constructor(
     private companion object {
         const val MAX_INVITATION_COLLISION_ATTEMPTS = 3
         const val REALTIME_DEBOUNCE_MS = 250L
+        const val UNCHANGED_PATH = "__UNCHANGED__"
     }
 }
 

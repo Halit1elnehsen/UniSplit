@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import com.unisplit.domain.auth.AuthState
 import com.unisplit.presentation.account.AccountManagementViewModel
 import com.unisplit.presentation.account.ProfileAccountActions
@@ -83,6 +85,50 @@ class MainActivity : ComponentActivity() {
     private var pendingNotificationTarget by mutableStateOf<NotificationNavigationTarget?>(null)
     private val signOutGuard = SignOutInFlightGuard()
 
+    private val receiptGalleryLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            processPickedReceiptUri(uri)
+        }
+    }
+
+    private val receiptCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uriString = dashboardViewModel.consumePendingCameraUri()
+        if (!success) return@registerForActivityResult
+        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        if (uri == null) {
+            dashboardViewModel.onReceiptLoadFailed()
+            return@registerForActivityResult
+        }
+        processPickedReceiptUri(uri)
+    }
+
+    private fun processPickedReceiptUri(uri: Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val bytes = ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
+                    ?: return@withContext null
+                val persistedPath = ReceiptImageProcessor.persistDraftReceipt(
+                    applicationContext,
+                    bytes
+                )
+                bytes to persistedPath
+            }
+            if (result != null) {
+                dashboardViewModel.onReceiptSelected(
+                    bytes = result.first,
+                    contentType = "image/jpeg",
+                    persistedFilePath = result.second
+                )
+            } else {
+                dashboardViewModel.onReceiptLoadFailed()
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -104,37 +150,6 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission(),
                 onResult = {}
             )
-            var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
-            val receiptGalleryLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.PickVisualMedia()
-            ) { uri ->
-                if (uri != null) {
-                    activityScope.launch {
-                        val bytes = withContext(Dispatchers.IO) {
-                            ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
-                        }
-                        if (bytes != null) {
-                            dashboardViewModel.onReceiptSelected(bytes, "image/jpeg")
-                        }
-                    }
-                }
-            }
-            val receiptCameraLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.TakePicture()
-            ) { success ->
-                val uri = pendingCameraUri
-                pendingCameraUri = null
-                if (success && uri != null) {
-                    activityScope.launch {
-                        val bytes = withContext(Dispatchers.IO) {
-                            ReceiptImageProcessor.compressReceiptUri(contentResolver, uri)
-                        }
-                        if (bytes != null) {
-                            dashboardViewModel.onReceiptSelected(bytes, "image/jpeg")
-                        }
-                    }
-                }
-            }
             var darkThemeOverride by rememberSaveable {
                 mutableStateOf(themePreferenceStore.getDarkThemeOverride())
             }
@@ -331,14 +346,27 @@ class MainActivity : ComponentActivity() {
                 onPrepareEditExpense = dashboardViewModel::prepareEditExpense,
                 onCancelEditingExpense = dashboardViewModel::cancelEditingExpense,
                 onPickReceiptFromGallery = {
-                    receiptGalleryLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    runCatching {
+                        receiptGalleryLauncher.launch(
+                            PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                            )
+                        )
+                    }.onFailure {
+                        dashboardViewModel.onReceiptLoadFailed()
+                    }
                 },
                 onCaptureReceiptFromCamera = {
-                    val captureUri = ReceiptImageProcessor.createCameraCaptureUri(this@MainActivity)
-                    pendingCameraUri = captureUri
-                    receiptCameraLauncher.launch(captureUri)
+                    runCatching {
+                        val captureUri = ReceiptImageProcessor.createCameraCaptureUri(
+                            this@MainActivity
+                        )
+                        dashboardViewModel.savePendingCameraUri(captureUri.toString())
+                        receiptCameraLauncher.launch(captureUri)
+                    }.onFailure {
+                        dashboardViewModel.savePendingCameraUri(null)
+                        dashboardViewModel.onReceiptLoadFailed()
+                    }
                 },
                 onClearReceipt = dashboardViewModel::onReceiptCleared,
                 onLoadReceipt = dashboardViewModel::loadReceiptImage
@@ -386,7 +414,9 @@ class MainActivity : ComponentActivity() {
                             accountState = accountState,
                             accountActions = profileAccountActions,
                             isGoogleOnlyAccount = currentUser.isGoogleOnlyAccount,
-                            hasGoogleProvider = currentUser.hasGoogleProvider
+                            hasGoogleProvider = currentUser.hasGoogleProvider,
+                            initialBackStackNames = dashboardViewModel.getSavedBackStackNames(),
+                            onBackStackChanged = dashboardViewModel::saveBackStackNames
                         )
                     }
                     else -> com.unisplit.presentation.designsystem.UniSplitTheme(

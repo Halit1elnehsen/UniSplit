@@ -27,8 +27,15 @@ object ReceiptImageProcessor {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
+    fun persistDraftReceipt(context: Context, bytes: ByteArray): String? = runCatching {
+        val dir = File(context.cacheDir, "receipt_drafts").apply { mkdirs() }
+        val file = File(dir, "draft_${UUID.randomUUID()}.jpg")
+        file.writeBytes(bytes)
+        file.absolutePath
+    }.getOrNull()
+
     @Suppress("ReturnCount")
-    fun compressReceiptUri(contentResolver: ContentResolver, uri: Uri): ByteArray? {
+    fun compressReceiptUri(contentResolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
@@ -41,7 +48,7 @@ object ReceiptImageProcessor {
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
-        return try {
+        try {
             val scaled = scaleIfNeeded(decoded)
             try {
                 encodeJpegWithinLimit(scaled)
@@ -51,7 +58,7 @@ object ReceiptImageProcessor {
         } finally {
             decoded.recycle()
         }
-    }
+    }.getOrNull()
 
     private fun computeInSampleSize(width: Int, height: Int): Int {
         var sample = 1

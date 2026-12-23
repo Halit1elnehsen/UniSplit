@@ -215,4 +215,5 @@
     <string name="feedback_expense_updated">Gider güncellendi ve borçlar yeniden hesaplandı.</string>
     <string name="feedback_expense_cancelled">Gider iptal edildi.</string>
     <string name="feedback_receipt_upload_failed">Gider kaydedildi ancak fiş yüklenemedi. Fişi tekrar eklemek için Kaydet düğmesine basın.</string>
+    <string name="feedback_receipt_load_failed">Seçilen fiş fotoğrafı okunamadı. Gider bilgileriniz korundu.</string>
 </resources>
