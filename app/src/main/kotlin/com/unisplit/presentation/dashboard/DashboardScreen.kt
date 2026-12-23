@@ -1361,6 +1361,7 @@ private fun feedbackLabel(feedback: DashboardFeedback): Int = when (feedback) {
     DashboardFeedback.ACTION_FAILED,
     DashboardFeedback.REFRESH_FAILED -> R.string.dashboard_error_general
     DashboardFeedback.RECEIPT_UPLOAD_FAILED -> R.string.feedback_receipt_upload_failed
+    DashboardFeedback.RECEIPT_LOAD_FAILED -> R.string.feedback_receipt_load_failed
 }
 
 private fun String.initials(): String = trim().split(Regex("\\s+")).take(2).mapNotNull {

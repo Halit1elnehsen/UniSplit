@@ -215,4 +215,5 @@
     <string name="feedback_expense_updated">تم تحديث المصروف وإعادة حساب الديون.</string>
     <string name="feedback_expense_cancelled">تم إلغاء المصروف.</string>
     <string name="feedback_receipt_upload_failed">تم حفظ المصروف لكن تعذر رفع الإيصال. اضغط حفظ لإعادة محاولة إرفاق الإيصال.</string>
+    <string name="feedback_receipt_load_failed">تعذر قراءة صورة الإيصال المحددة. تم الاحتفاظ ببيانات المصروف.</string>
 </resources>
