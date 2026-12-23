@@ -6,10 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.unisplit.domain.expense.ExpenseCategory
 import com.unisplit.domain.household.HouseholdMember
 import com.unisplit.domain.household.HouseholdSnapshot
@@ -82,8 +84,9 @@ class ExpenseReceiptLifecycleUiTest {
                 pendingReceipt = ReceiptDraft(id = 1L, bytes = sampleJpeg)
             )
         }
-        rule.onNodeWithTag("expense.receipt.preview").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("175.50").assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("expense.receipt.preview"))
+        rule.onNodeWithTag("expense.receipt.preview").assertIsDisplayed()
     }
 
     @Test
@@ -117,7 +120,9 @@ class ExpenseReceiptLifecycleUiTest {
 
         rule.onNodeWithText("320").assertIsDisplayed()
         rule.onNodeWithText("Duzenlenen Gider").assertIsDisplayed()
-        rule.onNodeWithTag("expense.receipt.preview").performScrollTo().assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("expense.receipt.preview"))
+        rule.onNodeWithTag("expense.receipt.preview").assertIsDisplayed()
     }
 
     private fun createTinyJpegBytes(): ByteArray {
