@@ -200,6 +200,8 @@ class DashboardViewModel @Inject constructor(
     private var activeSyncJob: Job? = null
     private var pendingResync = false
     private var pendingPullRefresh = false
+    private var householdSessionGeneration = 0L
+    private val householdDataJobs = mutableSetOf<Job>()
     private var activePushToken: String? = null
     private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
     private var activeFormToken: String = UUID.randomUUID().toString()
@@ -260,9 +262,11 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun clear() {
+        householdSessionGeneration += 1
         stopRealtimeSubscription()
         activeSyncJob?.cancel()
         activeSyncJob = null
+        cancelHouseholdDataJobs()
         pendingResync = false
         pendingPullRefresh = false
         boundUserId = null
@@ -376,7 +380,18 @@ class DashboardViewModel @Inject constructor(
     override fun onCleared() {
         stopRealtimeSubscription()
         activeSyncJob?.cancel()
+        cancelHouseholdDataJobs()
         super.onCleared()
+    }
+
+    private fun trackHouseholdDataJob(job: Job) {
+        householdDataJobs += job
+        job.invokeOnCompletion { householdDataJobs.remove(job) }
+    }
+
+    private fun cancelHouseholdDataJobs() {
+        householdDataJobs.toList().forEach { it.cancel() }
+        householdDataJobs.clear()
     }
 
     fun refresh() {
@@ -991,23 +1006,25 @@ class DashboardViewModel @Inject constructor(
     }
 
     private fun handleLeaveHouseholdSuccess() {
+        householdSessionGeneration += 1
         stopRealtimeSubscription()
-        mutableState.update {
-            it.copy(
-                household = null,
-                balance = null,
-                periodBalance = null,
-                expenses = emptyList(),
-                settlements = emptyList(),
-                notifications = emptyList(),
-                unreadNotificationsCount = 0,
-                expenseRevisionHistory = emptyMap(),
-                activeInvitationCode = null,
-                invitationTokenCandidate = null,
-                invitationExpiresAt = null,
-                leaveErrorFeedback = null,
-                actionError = null,
-                error = null,
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        cancelHouseholdDataJobs()
+        pendingResync = false
+        pendingPullRefresh = false
+        operationKeys.clear()
+        pendingReceiptRetryTarget = null
+        activeFormToken = UUID.randomUUID().toString()
+        pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
+        pendingEarlyDelivery = null
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
+        draftStore.clearPendingPickSession()
+        draftStore.clearMutationKey()
+        mutableState.update { old ->
+            DashboardUiState(
+                userId = old.userId,
+                userEmail = old.userEmail,
                 route = DashboardRoute.HOME,
                 feedback = DashboardFeedback.HOUSEHOLD_LEFT
             )
@@ -1051,23 +1068,32 @@ class DashboardViewModel @Inject constructor(
 
     fun loadExpenseRevisions(expenseId: String) {
         val snapshot = mutableState.value
-        val householdId = snapshot.household?.householdId ?: return
-        if (snapshot.expenseRevisionHistory.containsKey(expenseId) ||
+        val householdId = snapshot.household?.householdId
+        val currentUser = boundUserId
+        val alreadyLoadedOrMissing = snapshot.expenseRevisionHistory.containsKey(expenseId) ||
             snapshot.expenses.none { it.expenseId == expenseId }
-        ) {
+        if (householdId == null || currentUser == null || alreadyLoadedOrMissing) {
             return
         }
-        viewModelScope.launch {
-            when (val result = expenseRepository.getExpenseRevisions(householdId, expenseId)) {
-                is ExpenseResult.Success -> mutableState.update {
-                    it.copy(
-                        expenseRevisionHistory =
-                        it.expenseRevisionHistory + (expenseId to result.value)
-                    )
+        val expectedGeneration = householdSessionGeneration
+        val job = viewModelScope.launch {
+            val result = expenseRepository.getExpenseRevisions(householdId, expenseId)
+            val stillValid = boundUserId == currentUser &&
+                householdSessionGeneration == expectedGeneration &&
+                mutableState.value.household?.householdId == householdId
+            if (stillValid) {
+                when (result) {
+                    is ExpenseResult.Success -> mutableState.update {
+                        it.copy(
+                            expenseRevisionHistory =
+                            it.expenseRevisionHistory + (expenseId to result.value)
+                        )
+                    }
+                    is ExpenseResult.Failure -> fail(result.error.toLoadError())
                 }
-                is ExpenseResult.Failure -> fail(result.error.toLoadError())
             }
         }
+        trackHouseholdDataJob(job)
     }
 
     fun onExpenseAmountChanged(value: String) {
@@ -1236,16 +1262,26 @@ class DashboardViewModel @Inject constructor(
 
     fun loadReceiptImage(storagePath: String) {
         val trimmed = storagePath.trim()
-        val currentUser = boundUserId ?: return
-        if (trimmed.isEmpty() || mutableState.value.loadedReceipts.containsKey(trimmed)) return
-        viewModelScope.launch {
+        val currentUser = boundUserId
+        val householdId = mutableState.value.household?.householdId
+        val invalidOrCached = trimmed.isEmpty() ||
+            mutableState.value.loadedReceipts.containsKey(trimmed)
+        if (currentUser == null || householdId == null || invalidOrCached) {
+            return
+        }
+        val expectedGeneration = householdSessionGeneration
+        val job = viewModelScope.launch {
             val result = expenseRepository.downloadReceipt(trimmed)
-            if (result is ExpenseResult.Success && boundUserId == currentUser) {
+            val stillValid = boundUserId == currentUser &&
+                householdSessionGeneration == expectedGeneration &&
+                mutableState.value.household?.householdId == householdId
+            if (result is ExpenseResult.Success && stillValid) {
                 mutableState.update {
                     it.copy(loadedReceipts = it.loadedReceipts + (trimmed to result.value))
                 }
             }
         }
+        trackHouseholdDataJob(job)
     }
 
     @Suppress("ReturnCount")

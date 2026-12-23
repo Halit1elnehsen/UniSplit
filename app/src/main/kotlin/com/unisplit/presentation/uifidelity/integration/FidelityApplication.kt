@@ -204,6 +204,13 @@ fun FidelityApplication(
         )
     }
 
+    LaunchedEffect(state.household?.householdId) {
+        selectedCategory = "all"
+        selectedDebtId = ""
+        selectedExpenseId = ""
+        oweTab = true
+    }
+
     LaunchedEffect(state.household?.householdId, state.isLoading, state.error) {
         if (shouldShowNoHousehold(state, currentRoute)) {
             backStackNames = backStack.replaceRoot(FidelityRoute.HOUSE_NONE).serialize()

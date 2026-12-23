@@ -522,6 +522,92 @@ class DashboardViewModelTest {
             assertEquals(DashboardFeedback.EXPENSE_CREATED, viewModel.state.value.feedback)
         }
 
+    @Test
+    fun `leaveHousehold clears drafts caches and blocks stale requests`() = runTest(dispatcher) {
+        val receiptGate = kotlinx.coroutines.CompletableDeferred<ExpenseResult<ByteArray>>()
+        val revisionGate =
+            kotlinx.coroutines.CompletableDeferred<
+                ExpenseResult<List<com.unisplit.domain.expense.ExpenseRevision>>
+                >()
+        val existingExpense = sampleOldExpense()
+        coEvery { expenseRepository.listHouseholdExpenses("house-1", any(), any()) } returns
+            ExpenseResult.Success(listOf(existingExpense))
+        coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
+            HouseholdBalance(
+                "house-1",
+                listOf(BalancePair("member-a", "member-b", MinorAmount(5_000L))),
+                listOf(MemberBalance("member-a", -5_000L))
+            )
+        )
+        coEvery { expenseRepository.downloadReceipt("house-1/old.jpg") } coAnswers {
+            receiptGate.await()
+        }
+        coEvery { expenseRepository.getExpenseRevisions("house-1", "exp-old") } coAnswers {
+            revisionGate.await()
+        }
+        coEvery { householdRepository.leaveHousehold("house-1", any()) } returns
+            HouseholdResult.Success(Unit)
+
+        val tempReceiptFile = java.io.File.createTempFile("t17-r01-draft", ".jpg").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val viewModel = createStartedViewModel()
+        advanceUntilIdle()
+
+        viewModel.onExpenseAmountChanged("123.45")
+        viewModel.onExpenseDescriptionChanged("Old house groceries")
+        viewModel.onReceiptSelected(byteArrayOf(9, 8, 7), "image/jpeg", tempReceiptFile.path)
+        viewModel.beginReceiptPick(cameraUri = "content://old/camera.jpg")
+        viewModel.preparePayment("member-b")
+        viewModel.onPaymentReasonChanged("Old payment note")
+        viewModel.loadReceiptImage("house-1/old.jpg")
+        viewModel.loadExpenseRevisions("exp-old")
+
+        viewModel.leaveHousehold()
+        advanceUntilIdle()
+
+        receiptGate.complete(ExpenseResult.Success(byteArrayOf(42, 43)))
+        revisionGate.complete(ExpenseResult.Success(listOf(existingExpense.currentRevision)))
+        advanceUntilIdle()
+
+        val afterLeave = viewModel.state.value
+        assertEquals(DashboardFeedback.HOUSEHOLD_LEFT, afterLeave.feedback)
+        assertEquals(null, afterLeave.household)
+        assertEquals("", afterLeave.expenseAmount)
+        assertEquals("", afterLeave.expenseDescription)
+        assertEquals(null, afterLeave.pendingReceipt)
+        assertEquals(emptyMap<String, ByteArray>(), afterLeave.loadedReceipts)
+        assertEquals(0, afterLeave.expenseRevisionHistory.size)
+        assertEquals("", afterLeave.selectedCreditorMemberId)
+        assertEquals("", afterLeave.paymentAmount)
+        assertEquals("", afterLeave.paymentReason)
+        assertEquals(0L, afterLeave.availablePaymentMinor)
+        assertEquals(null, viewModel.consumePendingPickSession())
+        org.junit.Assert.assertFalse(tempReceiptFile.exists())
+    }
+
+    private fun sampleOldExpense() = com.unisplit.domain.expense.ExpenseSummary(
+        expenseId = "exp-old",
+        createdByMemberId = "member-a",
+        createdAt = "2026-12-20T10:00:00Z",
+        revisionCount = 1,
+        currentRevision = com.unisplit.domain.expense.ExpenseRevision(
+            revisionId = "rev-old",
+            version = 1,
+            payerMemberId = "member-a",
+            amount = MinorAmount(10_000L),
+            categoryId = "category-1",
+            expenseDateIso = "2026-12-20",
+            description = "Old Expense",
+            reason = "",
+            changedByMemberId = "member-a",
+            status = "active",
+            createdAt = "2026-12-20T10:00:00Z",
+            splits = emptyList(),
+            receiptPath = "house-1/old.jpg"
+        )
+    )
+
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
         householdRepository,
         balanceRepository,
