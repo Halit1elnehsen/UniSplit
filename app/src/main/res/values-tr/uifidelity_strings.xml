@@ -151,6 +151,13 @@
     <string name="ui_pay_partial">Kısmi Öde</string>
     <string name="ui_pay_amount_label">Tutar (₺)</string>
     <string name="ui_pay_note_placeholder">Ödeme açıklaması (opsiyonel)</string>
+    <string name="ui_pay_add_pdf_btn">Dekont ekle (PDF)</string>
+    <string name="ui_pay_view_pdf_btn">Dekontu Görüntüle (PDF)</string>
+    <string name="ui_pay_pdf_meta">PDF • %1$s</string>
+    <string name="ui_pay_pdf_preview">Önizle</string>
+    <string name="ui_pay_pdf_replace">Değiştir</string>
+    <string name="ui_pay_pdf_remove">Kaldır</string>
+    <string name="ui_pay_pdf_close">Kapat</string>
     <string name="ui_pay_send_approval">Onaya Gönder</string>
     <string name="ui_pay_correction_title">Onaylı Ödeme Düzeltme</string>
     <string name="ui_pay_original_immutable">Orijinal ödeme tutarı değiştirilemez</string>

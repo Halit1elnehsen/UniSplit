@@ -136,7 +136,9 @@ data class FidelitySettlementUi(
     val reason: String,
     val isCurrentUserReceiver: Boolean,
     val isCurrentUserPayer: Boolean,
-    val isReversed: Boolean = false
+    val isReversed: Boolean = false,
+    val receiptPath: String? = null,
+    val receiptFileName: String? = null
 )
 
 data class FidelityCorrectionUi(

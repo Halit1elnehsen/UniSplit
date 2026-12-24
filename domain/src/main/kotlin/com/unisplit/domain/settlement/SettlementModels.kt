@@ -27,7 +27,9 @@ data class SettlementRecord(
     val status: String,
     val reason: String = "",
     val reversed: Boolean = false,
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val receiptPath: String? = null,
+    val receiptFileName: String? = null
 )
 
 data class SettlementCorrectionRecord(
@@ -54,6 +56,7 @@ enum class SettlementError {
     MembershipConflict,
     IdempotencyConflict,
     NotFound,
+    ReceiptNotFound,
     NetworkUnavailable,
     NotConfigured,
     Unknown

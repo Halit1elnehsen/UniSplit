@@ -219,7 +219,11 @@ data class DashboardActions(
     val onPickReceiptFromGallery: () -> Unit = {},
     val onCaptureReceiptFromCamera: () -> Unit = {},
     val onClearReceipt: () -> Unit = {},
-    val onLoadReceipt: (String) -> Unit = {}
+    val onLoadReceipt: (String) -> Unit = {},
+    val onPickPaymentReceipt: () -> Unit = {},
+    val onClearPaymentReceipt: () -> Unit = {},
+    val onOpenSettlementReceipt: (String, String) -> Unit = { _, _ -> },
+    val onCloseSettlementReceipt: () -> Unit = {}
 )
 
 private val bottomRoutes = setOf(
@@ -1367,6 +1371,11 @@ private fun feedbackLabel(feedback: DashboardFeedback): Int = when (feedback) {
     DashboardFeedback.REFRESH_FAILED -> R.string.dashboard_error_general
     DashboardFeedback.RECEIPT_UPLOAD_FAILED -> R.string.feedback_receipt_upload_failed
     DashboardFeedback.RECEIPT_LOAD_FAILED -> R.string.feedback_receipt_load_failed
+    DashboardFeedback.PAYMENT_RECEIPT_INVALID_PDF -> R.string.feedback_payment_receipt_invalid_pdf
+    DashboardFeedback.PAYMENT_RECEIPT_TOO_LARGE -> R.string.feedback_payment_receipt_too_large
+    DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED ->
+        R.string.feedback_payment_receipt_upload_failed
+    DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED -> R.string.feedback_payment_receipt_load_failed
 }
 
 private fun String.initials(): String = trim().split(Regex("\\s+")).take(2).mapNotNull {

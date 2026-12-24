@@ -78,6 +78,7 @@ import com.unisplit.presentation.uifidelity.screens.NoHouseholdFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.NotificationsFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaidExpensesFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.PaymentFormFidelityScreen
+import com.unisplit.presentation.uifidelity.screens.PaymentPdfViewerDialog
 import com.unisplit.presentation.uifidelity.screens.PaymentsListFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ProfileFidelityScreen
 import com.unisplit.presentation.uifidelity.screens.ReportsFidelityScreen
@@ -193,6 +194,14 @@ fun FidelityApplication(
                 R.string.feedback_receipt_upload_failed to FidelityToastType.ERROR
             DashboardFeedback.RECEIPT_LOAD_FAILED ->
                 R.string.feedback_receipt_load_failed to FidelityToastType.ERROR
+            DashboardFeedback.PAYMENT_RECEIPT_INVALID_PDF ->
+                R.string.feedback_payment_receipt_invalid_pdf to FidelityToastType.ERROR
+            DashboardFeedback.PAYMENT_RECEIPT_TOO_LARGE ->
+                R.string.feedback_payment_receipt_too_large to FidelityToastType.ERROR
+            DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED ->
+                R.string.feedback_payment_receipt_upload_failed to FidelityToastType.ERROR
+            DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED ->
+                R.string.feedback_payment_receipt_load_failed to FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     } ?: accountState.feedback?.let { accountFeedback ->
@@ -554,7 +563,8 @@ fun FidelityApplication(
                             onCancelSettlement = actions.onCancelPayment,
                             onOpenCorrection = { navigate(FidelityRoute.PAYMENT_CORRECTION) },
                             isRefreshing = state.isRefreshing,
-                            onRefresh = actions.onPullToRefresh
+                            onRefresh = actions.onPullToRefresh,
+                            onOpenReceipt = actions.onOpenSettlementReceipt
                         )
                         FidelityRoute.PAYMENT_FORM -> PaymentFormFidelityScreen(
                             creditors = debts.filter { it.iOwe && it.payableMinor > 0L },
@@ -579,7 +589,12 @@ fun FidelityApplication(
                             },
                             onAmountChanged = actions.onPaymentAmountChanged,
                             onNoteChanged = actions.onPaymentReasonChanged,
-                            onSubmit = actions.onRequestPayment
+                            onSubmit = actions.onRequestPayment,
+                            pendingReceiptFileName = state.pendingPaymentReceipt?.fileName,
+                            pendingReceiptSizeBytes = state.pendingPaymentReceipt?.sizeBytes,
+                            pendingReceiptBytes = state.pendingPaymentReceipt?.bytes,
+                            onPickReceipt = actions.onPickPaymentReceipt,
+                            onClearReceipt = actions.onClearPaymentReceipt
                         )
                         FidelityRoute.PAYMENT_CORRECTION -> UnavailableFidelityScreen(
                             title = stringResource(R.string.ui_pay_correction_title),
@@ -630,6 +645,15 @@ fun FidelityApplication(
                             hasGoogleProvider = hasGoogleProvider
                         )
                     }
+                }
+                state.viewingPaymentReceipt?.let { viewing ->
+                    PaymentPdfViewerDialog(
+                        fileName = viewing.fileName,
+                        pdfBytes = viewing.bytes,
+                        isLoading = viewing.isLoading,
+                        hasError = viewing.hasError,
+                        onDismiss = actions.onCloseSettlementReceipt
+                    )
                 }
                 WarmToastBanner(
                     toast = toast,

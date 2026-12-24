@@ -54,6 +54,8 @@ import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
 import com.unisplit.presentation.notifications.NotificationSessionStore
 import com.unisplit.presentation.notifications.PushNotificationManager
+import com.unisplit.presentation.payment.PaymentReceiptProcessor
+import com.unisplit.presentation.payment.PdfReadResult
 import com.unisplit.presentation.theme.ThemePreferenceStore
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
@@ -111,6 +113,26 @@ class MainActivity : ComponentActivity() {
             return@registerForActivityResult
         }
         processPickedReceiptUri(captureUri, session, deleteSourceCaptureUri = true)
+    }
+
+    private val paymentPdfLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                PaymentReceiptProcessor.readAndValidatePdf(contentResolver, uri)
+            }
+            when (outcome) {
+                is PdfReadResult.Success -> dashboardViewModel.onPaymentReceiptSelected(
+                    bytes = outcome.bytes,
+                    fileName = outcome.fileName
+                )
+                PdfReadResult.InvalidFormat -> dashboardViewModel.onPaymentReceiptInvalidFormat()
+                PdfReadResult.FileTooLarge -> dashboardViewModel.onPaymentReceiptTooLarge()
+                PdfReadResult.ReadFailed -> dashboardViewModel.onPaymentReceiptLoadFailed()
+            }
+        }
     }
 
     private fun processPickedReceiptUri(
@@ -408,7 +430,17 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onClearReceipt = dashboardViewModel::onReceiptCleared,
-                onLoadReceipt = dashboardViewModel::loadReceiptImage
+                onLoadReceipt = dashboardViewModel::loadReceiptImage,
+                onPickPaymentReceipt = {
+                    runCatching {
+                        paymentPdfLauncher.launch(arrayOf("application/pdf"))
+                    }.onFailure {
+                        dashboardViewModel.onPaymentReceiptLoadFailed()
+                    }
+                },
+                onClearPaymentReceipt = dashboardViewModel::onPaymentReceiptCleared,
+                onOpenSettlementReceipt = dashboardViewModel::openSettlementReceipt,
+                onCloseSettlementReceipt = dashboardViewModel::closeSettlementReceipt
             )
             Box(Modifier.fillMaxSize()) {
                 when (val currentAuth = authState.authState) {

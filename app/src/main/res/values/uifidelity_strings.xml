@@ -151,6 +151,13 @@
     <string name="ui_pay_partial">Partial Pay</string>
     <string name="ui_pay_amount_label">Amount (₺)</string>
     <string name="ui_pay_note_placeholder">Payment note (optional)</string>
+    <string name="ui_pay_add_pdf_btn">Add receipt (PDF)</string>
+    <string name="ui_pay_view_pdf_btn">View PDF receipt</string>
+    <string name="ui_pay_pdf_meta">PDF • %1$s</string>
+    <string name="ui_pay_pdf_preview">Preview</string>
+    <string name="ui_pay_pdf_replace">Replace</string>
+    <string name="ui_pay_pdf_remove">Remove</string>
+    <string name="ui_pay_pdf_close">Close</string>
     <string name="ui_pay_send_approval">Send for Approval</string>
     <string name="ui_pay_correction_title">Approved Payment Correction</string>
     <string name="ui_pay_original_immutable">Original payment amount cannot be modified</string>

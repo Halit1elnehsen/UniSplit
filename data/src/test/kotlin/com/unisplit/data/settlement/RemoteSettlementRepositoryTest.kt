@@ -111,4 +111,61 @@ class RemoteSettlementRepositoryTest {
             repo.confirmSettlement("h-1", "s-1", "k-1")
         )
     }
+
+    @Test
+    fun `uploadSettlementReceipt enforces PDF magic header, 5MB cap, and valid UUID path`() =
+        runTest {
+            val houseId = "11111111-1111-4111-8111-111111111111"
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val validPdf = "%PDF-1.7\n%%EOF".toByteArray()
+            val nonPdf = "not-a-pdf".toByteArray()
+            val oversizedPdf = ByteArray(5 * 1024 * 1024 + 1).also {
+                validPdf.copyInto(it)
+            }
+            var uploadedPath = ""
+            val gateway = object : SettlementGateway {
+                override suspend fun call(
+                    name: String,
+                    params: kotlinx.serialization.json.JsonObject
+                ) = buildJsonObject {
+                    put("ok", true)
+                    put("data", buildJsonObject {})
+                }
+
+                override suspend fun uploadSettlementReceiptObject(
+                    storagePath: String,
+                    bytes: ByteArray
+                ) {
+                    uploadedPath = storagePath
+                }
+
+                override suspend fun downloadSettlementReceiptObject(
+                    storagePath: String
+                ): ByteArray = validPdf
+            }
+            val repo = RemoteSettlementRepository(gateway)
+
+            assertEquals(
+                SettlementResult.Failure(SettlementError.InvalidInput),
+                repo.uploadSettlementReceipt(houseId, settlementId, nonPdf)
+            )
+            assertEquals(
+                SettlementResult.Failure(SettlementError.InvalidInput),
+                repo.uploadSettlementReceipt(houseId, settlementId, oversizedPdf)
+            )
+            assertEquals(
+                SettlementResult.Failure(SettlementError.InvalidInput),
+                repo.downloadSettlementReceipt("../traversal.pdf")
+            )
+
+            val uploaded = repo.uploadSettlementReceipt(houseId, settlementId, validPdf)
+            assertTrue(uploaded is SettlementResult.Success)
+            val path = (uploaded as SettlementResult.Success).value
+            assertTrue(path.startsWith("$houseId/$settlementId/") && path.endsWith(".pdf"))
+            assertEquals(path, uploadedPath)
+
+            val downloaded = repo.downloadSettlementReceipt(path)
+            assertTrue(downloaded is SettlementResult.Success)
+            assertEquals(validPdf.size, (downloaded as SettlementResult.Success).value.size)
+        }
 }

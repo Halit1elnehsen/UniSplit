@@ -217,4 +217,8 @@
     <string name="feedback_expense_cancelled">Gider iptal edildi.</string>
     <string name="feedback_receipt_upload_failed">Gider kaydedildi ancak fiş yüklenemedi. Fişi tekrar eklemek için Kaydet düğmesine basın.</string>
     <string name="feedback_receipt_load_failed">Seçilen fiş fotoğrafı okunamadı. Gider bilgileriniz korundu.</string>
+    <string name="feedback_payment_receipt_invalid_pdf">Lütfen geçerli bir PDF dosyası seçin.</string>
+    <string name="feedback_payment_receipt_too_large">PDF dekont 5 MB sınırını aşamaz.</string>
+    <string name="feedback_payment_receipt_upload_failed">Ödeme talebi oluşturuldu ancak PDF dekont yüklenemedi. Tekrar denemek için gönder butonuna basın.</string>
+    <string name="feedback_payment_receipt_load_failed">PDF dekont yüklenemedi.</string>
 </resources>

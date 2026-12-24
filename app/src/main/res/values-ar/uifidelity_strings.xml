@@ -151,6 +151,13 @@
     <string name="ui_pay_partial">دفع جزئي</string>
     <string name="ui_pay_amount_label">المبلغ (₺)</string>
     <string name="ui_pay_note_placeholder">ملاحظة الدفعة (اختيارية)</string>
+    <string name="ui_pay_add_pdf_btn">إضافة إيصال (PDF)</string>
+    <string name="ui_pay_view_pdf_btn">عرض الإيصال (PDF)</string>
+    <string name="ui_pay_pdf_meta">PDF • %1$s</string>
+    <string name="ui_pay_pdf_preview">معاينة</string>
+    <string name="ui_pay_pdf_replace">تغيير</string>
+    <string name="ui_pay_pdf_remove">إزالة</string>
+    <string name="ui_pay_pdf_close">إغلاق</string>
     <string name="ui_pay_send_approval">إرسال للموافقة</string>
     <string name="ui_pay_correction_title">تعديل دفعة معتمدة</string>
     <string name="ui_pay_original_immutable">لا يمكن تعديل مبلغ الدفعة الأصلية</string>

@@ -42,7 +42,9 @@ class SupabaseServices(config: SupabaseAuthConfig) {
 
     fun balanceGateway(): BalanceGateway? = client?.let(::SupabaseKtBalanceGateway)
 
-    fun settlementGateway(): SettlementGateway? = client?.let(::SupabaseKtSettlementGateway)
+    fun settlementGateway(): SettlementGateway? = client?.let {
+        SupabaseKtSettlementGateway(it, url, anonKey)
+    }
 
     fun notificationGateway(): NotificationGateway? = client?.let(::SupabaseKtNotificationGateway)
 
