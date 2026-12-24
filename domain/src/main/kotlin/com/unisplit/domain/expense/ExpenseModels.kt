@@ -80,6 +80,7 @@ enum class ExpenseError {
     PeriodClosed,
     PendingConflict,
     VersionConflict,
+    ExpenseAlreadySettled,
     IdempotencyConflict,
     NotFound,
     NetworkUnavailable,

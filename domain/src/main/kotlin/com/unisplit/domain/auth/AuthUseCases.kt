@@ -136,23 +136,19 @@ class UpdateDisplayNameUseCase(private val authRepository: AuthRepository) {
 }
 
 class RequestEmailChangeUseCase(private val authRepository: AuthRepository) {
+    @Suppress("UNUSED_PARAMETER")
     suspend operator fun invoke(
         newEmail: String,
         currentEmail: String,
-        isGoogleOnlyAccount: Boolean
-    ): AuthResult<String> {
-        if (isGoogleOnlyAccount) {
-            return AuthResult.Failure(AuthError.GoogleManagedEmail)
-        }
-        return when (val emailResult = AuthValidator.validateEmail(newEmail)) {
-            is AuthResult.Failure -> emailResult
-            is AuthResult.Success -> if (
-                emailResult.value.equals(currentEmail.trim(), ignoreCase = true)
-            ) {
-                AuthResult.Failure(AuthError.SameEmail)
-            } else {
-                authRepository.requestEmailChange(emailResult.value)
-            }
+        isGoogleOnlyAccount: Boolean = false
+    ): AuthResult<String> = when (val emailResult = AuthValidator.validateEmail(newEmail)) {
+        is AuthResult.Failure -> emailResult
+        is AuthResult.Success -> if (
+            emailResult.value.equals(currentEmail.trim(), ignoreCase = true)
+        ) {
+            AuthResult.Failure(AuthError.SameEmail)
+        } else {
+            authRepository.requestEmailChange(emailResult.value)
         }
     }
 }

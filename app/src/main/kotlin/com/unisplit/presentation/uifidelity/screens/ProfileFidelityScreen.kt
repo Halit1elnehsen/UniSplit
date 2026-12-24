@@ -89,7 +89,6 @@ fun ProfileFidelityScreen(
     var showChangeEmailDialog by remember { mutableStateOf(false) }
     var draftEmail by remember { mutableStateOf("") }
     var draftEmailOtp by remember { mutableStateOf("") }
-    var showGoogleEmailInfo by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val initials = displayName.trim()
@@ -198,37 +197,19 @@ fun ProfileFidelityScreen(
                                     .clip(CircleShape)
                                     .warmSpringClickable {
                                         accountActions.onClearErrors()
-                                        if (isGoogleOnlyAccount) {
-                                            showGoogleEmailInfo = true
-                                        } else {
-                                            draftEmail = ""
-                                            draftEmailOtp = ""
-                                            accountActions.onCancelEmailChange()
-                                            showChangeEmailDialog = true
-                                        }
+                                        draftEmail = ""
+                                        draftEmailOtp = ""
+                                        accountActions.onCancelEmailChange()
+                                        showChangeEmailDialog = true
                                     }
                                     .testTag("profile.changeEmail.button"),
                                 shape = CircleShape,
-                                color = if (isGoogleOnlyAccount) {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                }
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = stringResource(
-                                        if (isGoogleOnlyAccount) {
-                                            R.string.profile_change_email_google_badge
-                                        } else {
-                                            R.string.profile_change_email_action
-                                        }
-                                    ),
+                                    text = stringResource(R.string.profile_change_email_action),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isGoogleOnlyAccount) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
@@ -382,19 +363,6 @@ fun ProfileFidelityScreen(
         )
     }
 
-    if (showGoogleEmailInfo) {
-        AlertDialog(
-            onDismissRequest = { showGoogleEmailInfo = false },
-            title = { Text(stringResource(R.string.profile_change_email_title)) },
-            text = { Text(stringResource(R.string.auth_error_google_managed_email)) },
-            confirmButton = {
-                TextButton(onClick = { showGoogleEmailInfo = false }) {
-                    Text(stringResource(R.string.ui_common_cancel))
-                }
-            }
-        )
-    }
-
     if (showChangeEmailDialog) {
         LaunchedEffect(accountState.pendingCurrentEmailConfirmation) {
             draftEmailOtp = ""
@@ -406,7 +374,7 @@ fun ProfileFidelityScreen(
             onDraftOtpChanged = { input ->
                 draftEmailOtp = input.filter { it in '0'..'9' }.take(6)
             },
-            hasGoogleProvider = hasGoogleProvider,
+            hasGoogleProvider = hasGoogleProvider || isGoogleOnlyAccount,
             accountState = accountState,
             onSendCode = { accountActions.onRequestEmailChange(draftEmail) },
             onVerifyOtp = {

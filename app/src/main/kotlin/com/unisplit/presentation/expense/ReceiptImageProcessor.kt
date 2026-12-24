@@ -56,10 +56,11 @@ object ReceiptImageProcessor {
     @Suppress("ReturnCount")
     fun compressReceiptUri(contentResolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { stream ->
+        val openedBounds = contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            true
+        } ?: false
+        if (!openedBounds || bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }

@@ -192,19 +192,20 @@ class AccountManagementAndPasswordResetTest {
     }
 
     @Test
-    fun emailChangeRequiresVerificationAndRespectsGoogleOnlyAccounts() = runTest(testDispatcher) {
+    fun emailChangeRequiresVerificationAndSupportsGoogleAccounts() = runTest(testDispatcher) {
         val repo = FakeT12AuthRepository()
         val vm = createAccountViewModel(repo)
 
-        // Google-only account blocked cleanly
+        // Google-only account CAN request email change via OTP verification
         vm.requestEmailChange(
             newEmail = "other@example.edu",
             currentEmail = "google@example.edu",
             isGoogleOnlyAccount = true
         )
         advanceUntilIdle()
-        assertEquals(AuthError.GoogleManagedEmail, vm.state.value.emailChangeError)
-        assertNull(vm.state.value.pendingEmailChange)
+        assertNull(vm.state.value.emailChangeError)
+        assertEquals("other@example.edu", vm.state.value.pendingEmailChange)
+        vm.cancelPendingEmailChange()
 
         // Same email rejected locally
         vm.requestEmailChange(

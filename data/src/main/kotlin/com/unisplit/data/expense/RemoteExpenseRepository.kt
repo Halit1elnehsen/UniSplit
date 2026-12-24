@@ -357,6 +357,7 @@ class RemoteExpenseRepository(private val gateway: ExpenseGateway) : ExpenseRepo
         "PERIOD_CLOSED" -> ExpenseError.PeriodClosed
         "PENDING_CONFLICT" -> ExpenseError.PendingConflict
         "VERSION_CONFLICT" -> ExpenseError.VersionConflict
+        "EXPENSE_ALREADY_SETTLED" -> ExpenseError.ExpenseAlreadySettled
         "IDEMPOTENCY_CONFLICT" -> ExpenseError.IdempotencyConflict
         "NOT_FOUND" -> ExpenseError.NotFound
         "NOT_CONFIGURED" -> ExpenseError.NotConfigured

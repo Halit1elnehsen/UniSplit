@@ -1456,6 +1456,7 @@ class DashboardViewModel @Inject constructor(
     fun prepareEditExpense(expenseId: String) {
         val snapshot = mutableState.value
         val expense = snapshot.expenses.firstOrNull { it.expenseId == expenseId } ?: return
+        if (expense.isSettled) return
         val rev = expense.currentRevision
         clearExpenseMutationKeys()
         pendingReceiptRetryTarget = null
