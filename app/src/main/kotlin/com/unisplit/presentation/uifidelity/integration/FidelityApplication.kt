@@ -112,6 +112,9 @@ fun FidelityApplication(
     var selectedDebtId by rememberSaveable { mutableStateOf("") }
     var selectedExpenseId by rememberSaveable { mutableStateOf("") }
     var oweTab by rememberSaveable { mutableStateOf(true) }
+    var lastObservedHouseholdId by rememberSaveable {
+        mutableStateOf(state.household?.householdId)
+    }
     var language by rememberSaveable {
         mutableStateOf(
             FidelityLanguage.entries.firstOrNull {
@@ -204,11 +207,18 @@ fun FidelityApplication(
         )
     }
 
-    LaunchedEffect(state.household?.householdId) {
-        selectedCategory = "all"
-        selectedDebtId = ""
-        selectedExpenseId = ""
-        oweTab = true
+    LaunchedEffect(state.household?.householdId, state.isLoading) {
+        if (state.isLoading) return@LaunchedEffect
+        val currentHouseholdId = state.household?.householdId
+        if (lastObservedHouseholdId != currentHouseholdId) {
+            if (lastObservedHouseholdId != null) {
+                selectedCategory = "all"
+                selectedDebtId = ""
+                selectedExpenseId = ""
+                oweTab = true
+            }
+            lastObservedHouseholdId = currentHouseholdId
+        }
     }
 
     LaunchedEffect(state.household?.householdId, state.isLoading, state.error) {
