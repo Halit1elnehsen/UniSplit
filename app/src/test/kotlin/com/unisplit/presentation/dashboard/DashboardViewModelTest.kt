@@ -165,35 +165,46 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun `payment retry keeps key until amount or reason changes`() = runTest(dispatcher) {
-        coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
-            HouseholdBalance(
-                "house-1",
-                listOf(BalancePair("member-a", "member-b", MinorAmount(5_000))),
-                listOf(MemberBalance("member-a", -5_000), MemberBalance("member-b", 5_000))
+    fun `payment retry verifies ambiguous attempt before rotating key on definitive error`() =
+        runTest(dispatcher) {
+            coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
+                HouseholdBalance(
+                    "house-1",
+                    listOf(BalancePair("member-a", "member-b", MinorAmount(5_000))),
+                    listOf(MemberBalance("member-a", -5_000), MemberBalance("member-b", 5_000))
+                )
             )
-        )
-        val keys = mutableListOf<String>()
-        coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
-            keys += secondArg<String>()
-            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+            val keys = mutableListOf<String>()
+            var calls = 0
+            coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
+                keys += secondArg<String>()
+                calls += 1
+                if (calls <= 2) {
+                    SettlementResult.Failure(SettlementError.NetworkUnavailable)
+                } else {
+                    SettlementResult.Failure(SettlementError.InvalidInput)
+                }
+            }
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.preparePayment("member-b")
+
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            viewModel.onPaymentReasonChanged("Cash transfer")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            viewModel.onPaymentReasonChanged("Updated reason")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+
+            assertEquals(keys[0], keys[1])
+            assertEquals(keys[1], keys[2])
+            assertNotEquals(keys[2], keys[3])
+            coVerify(exactly = 4) { settlementRepository.requestSettlement(any(), any()) }
         }
-        val viewModel = createStartedViewModel()
-        advanceUntilIdle()
-        viewModel.preparePayment("member-b")
-
-        viewModel.requestPayment()
-        advanceUntilIdle()
-        viewModel.requestPayment()
-        advanceUntilIdle()
-        viewModel.onPaymentReasonChanged("Cash transfer")
-        viewModel.requestPayment()
-        advanceUntilIdle()
-
-        assertEquals(keys[0], keys[1])
-        assertNotEquals(keys[1], keys[2])
-        coVerify(exactly = 3) { settlementRepository.requestSettlement(any(), any()) }
-    }
 
     @Test
     fun `ownership transfer preserves network failure instead of reporting forbidden`() =

@@ -297,6 +297,13 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO anon, authenticated, serv
     Assert-Check ($req.Status -eq 200 -and $req.Json.ok -eq $true -and $req.Json.data.receipt_pending -eq $true) "Bob creates settlement expecting PDF receipt"
     $setId = [string]$req.Json.data.settlement_id
 
+    # Cross-RPC idempotency check: reusing same key via request_settlement (without PDF) returns IDEMPOTENCY_CONFLICT
+    $crossDup = Invoke-Rpc $bob.Token 'request_settlement' @{
+        p_household_id = $h1Id; p_receiver_member_id = $aliceM; p_amount_minor = 10000
+        p_reason = 'Havale'; p_idempotency_key = 't16-s-req1'
+    }
+    Assert-Check ($crossDup.Json.ok -eq $false -and $crossDup.Json.code -eq 'IDEMPOTENCY_CONFLICT') "Cross-RPC reuse of same idempotency key between PDF and non-PDF settlement RPCs blocked with IDEMPOTENCY_CONFLICT"
+
     # Alice CANNOT confirm before PDF upload+attach completes
     $earlyConf = Invoke-Rpc $alice.Token 'confirm_settlement' @{
         p_household_id = $h1Id; p_settlement_id = $setId; p_idempotency_key = 't16-s-early-conf'

@@ -503,6 +503,54 @@ class DashboardPaymentPdfReceiptTest {
             }
         }
 
+    @Test
+    fun `ambiguous payment verifies original attempt first even after PDF amount creditor edits`() =
+        runTest(dispatcher) {
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val capturedParams = mutableListOf<RequestSettlementParams>()
+            val capturedKeys = mutableListOf<String>()
+            var attemptNo = 0
+            coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
+                capturedParams += firstArg<RequestSettlementParams>()
+                capturedKeys += secondArg<String>()
+                attemptNo += 1
+                if (attemptNo == 1) {
+                    SettlementResult.Failure(SettlementError.NetworkUnavailable)
+                } else {
+                    SettlementResult.Success(samplePendingSettlement(settlementId))
+                }
+            }
+            coEvery {
+                settlementRepository.clearSettlementReceiptRequirement("house-1", settlementId)
+            } returns SettlementResult.Success(Unit)
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.preparePayment("member-b")
+            viewModel.onPaymentReasonChanged("Kira")
+            viewModel.onPaymentReceiptSelected(pdfBytes, "havale.pdf")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+
+            viewModel.onPaymentReceiptCleared()
+            viewModel.onPaymentAmountChanged("20.00")
+            viewModel.preparePayment("member-c")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+
+            assertEquals(2, capturedKeys.size)
+            assertEquals(capturedKeys[0], capturedKeys[1])
+            assertEquals(capturedParams[0], capturedParams[1])
+            assertTrue(capturedParams[1].expectsReceipt)
+            assertEquals("member-b", capturedParams[1].receiverMemberId)
+            assertEquals(5_000L, capturedParams[1].amount.value)
+            coVerify(exactly = 1) {
+                settlementRepository.clearSettlementReceiptRequirement("house-1", settlementId)
+            }
+            assertEquals(DashboardFeedback.PAYMENT_REQUESTED, viewModel.state.value.feedback)
+        }
+
     private fun samplePendingSettlement(settlementId: String) = SettlementRecord(
         settlementId = settlementId,
         payerMemberId = "member-a",

@@ -46,6 +46,7 @@ import com.unisplit.presentation.expense.ReceiptImageProcessor
 import com.unisplit.presentation.payment.PaymentFormDraftStore
 import com.unisplit.presentation.payment.PaymentReceiptProcessor
 import com.unisplit.presentation.payment.PendingPaymentPickSession
+import com.unisplit.presentation.payment.PersistedAmbiguousPaymentAttempt
 import com.unisplit.presentation.payment.PersistedPaymentReceiptRetryTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -272,6 +273,7 @@ class DashboardViewModel @Inject constructor(
     private var activePushToken: String? = null
     private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
     private var pendingPaymentReceiptRetryTarget: PendingPaymentReceiptRetryTarget? = null
+    private var pendingAmbiguousPaymentAttempt: PersistedAmbiguousPaymentAttempt? = null
     private var activeFormToken: String = UUID.randomUUID().toString()
     private var activePaymentFormToken: String = UUID.randomUUID().toString()
     private var pendingEarlyDelivery: EarlyReceiptDelivery? = null
@@ -289,6 +291,7 @@ class DashboardViewModel @Inject constructor(
         operationKeys.clear()
         pendingReceiptRetryTarget = null
         pendingPaymentReceiptRetryTarget = null
+        pendingAmbiguousPaymentAttempt = null
         val restored = draftStore.restoreDraft(userId)
         val baseState = if (restored != null) {
             activeFormToken = restored.formToken
@@ -358,6 +361,7 @@ class DashboardViewModel @Inject constructor(
                 uploadedStoragePath = rt.uploadedStoragePath
             )
         }
+        pendingAmbiguousPaymentAttempt = restoredPayment.ambiguousAttempt
         return baseState.copy(
             selectedCreditorMemberId = restoredPayment.selectedCreditorMemberId,
             paymentAmount = restoredPayment.amountInput,
@@ -365,6 +369,7 @@ class DashboardViewModel @Inject constructor(
             paymentReason = restoredPayment.reason,
             pendingPaymentReceipt = restoredPayment.pendingReceipt,
             hasPendingPaymentReceiptRetry = pendingPaymentReceiptRetryTarget != null ||
+                pendingAmbiguousPaymentAttempt != null ||
                 !restoredPayment.mutationIdempotencyKey.isNullOrBlank()
         )
     }
@@ -382,6 +387,7 @@ class DashboardViewModel @Inject constructor(
         operationKeys.clear()
         pendingReceiptRetryTarget = null
         pendingPaymentReceiptRetryTarget = null
+        pendingAmbiguousPaymentAttempt = null
         activeFormToken = UUID.randomUUID().toString()
         activePaymentFormToken = UUID.randomUUID().toString()
         pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
@@ -1245,6 +1251,7 @@ class DashboardViewModel @Inject constructor(
         operationKeys.clear()
         pendingReceiptRetryTarget = null
         pendingPaymentReceiptRetryTarget = null
+        pendingAmbiguousPaymentAttempt = null
         activeFormToken = UUID.randomUUID().toString()
         activePaymentFormToken = UUID.randomUUID().toString()
         pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
@@ -1793,16 +1800,27 @@ class DashboardViewModel @Inject constructor(
         refresh()
     }
 
+    private fun shouldResumePendingPayment(
+        current: DashboardUiState,
+        creditorMemberId: String
+    ): Boolean {
+        val householdId = current.household?.householdId
+        val activeRetry = pendingPaymentReceiptRetryTarget
+        val ambiguousAttempt = pendingAmbiguousPaymentAttempt
+        val opName = "request-payment-$creditorMemberId"
+        val hasSubmitRetry = operationKeys.containsKey(opName) &&
+            current.selectedCreditorMemberId == creditorMemberId
+        val hasReceiptRetry = activeRetry != null &&
+            current.selectedCreditorMemberId == creditorMemberId &&
+            (householdId == null || activeRetry.householdId == householdId)
+        val hasAmbiguous = ambiguousAttempt != null &&
+            (householdId == null || ambiguousAttempt.householdId == householdId)
+        return hasReceiptRetry || hasSubmitRetry || hasAmbiguous
+    }
+
     fun preparePayment(creditorMemberId: String) {
         val current = mutableState.value
-        val activeRetry = pendingPaymentReceiptRetryTarget
-        val opName = "request-payment-$creditorMemberId"
-        val hasPendingSubmitRetry = operationKeys.containsKey(opName) &&
-            current.selectedCreditorMemberId == creditorMemberId
-        val resumeRetryForCreditor = activeRetry != null &&
-            current.selectedCreditorMemberId == creditorMemberId &&
-            (current.household == null || activeRetry.householdId == current.household.householdId)
-        if (resumeRetryForCreditor || hasPendingSubmitRetry) {
+        if (shouldResumePendingPayment(current, creditorMemberId)) {
             mutableState.update {
                 it.copy(
                     route = DashboardRoute.PAYMENT_FORM,
@@ -1844,7 +1862,7 @@ class DashboardViewModel @Inject constructor(
     fun onPaymentAmountChanged(value: String) {
         if (pendingPaymentReceiptRetryTarget != null) return
         val snapshot = mutableState.value
-        if (snapshot.paymentAmount != value) {
+        if (pendingAmbiguousPaymentAttempt == null && snapshot.paymentAmount != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
             paymentDraftStore.clearMutationKey()
         }
@@ -1855,7 +1873,7 @@ class DashboardViewModel @Inject constructor(
     fun onPaymentReasonChanged(value: String) {
         if (pendingPaymentReceiptRetryTarget != null) return
         val snapshot = mutableState.value
-        if (snapshot.paymentReason != value) {
+        if (pendingAmbiguousPaymentAttempt == null && snapshot.paymentReason != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
             paymentDraftStore.clearMutationKey()
         }
@@ -2025,6 +2043,11 @@ class DashboardViewModel @Inject constructor(
             }
             return
         }
+        val ambiguous = pendingAmbiguousPaymentAttempt
+        if (ambiguous != null) {
+            mutate { verifyAmbiguousPaymentAttempt(ambiguous, snapshot.pendingPaymentReceipt) }
+            return
+        }
         val household = snapshot.household ?: return fail()
         val amountMinor = MoneyText.parseMinor(snapshot.paymentAmount)
             ?.takeIf {
@@ -2038,30 +2061,66 @@ class DashboardViewModel @Inject constructor(
         if (!isReplayingPreviousAttempt && (available == null || amountMinor > available)) {
             return fail()
         }
-        val request = RequestSettlementParams(
+        val key = keyFor(opName)
+        val attempt = PersistedAmbiguousPaymentAttempt(
             householdId = household.householdId,
             receiverMemberId = snapshot.selectedCreditorMemberId,
-            amount = MinorAmount(amountMinor),
+            amountMinor = amountMinor,
             reason = snapshot.paymentReason,
-            expectsReceipt = snapshot.pendingPaymentReceipt != null
+            expectsReceipt = snapshot.pendingPaymentReceipt != null,
+            idempotencyKey = key,
+            pdfFileName = snapshot.pendingPaymentReceipt?.fileName
         )
-        mutate {
-            val key = keyFor(opName)
-            paymentDraftStore.saveMutationKey(opName, key)
-            when (val result = settlementRepository.requestSettlement(request, key)) {
-                is SettlementResult.Success -> handlePaymentRequestSuccess(
-                    opName = opName,
-                    householdId = household.householdId,
-                    settlementId = result.value.settlementId,
-                    pendingPdf = snapshot.pendingPaymentReceipt
-                )
-                is SettlementResult.Failure -> {
-                    if (result.error == SettlementError.NetworkUnavailable) {
-                        mutableState.update { it.copy(hasPendingPaymentReceiptRetry = true) }
-                    }
-                    fail(result.error.toLoadError())
+        pendingAmbiguousPaymentAttempt = attempt
+        paymentDraftStore.saveMutationKey(opName, key)
+        paymentDraftStore.saveAmbiguousAttempt(attempt)
+        mutate { verifyAmbiguousPaymentAttempt(attempt, snapshot.pendingPaymentReceipt) }
+    }
+
+    private suspend fun verifyAmbiguousPaymentAttempt(
+        attempt: PersistedAmbiguousPaymentAttempt,
+        currentPendingPdf: PaymentPdfDraft?
+    ) {
+        val opName = "request-payment-${attempt.receiverMemberId}"
+        val request = RequestSettlementParams(
+            householdId = attempt.householdId,
+            receiverMemberId = attempt.receiverMemberId,
+            amount = MinorAmount(attempt.amountMinor),
+            reason = attempt.reason,
+            expectsReceipt = attempt.expectsReceipt
+        )
+        when (
+            val result = settlementRepository.requestSettlement(
+                request,
+                attempt.idempotencyKey
+            )
+        ) {
+            is SettlementResult.Success -> handlePaymentRequestSuccess(
+                opName = opName,
+                householdId = attempt.householdId,
+                settlementId = result.value.settlementId,
+                expectsReceipt = attempt.expectsReceipt,
+                fallbackPdfName = attempt.pdfFileName,
+                pendingPdf = currentPendingPdf
+            )
+            is SettlementResult.Failure -> {
+                if (result.error == SettlementError.NetworkUnavailable) {
+                    mutableState.update { it.copy(hasPendingPaymentReceiptRetry = true) }
+                } else {
+                    clearAmbiguousPaymentAttempt(opName)
                 }
+                fail(result.error.toLoadError())
             }
+        }
+    }
+
+    private fun clearAmbiguousPaymentAttempt(opName: String) {
+        pendingAmbiguousPaymentAttempt = null
+        operationKeys.remove(opName)
+        paymentDraftStore.clearMutationKey()
+        paymentDraftStore.saveAmbiguousAttempt(null)
+        mutableState.update {
+            it.copy(hasPendingPaymentReceiptRetry = pendingPaymentReceiptRetryTarget != null)
         }
     }
 
@@ -2069,17 +2128,22 @@ class DashboardViewModel @Inject constructor(
         opName: String,
         householdId: String,
         settlementId: String,
+        expectsReceipt: Boolean,
+        fallbackPdfName: String?,
         pendingPdf: PaymentPdfDraft?
     ) {
+        pendingAmbiguousPaymentAttempt = null
         operationKeys.remove(opName)
         paymentDraftStore.clearMutationKey()
-        if (pendingPdf == null) {
+        paymentDraftStore.saveAmbiguousAttempt(null)
+        if (!expectsReceipt && pendingPdf == null) {
             finishPaymentRequest()
         } else {
             val target = PendingPaymentReceiptRetryTarget(
                 householdId = householdId,
                 settlementId = settlementId,
-                fileName = pendingPdf.fileName
+                fileName =
+                pendingPdf?.fileName ?: fallbackPdfName.orEmpty().ifBlank { "dekont.pdf" }
             )
             pendingPaymentReceiptRetryTarget = target
             paymentDraftStore.saveRetryTarget(target.toPersisted())
@@ -2175,6 +2239,7 @@ class DashboardViewModel @Inject constructor(
 
     private fun finishPaymentRequest() {
         pendingPaymentReceiptRetryTarget = null
+        pendingAmbiguousPaymentAttempt = null
         activePaymentFormToken = UUID.randomUUID().toString()
         PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
         mutableState.update {

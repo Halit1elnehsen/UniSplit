@@ -14,6 +14,16 @@ internal data class PersistedPaymentReceiptRetryTarget(
     val uploadedStoragePath: String? = null
 )
 
+internal data class PersistedAmbiguousPaymentAttempt(
+    val householdId: String,
+    val receiverMemberId: String,
+    val amountMinor: Long,
+    val reason: String,
+    val expectsReceipt: Boolean,
+    val idempotencyKey: String,
+    val pdfFileName: String? = null
+)
+
 internal data class RestoredPaymentDraft(
     val formToken: String,
     val selectedCreditorMemberId: String,
@@ -24,7 +34,8 @@ internal data class RestoredPaymentDraft(
     val pendingReceiptFilePath: String?,
     val mutationOperationName: String?,
     val mutationIdempotencyKey: String?,
-    val retryTarget: PersistedPaymentReceiptRetryTarget?
+    val retryTarget: PersistedPaymentReceiptRetryTarget?,
+    val ambiguousAttempt: PersistedAmbiguousPaymentAttempt?
 )
 
 /**
@@ -75,6 +86,26 @@ internal class PaymentFormDraftStore(private val savedStateHandle: SavedStateHan
         savedStateHandle[KEY_RETRY_SETTLEMENT_ID] = target.settlementId
         savedStateHandle[KEY_RETRY_FILE_NAME] = target.fileName
         savedStateHandle[KEY_RETRY_UPLOADED_PATH] = target.uploadedStoragePath
+    }
+
+    fun saveAmbiguousAttempt(attempt: PersistedAmbiguousPaymentAttempt?) {
+        if (attempt == null) {
+            savedStateHandle[KEY_AMBIG_HOUSEHOLD_ID] = null
+            savedStateHandle[KEY_AMBIG_RECEIVER_ID] = null
+            savedStateHandle[KEY_AMBIG_AMOUNT_MINOR] = null
+            savedStateHandle[KEY_AMBIG_REASON] = null
+            savedStateHandle[KEY_AMBIG_EXPECTS_RECEIPT] = null
+            savedStateHandle[KEY_AMBIG_IDEM_KEY] = null
+            savedStateHandle[KEY_AMBIG_PDF_NAME] = null
+            return
+        }
+        savedStateHandle[KEY_AMBIG_HOUSEHOLD_ID] = attempt.householdId
+        savedStateHandle[KEY_AMBIG_RECEIVER_ID] = attempt.receiverMemberId
+        savedStateHandle[KEY_AMBIG_AMOUNT_MINOR] = attempt.amountMinor
+        savedStateHandle[KEY_AMBIG_REASON] = attempt.reason
+        savedStateHandle[KEY_AMBIG_EXPECTS_RECEIPT] = attempt.expectsReceipt
+        savedStateHandle[KEY_AMBIG_IDEM_KEY] = attempt.idempotencyKey
+        savedStateHandle[KEY_AMBIG_PDF_NAME] = attempt.pdfFileName
     }
 
     fun getPendingPdfFilePath(): String? = savedStateHandle.get<String>(KEY_PENDING_PDF_FILE)
@@ -137,7 +168,28 @@ internal class PaymentFormDraftStore(private val savedStateHandle: SavedStateHan
             pendingReceiptFilePath = filePath,
             mutationOperationName = savedStateHandle.get<String>(KEY_MUTATION_OP_NAME),
             mutationIdempotencyKey = savedStateHandle.get<String>(KEY_MUTATION_OP_KEY),
-            retryTarget = restoreRetryTarget()
+            retryTarget = restoreRetryTarget(),
+            ambiguousAttempt = restoreAmbiguousAttempt()
+        )
+    }
+
+    private fun restoreAmbiguousAttempt(): PersistedAmbiguousPaymentAttempt? {
+        val householdId = savedStateHandle.get<String>(KEY_AMBIG_HOUSEHOLD_ID)
+        val receiverId = savedStateHandle.get<String>(KEY_AMBIG_RECEIVER_ID)
+        val amountMinor = savedStateHandle.get<Long>(KEY_AMBIG_AMOUNT_MINOR)
+        val idempotencyKey = savedStateHandle.get<String>(KEY_AMBIG_IDEM_KEY)
+        val hasStrings = !householdId.isNullOrBlank() &&
+            !receiverId.isNullOrBlank() &&
+            !idempotencyKey.isNullOrBlank()
+        if (!hasStrings || amountMinor == null || amountMinor <= 0L) return null
+        return PersistedAmbiguousPaymentAttempt(
+            householdId = householdId!!,
+            receiverMemberId = receiverId!!,
+            amountMinor = amountMinor,
+            reason = savedStateHandle.get<String>(KEY_AMBIG_REASON).orEmpty(),
+            expectsReceipt = savedStateHandle.get<Boolean>(KEY_AMBIG_EXPECTS_RECEIPT) == true,
+            idempotencyKey = idempotencyKey!!,
+            pdfFileName = savedStateHandle.get<String>(KEY_AMBIG_PDF_NAME)
         )
     }
 
@@ -168,6 +220,7 @@ internal class PaymentFormDraftStore(private val savedStateHandle: SavedStateHan
         clearPendingPickSession()
         clearMutationKey()
         saveRetryTarget(null)
+        saveAmbiguousAttempt(null)
         return oldFile
     }
 
@@ -189,5 +242,12 @@ internal class PaymentFormDraftStore(private val savedStateHandle: SavedStateHan
         private const val KEY_RETRY_SETTLEMENT_ID = "t16_retry_settlement_id"
         private const val KEY_RETRY_FILE_NAME = "t16_retry_file_name"
         private const val KEY_RETRY_UPLOADED_PATH = "t16_retry_uploaded_path"
+        private const val KEY_AMBIG_HOUSEHOLD_ID = "t16_ambig_household_id"
+        private const val KEY_AMBIG_RECEIVER_ID = "t16_ambig_receiver_id"
+        private const val KEY_AMBIG_AMOUNT_MINOR = "t16_ambig_amount_minor"
+        private const val KEY_AMBIG_REASON = "t16_ambig_reason"
+        private const val KEY_AMBIG_EXPECTS_RECEIPT = "t16_ambig_expects_receipt"
+        private const val KEY_AMBIG_IDEM_KEY = "t16_ambig_idem_key"
+        private const val KEY_AMBIG_PDF_NAME = "t16_ambig_pdf_name"
     }
 }

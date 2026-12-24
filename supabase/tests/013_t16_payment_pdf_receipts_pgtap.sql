@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(16);
+SELECT plan(17);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user uuid) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -243,7 +243,27 @@ SELECT ok(
     'T15 former member who left household is denied PDF receipt access while active party retains access'
 );
 
--- T16: RPC EXECUTE privileges are authenticated-only
+-- T16: Cross-RPC idempotency key reuse between request_settlement_with_receipt and request_settlement is rejected (no duplicate settlement)
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.create_expense(
+    :'h1_id'::uuid, :'m1_id'::uuid, :'cat_id'::uuid, 20000, :'today_ist'::date,
+    'equal', jsonb_build_array(:'m1_id'::text, :'m3_id'::text), 'Fatura', 't16-exp-cross'
+) AS r_exp_cross \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000003'::uuid);
+SELECT public.request_settlement_with_receipt(:'h1_id'::uuid, :'m1_id'::uuid, 4000, 'Cross1', 't16-cross-key-1') AS r_cross_pdf \gset
+SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 4000, 'Cross1', 't16-cross-key-1') AS r_cross_plain \gset
+SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 4000, 'Cross2', 't16-cross-key-2') AS r_cross_plain2 \gset
+SELECT public.request_settlement_with_receipt(:'h1_id'::uuid, :'m1_id'::uuid, 4000, 'Cross2', 't16-cross-key-2') AS r_cross_pdf2 \gset
+SELECT ok(
+    (:'r_cross_pdf'::jsonb ->> 'ok') = 'true'
+    AND (:'r_cross_plain'::jsonb ->> 'code') = 'IDEMPOTENCY_CONFLICT'
+    AND (:'r_cross_plain2'::jsonb ->> 'ok') = 'true'
+    AND (:'r_cross_pdf2'::jsonb ->> 'code') = 'IDEMPOTENCY_CONFLICT'
+    AND (SELECT count(*) = 2 FROM public.settlements WHERE household_id = :'h1_id'::uuid AND payer_member_id = :'m3_id'::uuid),
+    'T16 cross-RPC idempotency key reuse between PDF and non-PDF settlement RPCs returns IDEMPOTENCY_CONFLICT without duplicates'
+);
+
+-- T17: RPC EXECUTE privileges are authenticated-only
 SELECT ok(
     has_function_privilege('authenticated', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
@@ -251,7 +271,7 @@ SELECT ok(
     AND NOT has_function_privilege('anon', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE'),
-    'T16 T16 settlement receipt RPC EXECUTE privileges are authenticated-only'
+    'T17 T16 settlement receipt RPC EXECUTE privileges are authenticated-only'
 );
 
 SELECT * FROM finish();

@@ -192,7 +192,7 @@ BEGIN
     );
     v_replay := unisplit_security.household_replay(
         v_user,
-        'request_settlement_with_receipt',
+        'request_settlement',
         p_idempotency_key,
         v_hash
     );
@@ -275,7 +275,7 @@ BEGIN
     );
     RETURN unisplit_security.household_save(
         v_user,
-        'request_settlement_with_receipt',
+        'request_settlement',
         p_idempotency_key,
         v_hash,
         v_response
