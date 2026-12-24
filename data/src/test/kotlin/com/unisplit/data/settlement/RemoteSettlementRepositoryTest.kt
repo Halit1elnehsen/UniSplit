@@ -199,6 +199,10 @@ class RemoteSettlementRepositoryTest {
                         put("ok", false)
                         put("code", "RECEIPT_ALREADY_ATTACHED")
                     }
+                    "clear_settlement_receipt_requirement" -> buildJsonObject {
+                        put("ok", true)
+                        put("data", buildJsonObject { put("receipt_pending", false) })
+                    }
                     else -> error("Unexpected RPC $name")
                 }
             }
@@ -223,6 +227,10 @@ class RemoteSettlementRepositoryTest {
         assertEquals(
             SettlementResult.Failure(SettlementError.ReceiptAlreadyAttached),
             repository.attachSettlementReceipt("h-1", "s-1", "p", "a.pdf")
+        )
+        assertEquals(
+            SettlementResult.Success(Unit),
+            repository.clearSettlementReceiptRequirement("h-1", "s-1")
         )
     }
 }

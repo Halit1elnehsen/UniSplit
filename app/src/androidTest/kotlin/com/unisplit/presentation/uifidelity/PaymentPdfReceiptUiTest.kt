@@ -158,4 +158,48 @@ class PaymentPdfReceiptUiTest {
             .performClick()
         assertEquals(0, confirmClicks)
     }
+
+    @Test
+    fun paymentFormKeepsSubmitEnabledForFullDebtReceiptRetryWhenPayableIsZero() {
+        var submitClicks = 0
+        val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+        val fullReservedCreditor = FidelityDebtPairUi(
+            otherMemberId = "m-1",
+            otherName = "Ali",
+            iOwe = true,
+            totalAmountMinor = 10_000L,
+            rolloverMinor = 0L,
+            pendingReservedMinor = 10_000L,
+            payableMinor = 0L,
+            note = ""
+        )
+
+        composeRule.setContent {
+            UniSplitFidelityTheme(darkTheme = false, isRtl = false) {
+                PaymentFormFidelityScreen(
+                    creditors = listOf(fullReservedCreditor),
+                    selectedCreditorId = "m-1",
+                    isFullPayment = true,
+                    amountInput = "100.00",
+                    note = "Tam borc",
+                    isSubmitting = false,
+                    onBack = {},
+                    onSelectCreditor = {},
+                    onModeChanged = {},
+                    onAmountChanged = {},
+                    onNoteChanged = {},
+                    onSubmit = { submitClicks += 1 },
+                    pendingReceiptFileName = "tam_borc.pdf",
+                    pendingReceiptSizeBytes = pdfBytes.size,
+                    pendingReceiptBytes = pdfBytes,
+                    onPickReceipt = {},
+                    onClearReceipt = {},
+                    isRetryingReceiptUpload = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("payment.form.submit").assertIsDisplayed().performClick()
+        assertEquals(1, submitClicks)
+    }
 }

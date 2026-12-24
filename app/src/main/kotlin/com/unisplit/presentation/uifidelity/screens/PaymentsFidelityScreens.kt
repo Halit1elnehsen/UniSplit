@@ -467,7 +467,8 @@ fun PaymentFormFidelityScreen(
     pendingReceiptSizeBytes: Int? = null,
     pendingReceiptBytes: ByteArray? = null,
     onPickReceipt: (() -> Unit)? = null,
-    onClearReceipt: (() -> Unit)? = null
+    onClearReceipt: (() -> Unit)? = null,
+    isRetryingReceiptUpload: Boolean = false
 ) {
     val ext = LocalUniSplitColors.current
     var showLocalPdfPreview by remember { mutableStateOf(false) }
@@ -653,8 +654,9 @@ fun PaymentFormFidelityScreen(
                 WarmPrimaryButton(
                     text = stringResource(R.string.ui_pay_send_approval),
                     onClick = onSubmit,
-                    enabled = !isSubmitting && (active?.payableMinor ?: 0L) > 0L,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = !isSubmitting &&
+                        (isRetryingReceiptUpload || (active?.payableMinor ?: 0L) > 0L),
+                    modifier = Modifier.fillMaxWidth().testTag("payment.form.submit")
                 )
             }
         }

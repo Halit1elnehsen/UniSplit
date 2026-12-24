@@ -343,6 +343,129 @@ class DashboardPaymentPdfReceiptTest {
         assertEquals(null, viewModel.state.value.viewingPaymentReceipt)
     }
 
+    @Test
+    fun `removing PDF after upload failure clears receipt requirement on backend`() =
+        runTest(dispatcher) {
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            coEvery { settlementRepository.requestSettlement(any(), any()) } returns
+                SettlementResult.Success(
+                    SettlementRecord(
+                        settlementId = settlementId,
+                        payerMemberId = "member-a",
+                        receiverMemberId = "member-b",
+                        amount = MinorAmount(5_000L),
+                        status = "pending",
+                        receiptPending = true
+                    )
+                )
+            coEvery {
+                settlementRepository.uploadSettlementReceipt("house-1", settlementId, pdfBytes)
+            } returns SettlementResult.Failure(SettlementError.NetworkUnavailable)
+            coEvery {
+                settlementRepository.clearSettlementReceiptRequirement("house-1", settlementId)
+            } returns SettlementResult.Success(Unit)
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.preparePayment("member-b")
+            viewModel.onPaymentReceiptSelected(pdfBytes, "havale.pdf")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.hasPendingPaymentReceiptRetry)
+
+            viewModel.onPaymentReceiptCleared()
+            viewModel.requestPayment()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.hasPendingPaymentReceiptRetry)
+            assertEquals(DashboardFeedback.PAYMENT_REQUESTED, viewModel.state.value.feedback)
+            coVerify(exactly = 1) { settlementRepository.requestSettlement(any(), any()) }
+            coVerify(exactly = 1) {
+                settlementRepository.clearSettlementReceiptRequirement("house-1", settlementId)
+            }
+        }
+
+    @Test
+    fun `re-entering payment form after upload failure resumes retry without duplicate`() =
+        runTest(dispatcher) {
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val storagePath = sampleReceiptStoragePath()
+            coEvery { settlementRepository.requestSettlement(any(), any()) } returns
+                SettlementResult.Success(
+                    SettlementRecord(
+                        settlementId = settlementId,
+                        payerMemberId = "member-a",
+                        receiverMemberId = "member-b",
+                        amount = MinorAmount(5_000L),
+                        status = "pending",
+                        receiptPending = true
+                    )
+                )
+            coEvery {
+                settlementRepository.uploadSettlementReceipt("house-1", settlementId, pdfBytes)
+            } returnsMany listOf(
+                SettlementResult.Failure(SettlementError.NetworkUnavailable),
+                SettlementResult.Success(storagePath)
+            )
+            coEvery {
+                settlementRepository.attachSettlementReceipt(
+                    "house-1",
+                    settlementId,
+                    storagePath,
+                    "havale.pdf"
+                )
+            } returns SettlementResult.Success(Unit)
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.preparePayment("member-b")
+            viewModel.onPaymentReceiptSelected(pdfBytes, "havale.pdf")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.hasPendingPaymentReceiptRetry)
+
+            // User goes back and opens payment form again for the same creditor
+            viewModel.preparePayment("member-b")
+            assertTrue(viewModel.state.value.hasPendingPaymentReceiptRetry)
+            assertEquals("havale.pdf", viewModel.state.value.pendingPaymentReceipt?.fileName)
+
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertEquals(DashboardFeedback.PAYMENT_REQUESTED, viewModel.state.value.feedback)
+            coVerify(exactly = 1) { settlementRepository.requestSettlement(any(), any()) }
+            coVerify(exactly = 1) {
+                settlementRepository.attachSettlementReceipt(any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `process death after requestSettlement network error reuses exact idempotency key`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val keys = mutableListOf<String>()
+            coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
+                keys += secondArg<String>()
+                SettlementResult.Failure(SettlementError.NetworkUnavailable)
+            }
+
+            val firstVm = createStartedViewModel(savedState)
+            advanceUntilIdle()
+            firstVm.preparePayment("member-b")
+            firstVm.onPaymentReasonChanged("Kira")
+            firstVm.requestPayment()
+            advanceUntilIdle()
+
+            val restoredVm = createStartedViewModel(savedState)
+            advanceUntilIdle()
+            restoredVm.requestPayment()
+            advanceUntilIdle()
+
+            assertEquals(2, keys.size)
+            assertEquals(keys[0], keys[1])
+        }
+
     private fun sampleReceiptStoragePath(): String = "11111111-1111-4111-8111-111111111111/" +
         "22222222-2222-4222-8222-222222222222/" +
         "33333333-3333-4333-8333-333333333333.pdf"

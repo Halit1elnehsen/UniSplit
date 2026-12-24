@@ -1,5 +1,6 @@
 package com.unisplit.domain.settlement
 
+@Suppress("TooManyFunctions")
 interface SettlementRepository {
     suspend fun requestSettlement(
         params: RequestSettlementParams,
@@ -56,6 +57,11 @@ interface SettlementRepository {
         settlementId: String,
         storagePath: String,
         fileName: String
+    ): SettlementResult<Unit> = SettlementResult.Failure(SettlementError.NotConfigured)
+
+    suspend fun clearSettlementReceiptRequirement(
+        householdId: String,
+        settlementId: String
     ): SettlementResult<Unit> = SettlementResult.Failure(SettlementError.NotConfigured)
 
     suspend fun downloadSettlementReceipt(storagePath: String): SettlementResult<ByteArray> =

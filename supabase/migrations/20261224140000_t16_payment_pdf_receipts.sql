@@ -84,7 +84,38 @@ CREATE POLICY settlement_receipts_insert_payer
         )
     );
 
--- Only the authorized settlement parties (payer or receiver) may download the PDF receipt.
+-- Helper used by Storage SELECT policy: allows reading ONLY the exact PDF
+-- that is actually attached in unisplit_security.settlement_receipts, and ONLY
+-- by the authorized settlement payer or receiver.
+CREATE OR REPLACE FUNCTION public.can_read_settlement_receipt(
+    p_object_name text
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT p_object_name IS NOT NULL
+       AND lower(p_object_name) ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.pdf$'
+       AND EXISTS (
+           SELECT 1
+             FROM unisplit_security.settlement_receipts sr
+             JOIN public.settlements s
+               ON s.household_id = sr.household_id
+              AND s.id = sr.settlement_id
+            WHERE sr.household_id = split_part(lower(p_object_name), '/', 1)::uuid
+              AND sr.settlement_id = split_part(lower(p_object_name), '/', 2)::uuid
+              AND sr.storage_path = lower(p_object_name)
+              AND (
+                  unisplit_security.is_own_member(s.household_id, s.payer_member_id)
+                  OR unisplit_security.is_own_member(s.household_id, s.receiver_member_id)
+              )
+       );
+$$;
+
+-- Only the authorized settlement parties (payer or receiver) may download the
+-- PDF receipt that is actually attached to the settlement.
 DROP POLICY IF EXISTS settlement_receipts_select_party ON storage.objects;
 CREATE POLICY settlement_receipts_select_party
     ON storage.objects
@@ -92,17 +123,7 @@ CREATE POLICY settlement_receipts_select_party
     TO authenticated
     USING (
         bucket_id = 'settlement-receipts'
-        AND name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.pdf$'
-        AND EXISTS (
-            SELECT 1
-              FROM public.settlements s
-             WHERE s.household_id = split_part(name, '/', 1)::uuid
-               AND s.id = split_part(name, '/', 2)::uuid
-               AND (
-                   unisplit_security.is_own_member(s.household_id, s.payer_member_id)
-                   OR unisplit_security.is_own_member(s.household_id, s.receiver_member_id)
-               )
-        )
+        AND public.can_read_settlement_receipt(name)
     );
 
 -- ============================================================================
@@ -463,20 +484,6 @@ BEGIN
         RETURN unisplit_security.household_error('FORBIDDEN');
     END IF;
 
-    IF v_status <> 'pending' THEN
-        RETURN unisplit_security.household_error('INVALID_INPUT');
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1
-          FROM storage.objects o
-         WHERE o.bucket_id = 'settlement-receipts'
-           AND o.name = v_path
-           AND o.owner = v_user
-    ) THEN
-        RETURN unisplit_security.household_error('RECEIPT_NOT_FOUND');
-    END IF;
-
     SELECT sr.storage_path, sr.file_name
       INTO v_existing_path, v_existing_file_name
       FROM unisplit_security.settlement_receipts sr
@@ -495,6 +502,20 @@ BEGIN
             );
         END IF;
         RETURN unisplit_security.household_error('RECEIPT_ALREADY_ATTACHED');
+    END IF;
+
+    IF v_status <> 'pending' THEN
+        RETURN unisplit_security.household_error('INVALID_INPUT');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM storage.objects o
+         WHERE o.bucket_id = 'settlement-receipts'
+           AND o.name = v_path
+           AND o.owner = v_user
+    ) THEN
+        RETURN unisplit_security.household_error('RECEIPT_NOT_FOUND');
     END IF;
 
     INSERT INTO unisplit_security.settlement_receipts (
@@ -597,21 +618,109 @@ BEGIN
 END;
 $$;
 
+-- ============================================================================
+-- RPC: clear_settlement_receipt_requirement
+-- Allows the payer of a pending settlement to opt out of attaching a PDF after
+-- an upload failure so the receiver is never permanently blocked from approving.
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.clear_settlement_receipt_requirement(
+    p_household_id uuid,
+    p_settlement_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_user uuid := unisplit_security.household_actor();
+    v_actor_member uuid;
+    v_payer uuid;
+    v_status text;
+BEGIN
+    IF v_user IS NULL OR NOT EXISTS (
+        SELECT 1 FROM public.profiles WHERE id = v_user AND deleted_at IS NULL
+    ) THEN
+        RETURN unisplit_security.household_error('AUTH_REQUIRED');
+    END IF;
+
+    IF p_household_id IS NULL OR p_settlement_id IS NULL THEN
+        RETURN unisplit_security.household_error('INVALID_INPUT');
+    END IF;
+
+    PERFORM unisplit_security.lock_household_actor(v_user);
+    v_actor_member := unisplit_security.active_household_member(p_household_id, v_user);
+    IF v_actor_member IS NULL THEN
+        RETURN unisplit_security.household_error('FORBIDDEN');
+    END IF;
+
+    IF NOT unisplit_security.lock_household(p_household_id) THEN
+        RETURN unisplit_security.household_error('FORBIDDEN');
+    END IF;
+
+    SELECT s.payer_member_id, s.status
+      INTO v_payer, v_status
+      FROM public.settlements s
+     WHERE s.household_id = p_household_id
+       AND s.id = p_settlement_id
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN unisplit_security.household_error('NOT_FOUND');
+    END IF;
+
+    IF v_actor_member <> v_payer THEN
+        RETURN unisplit_security.household_error('FORBIDDEN');
+    END IF;
+
+    IF v_status <> 'pending' THEN
+        RETURN unisplit_security.household_error('INVALID_INPUT');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM unisplit_security.settlement_receipts sr
+         WHERE sr.household_id = p_household_id
+           AND sr.settlement_id = p_settlement_id
+    ) THEN
+        UPDATE public.settlements
+           SET expects_receipt = false
+         WHERE household_id = p_household_id
+           AND id = p_settlement_id;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'data', jsonb_build_object(
+            'settlement_id', p_settlement_id,
+            'receipt_pending', false
+        )
+    );
+END;
+$$;
+
+ALTER FUNCTION public.can_read_settlement_receipt(text) OWNER TO postgres;
 ALTER FUNCTION public.request_settlement_with_receipt(uuid, uuid, bigint, text, text) OWNER TO postgres;
 ALTER FUNCTION public.confirm_settlement(uuid, uuid, text) OWNER TO postgres;
 ALTER FUNCTION public.attach_settlement_receipt(uuid, uuid, text, text) OWNER TO postgres;
+ALTER FUNCTION public.clear_settlement_receipt_requirement(uuid, uuid) OWNER TO postgres;
 ALTER FUNCTION public.list_household_settlements(uuid, integer, integer) OWNER TO postgres;
 
 REVOKE ALL ON FUNCTION
+    public.can_read_settlement_receipt(text),
     public.request_settlement_with_receipt(uuid, uuid, bigint, text, text),
     public.confirm_settlement(uuid, uuid, text),
     public.attach_settlement_receipt(uuid, uuid, text, text),
+    public.clear_settlement_receipt_requirement(uuid, uuid),
     public.list_household_settlements(uuid, integer, integer)
 FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION
+    public.can_read_settlement_receipt(text),
     public.request_settlement_with_receipt(uuid, uuid, bigint, text, text),
     public.confirm_settlement(uuid, uuid, text),
     public.attach_settlement_receipt(uuid, uuid, text, text),
+    public.clear_settlement_receipt_requirement(uuid, uuid),
     public.list_household_settlements(uuid, integer, integer)
 TO authenticated;

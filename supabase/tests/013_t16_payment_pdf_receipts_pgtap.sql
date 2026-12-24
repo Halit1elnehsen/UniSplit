@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(13);
+SELECT plan(15);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user uuid) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -174,35 +174,71 @@ SELECT ok(
     'T10 Storage RLS policies settlement_receipts_select_party and settlement_receipts_insert_payer are installed'
 );
 
--- T11: After PDF attach, receiver confirms cleanly and late receipt attachment is rejected
+-- T11: After PDF attach, receiver confirms cleanly; same-path re-attach stays ok=true even after confirmation,
+-- while attaching a different path returns RECEIPT_ALREADY_ATTACHED
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
 SELECT public.confirm_settlement(:'h1_id'::uuid, :'s1_id'::uuid, 't16-conf-1') AS r_conf \gset
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
+SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'banka_dekont.pdf') AS r_same_after_conf \gset
+SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'second_path', 'late_diff.pdf') AS r_diff_after_conf \gset
 SELECT ok(
     (:'r_conf'::jsonb ->> 'ok') = 'true'
-    AND (public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'late.pdf') ->> 'code') = 'INVALID_INPUT',
-    'T11 receiver confirms after PDF attach and confirmed settlement rejects late attachment'
+    AND (:'r_same_after_conf'::jsonb ->> 'ok') = 'true'
+    AND (:'r_diff_after_conf'::jsonb ->> 'code') = 'RECEIPT_ALREADY_ATTACHED',
+    'T11 confirmed settlement replays ok=true for same attached PDF and rejects different PDF with RECEIPT_ALREADY_ATTACHED'
 );
 
--- T12: Standard settlement without PDF (expects_receipt = false) can be confirmed immediately
+-- T12: Standard settlement without PDF (expects_receipt = false) confirms immediately, and late new attachment is rejected
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
-SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 5000, 'Nakit', 't16-set-2') AS r_set2 \gset
+SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 2500, 'Nakit', 't16-set-2') AS r_set2 \gset
 SELECT (:'r_set2'::jsonb #>> '{data,settlement_id}')::uuid AS s2_id \gset
+SELECT lower(:'h1_id'::text) || '/' || lower(:'s2_id'::text) || '/33333333-3333-4333-8333-333333333333.pdf' AS late_s2_path \gset
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
 SELECT public.confirm_settlement(:'h1_id'::uuid, :'s2_id'::uuid, 't16-conf-2') AS r_conf2 \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
 SELECT ok(
     (:'r_set2'::jsonb ->> 'ok') = 'true'
-    AND (:'r_conf2'::jsonb ->> 'ok') = 'true',
-    'T12 standard settlement without receipt still confirms immediately without PDF'
+    AND (:'r_conf2'::jsonb ->> 'ok') = 'true'
+    AND (public.attach_settlement_receipt(:'h1_id'::uuid, :'s2_id'::uuid, :'late_s2_path', 'late.pdf') ->> 'code') = 'INVALID_INPUT',
+    'T12 standard settlement confirms immediately and rejects late new receipt attachment'
 );
 
--- T13: request_settlement_with_receipt and attach_settlement_receipt are authenticated-only
+-- T13: clear_settlement_receipt_requirement unblocks receiver when payer removes PDF after upload failure
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
+SELECT public.request_settlement_with_receipt(:'h1_id'::uuid, :'m1_id'::uuid, 2500, 'Opt-out', 't16-set-3') AS r_set3 \gset
+SELECT (:'r_set3'::jsonb #>> '{data,settlement_id}')::uuid AS s3_id \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.clear_settlement_receipt_requirement(:'h1_id'::uuid, :'s3_id'::uuid) AS r_recv_clear \gset
+SELECT public.confirm_settlement(:'h1_id'::uuid, :'s3_id'::uuid, 't16-conf-3-early') AS r_s3_blocked \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
+SELECT public.clear_settlement_receipt_requirement(:'h1_id'::uuid, :'s3_id'::uuid) AS r_payer_clear \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.confirm_settlement(:'h1_id'::uuid, :'s3_id'::uuid, 't16-conf-3-ok') AS r_s3_confirmed \gset
+SELECT ok(
+    (:'r_recv_clear'::jsonb ->> 'code') = 'FORBIDDEN'
+    AND (:'r_s3_blocked'::jsonb ->> 'code') = 'RECEIPT_UPLOAD_PENDING'
+    AND (:'r_payer_clear'::jsonb ->> 'ok') = 'true'
+    AND (:'r_s3_confirmed'::jsonb ->> 'ok') = 'true',
+    'T13 payer clear_settlement_receipt_requirement unblocks receiver approval while receiver cannot clear it'
+);
+
+-- T14: can_read_settlement_receipt allows receiver ONLY for attached PDF, denying unattached upload
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT ok(
+    public.can_read_settlement_receipt(:'valid_path') = true
+    AND public.can_read_settlement_receipt(:'second_path') = false,
+    'T14 receiver can read ONLY the attached PDF (unattached upload in same folder is denied)'
+);
+
+-- T15: RPC EXECUTE privileges are authenticated-only
 SELECT ok(
     has_function_privilege('authenticated', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
-    AND NOT has_function_privilege('anon', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE'),
-    'T13 request_settlement_with_receipt and attach_settlement_receipt EXECUTE privileges are authenticated-only'
+    AND NOT has_function_privilege('anon', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE'),
+    'T15 T16 settlement receipt RPC EXECUTE privileges are authenticated-only'
 );
 
 SELECT * FROM finish();

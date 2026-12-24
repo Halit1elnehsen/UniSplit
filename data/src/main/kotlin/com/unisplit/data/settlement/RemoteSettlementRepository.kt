@@ -215,6 +215,17 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
         }
     ) { Unit }
 
+    override suspend fun clearSettlementReceiptRequirement(
+        householdId: String,
+        settlementId: String
+    ): SettlementResult<Unit> = execute(
+        "clear_settlement_receipt_requirement",
+        buildJsonObject {
+            put("p_household_id", householdId.trim().lowercase())
+            put("p_settlement_id", settlementId.trim().lowercase())
+        }
+    ) { Unit }
+
     override suspend fun downloadSettlementReceipt(
         storagePath: String
     ): SettlementResult<ByteArray> {

@@ -571,7 +571,15 @@ fun FidelityApplication(
                             onOpenReceipt = actions.onOpenSettlementReceipt
                         )
                         FidelityRoute.PAYMENT_FORM -> PaymentFormFidelityScreen(
-                            creditors = debts.filter { it.iOwe && it.payableMinor > 0L },
+                            creditors = debts.filter {
+                                it.iOwe && (
+                                    it.payableMinor > 0L ||
+                                        (
+                                            state.hasPendingPaymentReceiptRetry &&
+                                                it.otherMemberId == state.selectedCreditorMemberId
+                                            )
+                                    )
+                            },
                             selectedCreditorId = state.selectedCreditorMemberId,
                             isFullPayment = state.paymentAmount ==
                                 MoneyText.formatInput(state.availablePaymentMinor),
@@ -598,7 +606,8 @@ fun FidelityApplication(
                             pendingReceiptSizeBytes = state.pendingPaymentReceipt?.sizeBytes,
                             pendingReceiptBytes = state.pendingPaymentReceipt?.bytes,
                             onPickReceipt = actions.onPickPaymentReceipt,
-                            onClearReceipt = actions.onClearPaymentReceipt
+                            onClearReceipt = actions.onClearPaymentReceipt,
+                            isRetryingReceiptUpload = state.hasPendingPaymentReceiptRetry
                         )
                         FidelityRoute.PAYMENT_CORRECTION -> UnavailableFidelityScreen(
                             title = stringResource(R.string.ui_pay_correction_title),

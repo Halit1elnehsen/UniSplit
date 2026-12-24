@@ -225,6 +225,7 @@ data class DashboardUiState(
     val paymentReason: String = "",
     val availablePaymentMinor: Long = 0L,
     val pendingPaymentReceipt: PaymentPdfDraft? = null,
+    val hasPendingPaymentReceiptRetry: Boolean = false,
     val loadedPaymentReceipts: Map<String, ByteArray> = emptyMap(),
     val viewingPaymentReceipt: ViewingPaymentPdf? = null,
     val error: DashboardLoadError? = null,
@@ -362,7 +363,8 @@ class DashboardViewModel @Inject constructor(
             paymentAmount = restoredPayment.amountInput,
             availablePaymentMinor = restoredPayment.availablePaymentMinor,
             paymentReason = restoredPayment.reason,
-            pendingPaymentReceipt = restoredPayment.pendingReceipt
+            pendingPaymentReceipt = restoredPayment.pendingReceipt,
+            hasPendingPaymentReceiptRetry = pendingPaymentReceiptRetryTarget != null
         )
     }
 
@@ -1791,9 +1793,24 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun preparePayment(creditorMemberId: String) {
+        val current = mutableState.value
+        val activeRetry = pendingPaymentReceiptRetryTarget
+        val resumeRetryForCreditor = activeRetry != null &&
+            current.selectedCreditorMemberId == creditorMemberId &&
+            (current.household == null || activeRetry.householdId == current.household.householdId)
+        if (resumeRetryForCreditor) {
+            mutableState.update {
+                it.copy(
+                    route = DashboardRoute.PAYMENT_FORM,
+                    hasPendingPaymentReceiptRetry = true,
+                    actionError = null,
+                    feedback = null
+                )
+            }
+            return
+        }
         val debt = currentDebtTo(creditorMemberId) ?: 0L
         val amount = if (debt > 0L) MoneyText.formatInput(debt) else ""
-        val current = mutableState.value
         val changed = current.selectedCreditorMemberId != creditorMemberId ||
             current.paymentAmount != amount ||
             current.paymentReason.isNotEmpty()
@@ -1812,6 +1829,7 @@ class DashboardViewModel @Inject constructor(
                 availablePaymentMinor = debt,
                 paymentReason = "",
                 pendingPaymentReceipt = null,
+                hasPendingPaymentReceiptRetry = false,
                 actionError = null,
                 feedback = null
             )
@@ -1820,6 +1838,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onPaymentAmountChanged(value: String) {
+        if (pendingPaymentReceiptRetryTarget != null) return
         val snapshot = mutableState.value
         if (snapshot.paymentAmount != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
@@ -1830,6 +1849,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onPaymentReasonChanged(value: String) {
+        if (pendingPaymentReceiptRetryTarget != null) return
         val snapshot = mutableState.value
         if (snapshot.paymentReason != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
@@ -2049,7 +2069,18 @@ class DashboardViewModel @Inject constructor(
         pending: PaymentPdfDraft?
     ) {
         if (pending == null && target.uploadedStoragePath.isNullOrBlank()) {
-            finishPaymentRequest()
+            when (
+                val cleared = settlementRepository.clearSettlementReceiptRequirement(
+                    householdId = target.householdId,
+                    settlementId = target.settlementId
+                )
+            ) {
+                is SettlementResult.Success -> finishPaymentRequest()
+                is SettlementResult.Failure -> failPaymentReceiptAttach(
+                    target = target,
+                    error = cleared.error.toLoadError()
+                )
+            }
             return
         }
         val storagePath = resolvePaymentReceiptStoragePath(target, pending) ?: return
@@ -2111,6 +2142,7 @@ class DashboardViewModel @Inject constructor(
         paymentDraftStore.saveRetryTarget(target.toPersisted())
         mutableState.update {
             it.copy(
+                hasPendingPaymentReceiptRetry = true,
                 actionError = error,
                 feedback = feedback
             )
@@ -2125,6 +2157,7 @@ class DashboardViewModel @Inject constructor(
         mutableState.update {
             it.copy(
                 pendingPaymentReceipt = null,
+                hasPendingPaymentReceiptRetry = false,
                 paymentReason = "",
                 route = DashboardRoute.PAYMENTS,
                 feedback = DashboardFeedback.PAYMENT_REQUESTED

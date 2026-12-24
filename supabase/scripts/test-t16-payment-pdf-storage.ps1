@@ -349,14 +349,20 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO anon, authenticated, serv
     }
     Assert-Check ($att1.Json.ok -eq $true -and $attDiff.Json.ok -eq $false -and $attDiff.Json.code -eq 'RECEIPT_ALREADY_ATTACHED') "Payer attaches PDF 1 and different PDF 2 is rejected with RECEIPT_ALREADY_ATTACHED"
 
-    # Real Storage download: Payer (Bob) & Receiver (Alice) ALLOWED
+    # Real Storage download: Payer (Bob) & Receiver (Alice) ALLOWED for ATTACHED PDF 1
     $bobDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path1" 'GET' @{
         'apikey' = $anonKey; 'Authorization' = "Bearer $($bob.Token)"
     }
     $aliceDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path1" 'GET' @{
         'apikey' = $anonKey; 'Authorization' = "Bearer $($alice.Token)"
     }
-    Assert-Check ($bobDl.Status -eq 200 -and $aliceDl.Status -eq 200 -and $aliceDl.Bytes.Length -eq $pdfBytes.Length) "Payer and Receiver download exact PDF bytes from private Storage"
+    Assert-Check ($bobDl.Status -eq 200 -and $aliceDl.Status -eq 200 -and $aliceDl.Bytes.Length -eq $pdfBytes.Length) "Payer and Receiver download exact attached PDF 1 bytes from private Storage"
+
+    # Real Storage download: Receiver (Alice) DENIED for UNATTACHED PDF 2 in the same settlement folder
+    $aliceUnattachedDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path2" 'GET' @{
+        'apikey' = $anonKey; 'Authorization' = "Bearer $($alice.Token)"
+    }
+    Assert-Check ($aliceUnattachedDl.Status -ge 400) "Receiver denied download of unattached PDF 2 (HTTP $($aliceUnattachedDl.Status))"
 
     # Real Storage download: 3rd member (Carol), Outsider (Dave), and Anon DENIED
     $carolDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path1" 'GET' @{
@@ -372,11 +378,14 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO anon, authenticated, serv
     $carolSeesPath = $carolList.Json.data.settlements[0].receipt_path
     Assert-Check ($carolDl.Status -ge 400 -and $daveDl.Status -ge 400 -and $anonDl.Status -ge 400 -and $null -eq $carolSeesPath) "3rd member (HTTP $($carolDl.Status)), outsider (HTTP $($daveDl.Status)), and anon (HTTP $($anonDl.Status)) denied Storage download + null receipt_path"
 
-    # Receiver confirms cleanly AFTER PDF attach
+    # Receiver confirms cleanly AFTER PDF attach, and same-PDF re-attach still succeeds
     $conf = Invoke-Rpc $alice.Token 'confirm_settlement' @{
         p_household_id = $h1Id; p_settlement_id = $setId; p_idempotency_key = 't16-s-conf-ok'
     }
-    Assert-Check ($conf.Status -eq 200 -and $conf.Json.ok -eq $true -and $conf.Json.data.status -eq 'confirmed') "Receiver confirms settlement cleanly after PDF upload and attach complete"
+    $reattachSame = Invoke-Rpc $bob.Token 'attach_settlement_receipt' @{
+        p_household_id = $h1Id; p_settlement_id = $setId; p_storage_path = $path1; p_file_name = 'dekont1.pdf'
+    }
+    Assert-Check ($conf.Status -eq 200 -and $conf.Json.ok -eq $true -and $conf.Json.data.status -eq 'confirmed' -and $reattachSame.Json.ok -eq $true) "Receiver confirms after PDF attach and same-PDF re-attach still returns ok=true"
 
     Write-Output "T16_LIVE_STORAGE_PASSED=$passed"
 } finally {
