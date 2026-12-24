@@ -1,7 +1,9 @@
 package com.unisplit.presentation.uifidelity.integration
 
 import com.unisplit.domain.balance.BalancePair
+import com.unisplit.domain.balance.BalancePeriod
 import com.unisplit.domain.balance.HouseholdBalance
+import com.unisplit.domain.balance.HouseholdPeriodBalance
 import com.unisplit.domain.balance.MemberBalance
 import com.unisplit.domain.expense.ExpenseCategory
 import com.unisplit.domain.expense.ExpenseRevision
@@ -42,6 +44,45 @@ class FidelityUiMapperTest {
         assertEquals(null, summary.totalReceivableMinor)
         assertEquals(null, summary.monthlyHouseTotalMinor)
         assertEquals(null, summary.myShareMinor)
+    }
+
+    @Test
+    fun dashboardMapsRealMonthlyTotalsAndZeroForCurrentPeriodAndIgnoresStalePeriod() {
+        val period = BalancePeriod(2026, 12)
+        val withExpenses = stateWithHousehold().copy(
+            periodBalance = HouseholdPeriodBalance(
+                householdId = "house-1",
+                period = period,
+                pairs = emptyList(),
+                members = emptyList(),
+                monthlyHouseTotalMinor = 42_000L,
+                myShareMinor = 14_000L
+            )
+        )
+        val summary = FidelityUiMapper.dashboardSummary(withExpenses, period)
+        assertEquals(42_000L, summary.monthlyHouseTotalMinor)
+        assertEquals(14_000L, summary.myShareMinor)
+
+        val emptyMonth = stateWithHousehold().copy(
+            periodBalance = HouseholdPeriodBalance(
+                householdId = "house-1",
+                period = period,
+                pairs = emptyList(),
+                members = emptyList(),
+                monthlyHouseTotalMinor = 0L,
+                myShareMinor = 0L
+            )
+        )
+        val emptySummary = FidelityUiMapper.dashboardSummary(emptyMonth, period)
+        assertEquals(0L, emptySummary.monthlyHouseTotalMinor)
+        assertEquals(0L, emptySummary.myShareMinor)
+
+        val staleSummary = FidelityUiMapper.dashboardSummary(
+            withExpenses,
+            BalancePeriod(2027, 1)
+        )
+        assertEquals(null, staleSummary.monthlyHouseTotalMinor)
+        assertEquals(null, staleSummary.myShareMinor)
     }
 
     @Test

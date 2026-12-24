@@ -516,7 +516,10 @@ fun FidelityApplication(
                             ExpenseDetailFidelityScreen(
                                 expense = detail,
                                 onBack = ::navigateBack,
-                                onEdit = if (detail.isCreator && !detail.isCancelled) {
+                                onEdit = if (detail.isCreator &&
+                                    !detail.isCancelled &&
+                                    !detail.isSettled
+                                ) {
                                     {
                                         actions.onPrepareEditExpense(detail.expenseId)
                                         navigate(FidelityRoute.EXPENSE_FORM)

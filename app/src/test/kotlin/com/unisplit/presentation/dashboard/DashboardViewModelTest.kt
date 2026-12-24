@@ -597,6 +597,24 @@ class DashboardViewModelTest {
         org.junit.Assert.assertFalse(tempReceiptFile.exists())
     }
 
+    @Test
+    fun `prepareEditExpense blocks settled expenses and allows unsettled expenses`() =
+        runTest(dispatcher) {
+            val settled = sampleOldExpense().copy(expenseId = "exp-paid", isSettled = true)
+            val open = sampleOldExpense().copy(expenseId = "exp-open", isSettled = false)
+            coEvery { expenseRepository.listHouseholdExpenses("house-1", any(), any()) } returns
+                ExpenseResult.Success(listOf(settled, open))
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.prepareEditExpense("exp-paid")
+            assertEquals(null, viewModel.state.value.editingExpenseId)
+
+            viewModel.prepareEditExpense("exp-open")
+            assertEquals("exp-open", viewModel.state.value.editingExpenseId)
+        }
+
     private fun sampleOldExpense() = com.unisplit.domain.expense.ExpenseSummary(
         expenseId = "exp-old",
         createdByMemberId = "member-a",

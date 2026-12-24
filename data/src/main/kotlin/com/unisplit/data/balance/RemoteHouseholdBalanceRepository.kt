@@ -15,6 +15,7 @@ import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import java.io.IOException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -89,7 +90,9 @@ class RemoteHouseholdBalanceRepository(private val gateway: BalanceGateway) :
                     it.long("movement_net_minor"),
                     it.long("closing_net_minor")
                 )
-            }
+            },
+            monthlyHouseTotalMinor = data.optionalLong("monthly_house_total_minor"),
+            myShareMinor = data.optionalLong("my_share_minor")
         )
     }
 
@@ -131,6 +134,8 @@ class RemoteHouseholdBalanceRepository(private val gateway: BalanceGateway) :
         requireNotNull(this[key]?.jsonPrimitive?.contentOrNull).also { require(it.isNotBlank()) }
 
     private fun JsonObject.long(key: String): Long = getValue(key).jsonPrimitive.long
+    private fun JsonObject.optionalLong(key: String): Long? =
+        this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.long
     private fun JsonObject.objects(key: String): List<JsonObject> =
         getValue(key).jsonArray.map { it.jsonObject }
 }

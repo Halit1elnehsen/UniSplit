@@ -987,13 +987,15 @@ fun ExpenseDetailFidelityScreen(
             title = stringResource(R.string.ui_exp_detail_title),
             onBack = onBack,
             trailing = {
-                if (expense.isCreator && !expense.isCancelled && onEdit != null) {
+                val canEdit = expense.isCreator && !expense.isCancelled && !expense.isSettled
+                if (canEdit && onEdit != null) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .warmSpringClickable(onClick = onEdit)
+                            .testTag("expense.detail.edit")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

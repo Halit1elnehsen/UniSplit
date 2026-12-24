@@ -676,27 +676,28 @@ END;
 $$;
 
 SELECT pg_sleep(0.04);
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
 DO $$
 DECLARE
     v_rev_ts timestamptz;
 BEGIN
     PERFORM public.update_expense(
         current_setting('t13.h2')::uuid,
-        current_setting('t13.er2')::uuid,
+        current_setting('t13.er1')::uuid,
         1,
-        current_setting('t13.carol_m')::uuid,
+        current_setting('t13.dave_m')::uuid,
         current_setting('t13.cat')::uuid,
-        10000::bigint,
+        4000::bigint,
         (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date,
         'equal',
         jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
-        'H2 E_R2 Edited Upward', 'Tutar duzeltildi', 't13-r03-er2-upd'
+        'H2 E_R1 Edited Downward', 'Tutar duzeltildi', 't13-r03-er1-upd'
     );
     v_rev_ts := (
-        public.get_expense_revisions(current_setting('t13.h2')::uuid, current_setting('t13.er2')::uuid)
+        public.get_expense_revisions(current_setting('t13.h2')::uuid, current_setting('t13.er1')::uuid)
             #>> '{data,revisions,1,created_at}'
     )::timestamptz;
-    PERFORM set_config('t13.er2_v2_at', v_rev_ts::text, true);
+    PERFORM set_config('t13.er1_v2_at', v_rev_ts::text, true);
 END;
 $$;
 
@@ -704,19 +705,17 @@ SELECT ok(
     pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.er1')::uuid)
     AND pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.er2')::uuid)
     AND jsonb_array_length(public.get_household_balances(current_setting('t13.h2')::uuid) -> 'data' -> 'pairs') = 0,
-    'editing newer E_R2 upward closes older open E_R1 and zeroes H2 balance'
+    'editing open E_R1 downward closes E_R1 against E_R2 and zeroes H2 balance'
 );
 
 SELECT ok(
     pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.er1')::uuid)
-        >= current_setting('t13.er2_v2_at')::timestamptz
-    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.er2')::uuid)
-        >= current_setting('t13.er2_v2_at')::timestamptz,
-    'settled_at reflects E_R2 revision timestamp so 7-day window does not start early'
+        >= current_setting('t13.er1_v2_at')::timestamptz,
+    'settled_at reflects E_R1 revision timestamp so 7-day window does not start early'
 );
 
 -- ============================================================================
--- 37-38: Older expense edited upward closes newer open expense -> settled_at >= v2 revision timestamp
+-- 37-38: Newer open expense edited downward closes against older partial -> settled_at >= v2 revision timestamp
 -- ============================================================================
 SELECT pg_sleep(0.02);
 SELECT pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
@@ -757,28 +756,28 @@ END;
 $$;
 
 SELECT pg_sleep(0.04);
-SELECT pg_temp.set_actor('33333333-3333-4333-8333-333333333333');
+SELECT pg_temp.set_actor('44444444-4444-4444-8444-444444444444');
 DO $$
 DECLARE
     v_rev_ts timestamptz;
 BEGIN
     PERFORM public.update_expense(
         current_setting('t13.h2')::uuid,
-        current_setting('t13.er3')::uuid,
+        current_setting('t13.er4')::uuid,
         1,
-        current_setting('t13.carol_m')::uuid,
+        current_setting('t13.dave_m')::uuid,
         current_setting('t13.cat')::uuid,
-        10000::bigint,
+        4000::bigint,
         (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date,
         'equal',
         jsonb_build_array(current_setting('t13.carol_m')::uuid, current_setting('t13.dave_m')::uuid),
-        'H2 E_R3 Edited Upward', 'Tutar duzeltildi', 't13-r03-er3-upd'
+        'H2 E_R4 Edited Downward', 'Tutar duzeltildi', 't13-r03-er4-upd'
     );
     v_rev_ts := (
-        public.get_expense_revisions(current_setting('t13.h2')::uuid, current_setting('t13.er3')::uuid)
+        public.get_expense_revisions(current_setting('t13.h2')::uuid, current_setting('t13.er4')::uuid)
             #>> '{data,revisions,1,created_at}'
     )::timestamptz;
-    PERFORM set_config('t13.er3_v2_at', v_rev_ts::text, true);
+    PERFORM set_config('t13.er4_v2_at', v_rev_ts::text, true);
 END;
 $$;
 
@@ -786,15 +785,13 @@ SELECT ok(
     pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.er3')::uuid)
     AND pg_temp.expense_is_settled(current_setting('t13.h2')::uuid, current_setting('t13.er4')::uuid)
     AND jsonb_array_length(public.get_household_balances(current_setting('t13.h2')::uuid) -> 'data' -> 'pairs') = 0,
-    'editing older E_R3 upward closes newer open E_R4 and zeroes H2 balance'
+    'editing open E_R4 downward closes E_R4 against E_R3 and zeroes H2 balance'
 );
 
 SELECT ok(
     pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.er4')::uuid)
-        >= current_setting('t13.er3_v2_at')::timestamptz
-    AND pg_temp.expense_settled_at(current_setting('t13.h2')::uuid, current_setting('t13.er3')::uuid)
-        >= current_setting('t13.er3_v2_at')::timestamptz,
-    'settled_at reflects E_R3 revision timestamp for both E_R3 and E_R4'
+        >= current_setting('t13.er4_v2_at')::timestamptz,
+    'settled_at reflects E_R4 revision timestamp so 7-day window does not start early'
 );
 
 SELECT * FROM finish();
