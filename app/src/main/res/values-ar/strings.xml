@@ -221,4 +221,6 @@
     <string name="feedback_payment_receipt_too_large">لا يمكن أن يتجاوز إيصال PDF حد 5 ميجابايت.</string>
     <string name="feedback_payment_receipt_upload_failed">تم إنشاء طلب الدفع لكن تعذّر رفع إيصال PDF. اضغط إرسال مرة أخرى لإعادة المحاولة.</string>
     <string name="feedback_payment_receipt_load_failed">تعذّر تحميل إيصال PDF.</string>
+    <string name="feedback_payment_receipt_upload_pending">لا يمكن تأكيد الدفع قبل اكتمال رفع إيصال PDF.</string>
+    <string name="feedback_payment_receipt_already_attached">يوجد إيصال PDF آخر مرتبط بهذه الدفعة بالفعل.</string>
 </resources>

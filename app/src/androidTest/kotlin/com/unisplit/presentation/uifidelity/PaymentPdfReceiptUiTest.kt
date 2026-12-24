@@ -117,4 +117,45 @@ class PaymentPdfReceiptUiTest {
         assertEquals(pendingWithPdf.receiptPath, openedPath)
         assertEquals("havale.pdf", openedName)
     }
+
+    @Test
+    fun paymentsListDisablesApproveWhileReceiptUploadIsPending() {
+        var confirmClicks = 0
+        val pendingReceiptUpload = FidelitySettlementUi(
+            settlementId = "set-pending-pdf",
+            payerMemberId = "m-2",
+            payerName = "Veli",
+            receiverMemberId = "m-1",
+            receiverName = "Ali",
+            amountMinor = 10_000L,
+            dateLabel = "2026-12-24",
+            status = FidelitySettlementStatus.PENDING,
+            reason = "Havale",
+            isCurrentUserReceiver = true,
+            isCurrentUserPayer = false,
+            receiptPath = null,
+            receiptFileName = null,
+            receiptPending = true
+        )
+
+        composeRule.setContent {
+            UniSplitFidelityTheme(darkTheme = false, isRtl = false) {
+                PaymentsListFidelityScreen(
+                    settlements = listOf(pendingReceiptUpload),
+                    isSubmitting = false,
+                    onBack = {},
+                    onOpenRecordPayment = {},
+                    onConfirmSettlement = { confirmClicks += 1 },
+                    onRejectSettlement = {},
+                    onCancelSettlement = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("payment.receipt.pending.set-pending-pdf").assertIsDisplayed()
+        composeRule.onNodeWithTag("payment.approve.set-pending-pdf")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(0, confirmClicks)
+    }
 }

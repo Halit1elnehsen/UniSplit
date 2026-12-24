@@ -196,4 +196,5 @@
     <string name="ui_profile_signout_body">You can sign back in anytime to view your household.</string>
     <string name="ui_profile_delete_disabled">Delete Account (Coming Soon)</string>
     <string name="ui_feature_not_available">This feature is not available yet.</string>
+    <string name="ui_pay_receipt_pending_note">Waiting for PDF receipt upload before approval.</string>
 </resources>

@@ -221,4 +221,6 @@
     <string name="feedback_payment_receipt_too_large">PDF receipt cannot exceed 5 MB.</string>
     <string name="feedback_payment_receipt_upload_failed">Payment request saved, but PDF receipt upload failed. Tap send again to retry.</string>
     <string name="feedback_payment_receipt_load_failed">PDF receipt could not be loaded.</string>
+    <string name="feedback_payment_receipt_upload_pending">Dekont yüklemesi tamamlanmadan ödeme onaylanamaz.</string>
+    <string name="feedback_payment_receipt_already_attached">Bu ödemeye zaten başka bir PDF dekont bağlı.</string>
 </resources>

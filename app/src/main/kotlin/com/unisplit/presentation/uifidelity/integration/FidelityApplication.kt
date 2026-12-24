@@ -202,6 +202,10 @@ fun FidelityApplication(
                 R.string.feedback_payment_receipt_upload_failed to FidelityToastType.ERROR
             DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED ->
                 R.string.feedback_payment_receipt_load_failed to FidelityToastType.ERROR
+            DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_PENDING ->
+                R.string.feedback_payment_receipt_upload_pending to FidelityToastType.INFO
+            DashboardFeedback.PAYMENT_RECEIPT_ALREADY_ATTACHED ->
+                R.string.feedback_payment_receipt_already_attached to FidelityToastType.ERROR
         }
         FidelityToast(feedback.ordinal.toLong(), stringResource(messageId), type)
     } ?: accountState.feedback?.let { accountFeedback ->

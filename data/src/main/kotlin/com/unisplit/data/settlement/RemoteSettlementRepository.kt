@@ -40,7 +40,7 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
         params: RequestSettlementParams,
         idempotencyKey: String
     ): SettlementResult<SettlementRecord> = execute(
-        "request_settlement",
+        if (params.expectsReceipt) "request_settlement_with_receipt" else "request_settlement",
         buildJsonObject {
             put("p_household_id", params.householdId)
             put("p_receiver_member_id", params.receiverMemberId)
@@ -54,7 +54,9 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
             payerMemberId = data.required("payer_member_id"),
             receiverMemberId = data.required("receiver_member_id"),
             amount = MinorAmount(data.getValue("amount_minor").jsonPrimitive.long),
-            status = data.required("status")
+            status = data.required("status"),
+            receiptPending =
+            data["receipt_pending"]?.jsonPrimitive?.boolean ?: params.expectsReceipt
         )
     }
 
@@ -167,7 +169,8 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
                 reversed = obj["reversed"]?.jsonPrimitive?.boolean ?: false,
                 createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 receiptPath = obj["receipt_path"]?.jsonPrimitive?.contentOrNull,
-                receiptFileName = obj["receipt_file_name"]?.jsonPrimitive?.contentOrNull
+                receiptFileName = obj["receipt_file_name"]?.jsonPrimitive?.contentOrNull,
+                receiptPending = obj["receipt_pending"]?.jsonPrimitive?.boolean ?: false
             )
         }
     }
@@ -261,20 +264,24 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
 private fun JsonObject.required(key: String): String =
     requireNotNull(this[key]?.jsonPrimitive?.contentOrNull).also { require(it.isNotBlank()) }
 
-private fun mapSettlementError(code: String?): SettlementError = when (code) {
-    "AUTH_REQUIRED" -> SettlementError.AuthRequired
-    "FORBIDDEN" -> SettlementError.Forbidden
-    "INVALID_INPUT" -> SettlementError.InvalidInput
-    "PAYMENT_EXCEEDS_DEBT" -> SettlementError.PaymentExceedsDebt
-    "PENDING_CONFLICT" -> SettlementError.PendingConflict
-    "VERSION_CONFLICT" -> SettlementError.VersionConflict
-    "MEMBERSHIP_CONFLICT" -> SettlementError.MembershipConflict
-    "IDEMPOTENCY_CONFLICT" -> SettlementError.IdempotencyConflict
-    "NOT_FOUND" -> SettlementError.NotFound
-    "RECEIPT_NOT_FOUND" -> SettlementError.ReceiptNotFound
-    "NOT_CONFIGURED" -> SettlementError.NotConfigured
-    else -> SettlementError.Unknown
-}
+private val SETTLEMENT_ERROR_MAP = mapOf(
+    "AUTH_REQUIRED" to SettlementError.AuthRequired,
+    "FORBIDDEN" to SettlementError.Forbidden,
+    "INVALID_INPUT" to SettlementError.InvalidInput,
+    "PAYMENT_EXCEEDS_DEBT" to SettlementError.PaymentExceedsDebt,
+    "PENDING_CONFLICT" to SettlementError.PendingConflict,
+    "VERSION_CONFLICT" to SettlementError.VersionConflict,
+    "MEMBERSHIP_CONFLICT" to SettlementError.MembershipConflict,
+    "IDEMPOTENCY_CONFLICT" to SettlementError.IdempotencyConflict,
+    "NOT_FOUND" to SettlementError.NotFound,
+    "RECEIPT_NOT_FOUND" to SettlementError.ReceiptNotFound,
+    "RECEIPT_UPLOAD_PENDING" to SettlementError.ReceiptUploadPending,
+    "RECEIPT_ALREADY_ATTACHED" to SettlementError.ReceiptAlreadyAttached,
+    "NOT_CONFIGURED" to SettlementError.NotConfigured
+)
+
+private fun mapSettlementError(code: String?): SettlementError =
+    SETTLEMENT_ERROR_MAP[code] ?: SettlementError.Unknown
 
 private const val MAX_PDF_RECEIPT_BYTES = 5 * 1024 * 1024
 private const val DEFAULT_PDF_NAME = "dekont.pdf"

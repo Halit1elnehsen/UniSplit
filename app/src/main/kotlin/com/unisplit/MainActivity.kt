@@ -45,6 +45,7 @@ import com.unisplit.presentation.auth.SignOutCoordinator
 import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
+import com.unisplit.presentation.dashboard.DashboardFeedback
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.expense.PendingPickSession
 import com.unisplit.presentation.expense.ReceiptImageProcessor
@@ -118,19 +119,48 @@ class MainActivity : ComponentActivity() {
     private val paymentPdfLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        val session = dashboardViewModel.consumePendingPaymentPickSession()
+            ?: return@registerForActivityResult
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                PaymentReceiptProcessor.readAndValidatePdf(contentResolver, uri)
+                val read = PaymentReceiptProcessor.readAndValidatePdf(contentResolver, uri)
+                if (read is PdfReadResult.Success) {
+                    val persisted = PaymentReceiptProcessor.persistDraftPdf(
+                        applicationContext,
+                        read.bytes
+                    )
+                    Triple(read, persisted, null)
+                } else {
+                    Triple(read, null, null)
+                }
             }
-            when (outcome) {
-                is PdfReadResult.Success -> dashboardViewModel.onPaymentReceiptSelected(
-                    bytes = outcome.bytes,
-                    fileName = outcome.fileName
+            when (val result = outcome.first) {
+                is PdfReadResult.Success -> dashboardViewModel.deliverPickedPaymentReceipt(
+                    expectedUserId = session.userId,
+                    expectedFormToken = session.formToken,
+                    bytes = result.bytes,
+                    fileName = result.fileName,
+                    persistedFilePath = outcome.second
                 )
-                PdfReadResult.InvalidFormat -> dashboardViewModel.onPaymentReceiptInvalidFormat()
-                PdfReadResult.FileTooLarge -> dashboardViewModel.onPaymentReceiptTooLarge()
-                PdfReadResult.ReadFailed -> dashboardViewModel.onPaymentReceiptLoadFailed()
+                PdfReadResult.InvalidFormat ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_INVALID_PDF
+                    )
+                PdfReadResult.FileTooLarge ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_TOO_LARGE
+                    )
+                PdfReadResult.ReadFailed ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED
+                    )
             }
         }
     }
@@ -432,10 +462,13 @@ class MainActivity : ComponentActivity() {
                 onClearReceipt = dashboardViewModel::onReceiptCleared,
                 onLoadReceipt = dashboardViewModel::loadReceiptImage,
                 onPickPaymentReceipt = {
-                    runCatching {
-                        paymentPdfLauncher.launch(arrayOf("application/pdf"))
-                    }.onFailure {
-                        dashboardViewModel.onPaymentReceiptLoadFailed()
+                    if (dashboardViewModel.beginPaymentReceiptPick()) {
+                        runCatching {
+                            paymentPdfLauncher.launch(arrayOf("application/pdf"))
+                        }.onFailure {
+                            dashboardViewModel.clearPendingPaymentPickSession()
+                            dashboardViewModel.onPaymentReceiptLoadFailed()
+                        }
                     }
                 },
                 onClearPaymentReceipt = dashboardViewModel::onPaymentReceiptCleared,

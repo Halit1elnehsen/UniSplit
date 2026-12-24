@@ -58,6 +58,19 @@ object PaymentReceiptProcessor {
         else -> "$sizeBytes B"
     }
 
+    fun persistDraftPdf(context: Context, bytes: ByteArray): String? = runCatching {
+        if (!isValidPdfBytes(bytes)) return null
+        val dir = File(context.cacheDir, "payment_pdf_drafts").apply { mkdirs() }
+        val file = File.createTempFile("payment_draft_", PDF_EXTENSION, dir)
+        file.writeBytes(bytes)
+        file.absolutePath
+    }.getOrNull()
+
+    fun deleteFileQuietly(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching { File(path).delete() }
+    }
+
     @Suppress("TooGenericExceptionCaught")
     fun renderPdfPages(
         context: Context,

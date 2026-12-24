@@ -1,5 +1,6 @@
 package com.unisplit.presentation.dashboard
 
+import androidx.lifecycle.SavedStateHandle
 import com.unisplit.domain.balance.BalancePair
 import com.unisplit.domain.balance.BalancePeriod
 import com.unisplit.domain.balance.BalanceResult
@@ -16,6 +17,7 @@ import com.unisplit.domain.household.HouseholdResult
 import com.unisplit.domain.household.HouseholdSnapshot
 import com.unisplit.domain.household.InvitationTokenGenerator
 import com.unisplit.domain.model.MinorAmount
+import com.unisplit.domain.settlement.RequestSettlementParams
 import com.unisplit.domain.settlement.SettlementError
 import com.unisplit.domain.settlement.SettlementRecord
 import com.unisplit.domain.settlement.SettlementRepository
@@ -23,6 +25,8 @@ import com.unisplit.domain.settlement.SettlementResult
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -32,6 +36,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -94,14 +101,16 @@ class DashboardPaymentPdfReceiptTest {
             val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
             val settlementId = "22222222-2222-4222-8222-222222222222"
             val storagePath = sampleReceiptStoragePath()
-            coEvery { settlementRepository.requestSettlement(any(), any()) } returns
+            val paramsSlot = slot<RequestSettlementParams>()
+            coEvery { settlementRepository.requestSettlement(capture(paramsSlot), any()) } returns
                 SettlementResult.Success(
                     SettlementRecord(
                         settlementId = settlementId,
                         payerMemberId = "member-a",
                         receiverMemberId = "member-b",
                         amount = MinorAmount(5_000L),
-                        status = "pending"
+                        status = "pending",
+                        receiptPending = true
                     )
                 )
             coEvery {
@@ -127,6 +136,7 @@ class DashboardPaymentPdfReceiptTest {
 
             viewModel.requestPayment()
             advanceUntilIdle()
+            assertTrue(paramsSlot.captured.expectsReceipt)
             assertEquals(DashboardRoute.PAYMENT_FORM, viewModel.state.value.route)
             assertEquals(
                 DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED,
@@ -147,6 +157,170 @@ class DashboardPaymentPdfReceiptTest {
             coVerify(exactly = 1) {
                 settlementRepository.attachSettlementReceipt(any(), any(), any(), any())
             }
+        }
+
+    @Test
+    fun `process death after settlement preserves retry target without duplicate request`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val tempPdf = File.createTempFile("t16_retry_", ".pdf").apply { writeBytes(pdfBytes) }
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val storagePath = sampleReceiptStoragePath()
+            coEvery { settlementRepository.requestSettlement(any(), any()) } returns
+                SettlementResult.Success(
+                    SettlementRecord(
+                        settlementId = settlementId,
+                        payerMemberId = "member-a",
+                        receiverMemberId = "member-b",
+                        amount = MinorAmount(5_000L),
+                        status = "pending",
+                        receiptPending = true
+                    )
+                )
+            coEvery {
+                settlementRepository.uploadSettlementReceipt("house-1", settlementId, pdfBytes)
+            } returnsMany listOf(
+                SettlementResult.Failure(SettlementError.NetworkUnavailable),
+                SettlementResult.Success(storagePath)
+            )
+            coEvery {
+                settlementRepository.attachSettlementReceipt(
+                    "house-1",
+                    settlementId,
+                    storagePath,
+                    "havale.pdf"
+                )
+            } returns SettlementResult.Success(Unit)
+
+            val firstVm = createStartedViewModel(savedState)
+            advanceUntilIdle()
+            firstVm.preparePayment("member-b")
+            firstVm.onPaymentReasonChanged("Kira havalesi")
+            firstVm.onPaymentReceiptSelected(pdfBytes, "havale.pdf", tempPdf.absolutePath)
+            firstVm.requestPayment()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED,
+                firstVm.state.value.feedback
+            )
+
+            // Simulate process death: brand-new ViewModel with the same SavedStateHandle
+            val restoredVm = createStartedViewModel(savedState)
+            advanceUntilIdle()
+            assertEquals("Kira havalesi", restoredVm.state.value.paymentReason)
+            assertEquals("havale.pdf", restoredVm.state.value.pendingPaymentReceipt?.fileName)
+
+            restoredVm.requestPayment()
+            advanceUntilIdle()
+            assertEquals(DashboardFeedback.PAYMENT_REQUESTED, restoredVm.state.value.feedback)
+            assertFalse(tempPdf.exists())
+            coVerify(exactly = 1) { settlementRepository.requestSettlement(any(), any()) }
+            coVerify(exactly = 1) {
+                settlementRepository.attachSettlementReceipt(any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `early picked PDF before start is applied after restore and stale delivery is rejected`() =
+        runTest(dispatcher) {
+            val savedState = SavedStateHandle()
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val validTemp = File.createTempFile("t16_early_", ".pdf").apply { writeBytes(pdfBytes) }
+            val staleTemp = File.createTempFile("t16_stale_", ".pdf").apply { writeBytes(pdfBytes) }
+
+            val firstVm = createStartedViewModel(savedState)
+            advanceUntilIdle()
+            firstVm.preparePayment("member-b")
+            firstVm.onPaymentReasonChanged("Elektrik payi")
+            assertTrue(firstVm.beginPaymentReceiptPick())
+            val session = firstVm.consumePendingPaymentPickSession()
+            assertNotNull(session)
+
+            // Simulate Activity recreation where ActivityResult arrives BEFORE start()
+            val recreatedVm = DashboardViewModel(
+                householdRepository,
+                balanceRepository,
+                expenseRepository,
+                settlementRepository,
+                invitationTokenGenerator,
+                savedStateHandle = savedState
+            )
+            recreatedVm.deliverPickedPaymentReceipt(
+                expectedUserId = session!!.userId,
+                expectedFormToken = session.formToken,
+                bytes = pdfBytes,
+                fileName = "elektrik.pdf",
+                persistedFilePath = validTemp.absolutePath
+            )
+            recreatedVm.start("user-1", "student@example.invalid")
+            advanceUntilIdle()
+            assertEquals("Elektrik payi", recreatedVm.state.value.paymentReason)
+            assertEquals("elektrik.pdf", recreatedVm.state.value.pendingPaymentReceipt?.fileName)
+
+            // Stale delivery from another user/form is ignored and its temp file is deleted
+            recreatedVm.deliverPickedPaymentReceipt(
+                expectedUserId = "other-user",
+                expectedFormToken = session.formToken,
+                bytes = pdfBytes,
+                fileName = "wrong.pdf",
+                persistedFilePath = staleTemp.absolutePath
+            )
+            assertEquals("elektrik.pdf", recreatedVm.state.value.pendingPaymentReceipt?.fileName)
+            assertFalse(staleTemp.exists())
+            validTemp.delete()
+        }
+
+    @Test
+    fun `confirmPayment maps ReceiptUploadPending and attach maps ReceiptAlreadyAttached`() =
+        runTest(dispatcher) {
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val storagePath = sampleReceiptStoragePath()
+            coEvery {
+                settlementRepository.confirmSettlement("house-1", settlementId, any())
+            } returns SettlementResult.Failure(SettlementError.ReceiptUploadPending)
+            coEvery { settlementRepository.requestSettlement(any(), any()) } returns
+                SettlementResult.Success(
+                    SettlementRecord(
+                        settlementId = settlementId,
+                        payerMemberId = "member-a",
+                        receiverMemberId = "member-b",
+                        amount = MinorAmount(5_000L),
+                        status = "pending",
+                        receiptPending = true
+                    )
+                )
+            coEvery {
+                settlementRepository.uploadSettlementReceipt("house-1", settlementId, pdfBytes)
+            } returns SettlementResult.Success(storagePath)
+            coEvery {
+                settlementRepository.attachSettlementReceipt(
+                    "house-1",
+                    settlementId,
+                    storagePath,
+                    "baska.pdf"
+                )
+            } returns SettlementResult.Failure(SettlementError.ReceiptAlreadyAttached)
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.confirmPayment(settlementId)
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_PENDING,
+                viewModel.state.value.feedback
+            )
+
+            viewModel.preparePayment("member-b")
+            viewModel.onPaymentReceiptSelected(pdfBytes, "baska.pdf")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.PAYMENT_RECEIPT_ALREADY_ATTACHED,
+                viewModel.state.value.feedback
+            )
         }
 
     @Test
@@ -173,12 +347,15 @@ class DashboardPaymentPdfReceiptTest {
         "22222222-2222-4222-8222-222222222222/" +
         "33333333-3333-4333-8333-333333333333.pdf"
 
-    private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
+    private fun createStartedViewModel(
+        savedStateHandle: SavedStateHandle = SavedStateHandle()
+    ): DashboardViewModel = DashboardViewModel(
         householdRepository,
         balanceRepository,
         expenseRepository,
         settlementRepository,
-        invitationTokenGenerator
+        invitationTokenGenerator,
+        savedStateHandle = savedStateHandle
     ).also {
         it.start("user-1", "student@example.invalid")
     }

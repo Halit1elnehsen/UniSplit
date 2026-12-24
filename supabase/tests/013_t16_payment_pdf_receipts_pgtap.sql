@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(10);
+SELECT plan(13);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user uuid) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -62,20 +62,21 @@ SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000003'::uuid);
 SELECT public.join_household('T16JOIN3', 't16-j3') AS r_j3 \gset
 SELECT (:'r_j3'::jsonb #>> '{data,member_id}')::uuid AS m3_id \gset
 
--- u1 pays 200 TL split equally with u2 -> u2 owes u1 100 TL (10000 kurus)
+-- u1 pays 300 TL split equally with u2 -> u2 owes u1 150 TL (15000 kurus)
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
 SELECT (SELECT id FROM public.categories WHERE code = 'groceries') AS cat_id \gset
 SELECT (clock_timestamp() AT TIME ZONE 'Europe/Istanbul')::date AS today_ist \gset
 SELECT public.create_expense(
-    :'h1_id'::uuid, :'m1_id'::uuid, :'cat_id'::uuid, 20000, :'today_ist'::date,
+    :'h1_id'::uuid, :'m1_id'::uuid, :'cat_id'::uuid, 30000, :'today_ist'::date,
     'equal', jsonb_build_array(:'m1_id'::text, :'m2_id'::text), 'Market', 't16-exp-1'
 ) AS r_exp \gset
 
--- u2 requests 100 TL settlement to u1
+-- u2 requests 100 TL settlement WITH receipt (expects_receipt = true)
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
-SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 10000, 'Havale', 't16-set-1') AS r_set \gset
+SELECT public.request_settlement_with_receipt(:'h1_id'::uuid, :'m1_id'::uuid, 10000, 'Havale', 't16-set-1') AS r_set \gset
 SELECT (:'r_set'::jsonb #>> '{data,settlement_id}')::uuid AS s1_id \gset
 SELECT lower(:'h1_id'::text) || '/' || lower(:'s1_id'::text) || '/11111111-1111-4111-8111-111111111111.pdf' AS valid_path \gset
+SELECT lower(:'h1_id'::text) || '/' || lower(:'s1_id'::text) || '/22222222-2222-4222-8222-222222222222.pdf' AS second_path \gset
 
 -- T03: Rejects non-PDF path, path traversal, and wrong settlement prefix
 SELECT ok(
@@ -92,11 +93,25 @@ SELECT is(
     'T04 attach_settlement_receipt rejects non-existent storage object'
 );
 
--- Simulate payer uploading PDF to private bucket
-INSERT INTO storage.objects (bucket_id, name, owner, owner_id)
-VALUES ('settlement-receipts', :'valid_path', 'b6000000-0000-4000-8000-000000000002'::uuid, 'b6000000-0000-4000-8000-000000000002');
+-- T05: Receiver CANNOT confirm settlement while expected receipt is not yet attached (RECEIPT_UPLOAD_PENDING)
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.confirm_settlement(:'h1_id'::uuid, :'s1_id'::uuid, 't16-early-conf') AS r_early_conf \gset
+SELECT (public.list_household_settlements(:'h1_id'::uuid, 20, 0) #>> '{data,settlements,0,receipt_pending}') AS early_pending \gset
+SELECT ok(
+    (:'r_early_conf'::jsonb ->> 'ok') = 'false'
+    AND (:'r_early_conf'::jsonb ->> 'code') = 'RECEIPT_UPLOAD_PENDING'
+    AND :'early_pending' = 'true'
+    AND (SELECT status FROM public.settlements WHERE id = :'s1_id'::uuid) = 'pending',
+    'T05 receiver cannot confirm expects_receipt settlement before PDF upload and attach complete'
+);
 
--- T05: Receiver and third-party member cannot attach payer receipt
+-- Simulate payer uploading two PDFs to private bucket
+INSERT INTO storage.objects (bucket_id, name, owner, owner_id)
+VALUES
+    ('settlement-receipts', :'valid_path', 'b6000000-0000-4000-8000-000000000002'::uuid, 'b6000000-0000-4000-8000-000000000002'),
+    ('settlement-receipts', :'second_path', 'b6000000-0000-4000-8000-000000000002'::uuid, 'b6000000-0000-4000-8000-000000000002');
+
+-- T06: Receiver and third-party member cannot attach payer receipt
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
 SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'dekont.pdf') AS r_recv_att \gset
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000003'::uuid);
@@ -104,22 +119,33 @@ SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_
 SELECT ok(
     (:'r_recv_att'::jsonb ->> 'code') = 'FORBIDDEN'
     AND (:'r_third_att'::jsonb ->> 'code') = 'FORBIDDEN',
-    'T05 only settlement payer can attach PDF receipt (receiver and third-party denied)'
+    'T06 only settlement payer can attach PDF receipt (receiver and third-party denied)'
 );
 
--- T06: Payer attaches PDF -> succeeds, settlement remains pending (never auto-approved), retry is idempotent
+-- T07: Payer attaches PDF -> succeeds, settlement remains pending (never auto-approved), same-path retry is idempotent
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
 SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'banka_dekont.pdf') AS r_att1 \gset
 SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'banka_dekont.pdf') AS r_att2 \gset
+SELECT (public.list_household_settlements(:'h1_id'::uuid, 20, 0) #>> '{data,settlements,0,receipt_pending}') AS after_pending \gset
 SELECT ok(
     (:'r_att1'::jsonb ->> 'ok') = 'true'
     AND (:'r_att2'::jsonb ->> 'ok') = 'true'
+    AND :'after_pending' = 'false'
     AND (SELECT status FROM public.settlements WHERE id = :'s1_id'::uuid) = 'pending'
     AND (SELECT count(*) = 1 FROM unisplit_security.settlement_receipts WHERE settlement_id = :'s1_id'::uuid),
-    'T06 payer attaches PDF receipt idempotently and settlement remains pending (no auto-approval)'
+    'T07 payer attaches PDF receipt idempotently and settlement remains pending (no auto-approval)'
 );
 
--- T07: list_household_settlements exposes receipt_path ONLY to payer & receiver (NULL for 3rd member)
+-- T08: Attaching a DIFFERENT PDF path fails with RECEIPT_ALREADY_ATTACHED (never falsely succeeds)
+SELECT public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'second_path', 'baska_dekont.pdf') AS r_diff_att \gset
+SELECT ok(
+    (:'r_diff_att'::jsonb ->> 'ok') = 'false'
+    AND (:'r_diff_att'::jsonb ->> 'code') = 'RECEIPT_ALREADY_ATTACHED'
+    AND (SELECT storage_path FROM unisplit_security.settlement_receipts WHERE settlement_id = :'s1_id'::uuid) = :'valid_path',
+    'T08 attaching a different PDF path returns RECEIPT_ALREADY_ATTACHED and preserves original receipt'
+);
+
+-- T09: list_household_settlements exposes receipt_path ONLY to payer & receiver (NULL for 3rd member)
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
 SELECT (public.list_household_settlements(:'h1_id'::uuid, 20, 0) #>> '{data,settlements,0,receipt_path}') AS payer_sees \gset
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
@@ -130,10 +156,10 @@ SELECT ok(
     :'payer_sees' = :'valid_path'
     AND :'recv_sees' = :'valid_path'
     AND :'third_sees' = '',
-    'T07 list_household_settlements exposes receipt_path only to payer and receiver, never to 3rd member'
+    'T09 list_household_settlements exposes receipt_path only to payer and receiver, never to 3rd member'
 );
 
--- T08: Storage SELECT policy allows payer and receiver, denies 3rd household member and outsider
+-- T10: Storage SELECT & INSERT RLS policies are installed
 SELECT ok(
     EXISTS (
         SELECT 1 FROM pg_policies
@@ -145,24 +171,38 @@ SELECT ok(
          WHERE schemaname = 'storage' AND tablename = 'objects'
            AND policyname = 'settlement_receipts_insert_payer'
     ),
-    'T08 Storage RLS policies settlement_receipts_select_party and settlement_receipts_insert_payer are installed'
+    'T10 Storage RLS policies settlement_receipts_select_party and settlement_receipts_insert_payer are installed'
 );
 
--- T09: Confirmed settlement rejects new receipt attachment
+-- T11: After PDF attach, receiver confirms cleanly and late receipt attachment is rejected
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
 SELECT public.confirm_settlement(:'h1_id'::uuid, :'s1_id'::uuid, 't16-conf-1') AS r_conf \gset
 SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
 SELECT ok(
     (:'r_conf'::jsonb ->> 'ok') = 'true'
     AND (public.attach_settlement_receipt(:'h1_id'::uuid, :'s1_id'::uuid, :'valid_path', 'late.pdf') ->> 'code') = 'INVALID_INPUT',
-    'T09 confirmed settlement rejects late receipt attachment'
+    'T11 receiver confirms after PDF attach and confirmed settlement rejects late attachment'
 );
 
--- T10: attach_settlement_receipt is authenticated-only
+-- T12: Standard settlement without PDF (expects_receipt = false) can be confirmed immediately
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
+SELECT public.request_settlement(:'h1_id'::uuid, :'m1_id'::uuid, 5000, 'Nakit', 't16-set-2') AS r_set2 \gset
+SELECT (:'r_set2'::jsonb #>> '{data,settlement_id}')::uuid AS s2_id \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.confirm_settlement(:'h1_id'::uuid, :'s2_id'::uuid, 't16-conf-2') AS r_conf2 \gset
 SELECT ok(
-    has_function_privilege('authenticated', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
+    (:'r_set2'::jsonb ->> 'ok') = 'true'
+    AND (:'r_conf2'::jsonb ->> 'ok') = 'true',
+    'T12 standard settlement without receipt still confirms immediately without PDF'
+);
+
+-- T13: request_settlement_with_receipt and attach_settlement_receipt are authenticated-only
+SELECT ok(
+    has_function_privilege('authenticated', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE'),
-    'T10 attach_settlement_receipt EXECUTE privilege is authenticated-only'
+    'T13 request_settlement_with_receipt and attach_settlement_receipt EXECUTE privileges are authenticated-only'
 );
 
 SELECT * FROM finish();

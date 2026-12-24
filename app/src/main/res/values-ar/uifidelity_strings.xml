@@ -196,4 +196,5 @@
     <string name="ui_profile_signout_body">يمكنك تسجيل الدخول مجدداً في أي وقت لعرض منزلك.</string>
     <string name="ui_profile_delete_disabled">حذف الحساب (قريباً)</string>
     <string name="ui_feature_not_available">هذه الميزة غير متاحة بعد.</string>
+    <string name="ui_pay_receipt_pending_note">بانتظار اكتمال رفع إيصال PDF قبل التأكيد.</string>
 </resources>

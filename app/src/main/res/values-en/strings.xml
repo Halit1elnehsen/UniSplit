@@ -221,4 +221,6 @@
     <string name="feedback_payment_receipt_too_large">PDF receipt cannot exceed 5 MB.</string>
     <string name="feedback_payment_receipt_upload_failed">Payment request saved, but PDF receipt upload failed. Tap send again to retry.</string>
     <string name="feedback_payment_receipt_load_failed">PDF receipt could not be loaded.</string>
+    <string name="feedback_payment_receipt_upload_pending">Payment cannot be approved until the PDF receipt finishes uploading.</string>
+    <string name="feedback_payment_receipt_already_attached">A different PDF receipt is already attached to this payment.</string>
 </resources>

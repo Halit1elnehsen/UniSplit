@@ -291,7 +291,16 @@ private fun PendingSettlementCard(
                     }
                 )
             }
+            if (item.receiptPending) {
+                Text(
+                    text = stringResource(R.string.ui_pay_receipt_pending_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.warning,
+                    modifier = Modifier.testTag("payment.receipt.pending.${item.settlementId}")
+                )
+            }
             if (item.isCurrentUserReceiver) {
+                val canApprove = !isSubmitting && !item.receiptPending
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -301,11 +310,12 @@ private fun PendingSettlementCard(
                             .weight(1f)
                             .height(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .warmSpringClickable(enabled = !isSubmitting) {
+                            .warmSpringClickable(enabled = canApprove) {
                                 onConfirmSettlement(item.settlementId)
-                            },
+                            }
+                            .testTag("payment.approve.${item.settlementId}"),
                         shape = RoundedCornerShape(12.dp),
-                        color = ext.success
+                        color = if (canApprove) ext.success else ext.success.copy(alpha = 0.4f)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

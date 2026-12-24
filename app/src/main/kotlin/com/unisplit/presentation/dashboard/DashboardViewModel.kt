@@ -43,6 +43,10 @@ import com.unisplit.presentation.expense.ExpenseFormDraftStore
 import com.unisplit.presentation.expense.PendingPickSession
 import com.unisplit.presentation.expense.PersistedReceiptRetryTarget
 import com.unisplit.presentation.expense.ReceiptImageProcessor
+import com.unisplit.presentation.payment.PaymentFormDraftStore
+import com.unisplit.presentation.payment.PaymentReceiptProcessor
+import com.unisplit.presentation.payment.PendingPaymentPickSession
+import com.unisplit.presentation.payment.PersistedPaymentReceiptRetryTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -94,7 +98,9 @@ enum class DashboardFeedback {
     PAYMENT_RECEIPT_INVALID_PDF,
     PAYMENT_RECEIPT_TOO_LARGE,
     PAYMENT_RECEIPT_UPLOAD_FAILED,
-    PAYMENT_RECEIPT_LOAD_FAILED
+    PAYMENT_RECEIPT_LOAD_FAILED,
+    PAYMENT_RECEIPT_UPLOAD_PENDING,
+    PAYMENT_RECEIPT_ALREADY_ATTACHED
 }
 
 private data class PendingReceiptAttachTarget(
@@ -162,6 +168,22 @@ private data class PendingPaymentReceiptRetryTarget(
     val settlementId: String,
     val fileName: String,
     val uploadedStoragePath: String? = null
+) {
+    fun toPersisted() = PersistedPaymentReceiptRetryTarget(
+        householdId = householdId,
+        settlementId = settlementId,
+        fileName = fileName,
+        uploadedStoragePath = uploadedStoragePath
+    )
+}
+
+private data class EarlyPaymentPdfDelivery(
+    val expectedUserId: String,
+    val expectedFormToken: String,
+    val bytes: ByteArray?,
+    val fileName: String,
+    val persistedFilePath: String?,
+    val failureFeedback: DashboardFeedback?
 )
 
 data class DashboardUiState(
@@ -232,6 +254,7 @@ class DashboardViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
     private val draftStore = ExpenseFormDraftStore(savedStateHandle)
+    private val paymentDraftStore = PaymentFormDraftStore(savedStateHandle)
     private val mutableState = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = mutableState.asStateFlow()
     private val operationKeys = mutableMapOf<String, String>()
@@ -249,7 +272,9 @@ class DashboardViewModel @Inject constructor(
     private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
     private var pendingPaymentReceiptRetryTarget: PendingPaymentReceiptRetryTarget? = null
     private var activeFormToken: String = UUID.randomUUID().toString()
+    private var activePaymentFormToken: String = UUID.randomUUID().toString()
     private var pendingEarlyDelivery: EarlyReceiptDelivery? = null
+    private var pendingEarlyPaymentPdfDelivery: EarlyPaymentPdfDelivery? = null
 
     fun start(userId: String, email: String) {
         if (boundUserId == userId) return
@@ -262,8 +287,9 @@ class DashboardViewModel @Inject constructor(
         selectedLocale = systemLocale()
         operationKeys.clear()
         pendingReceiptRetryTarget = null
+        pendingPaymentReceiptRetryTarget = null
         val restored = draftStore.restoreDraft(userId)
-        val initialState = if (restored != null) {
+        val baseState = if (restored != null) {
             activeFormToken = restored.formToken
             if (!restored.mutationOperationName.isNullOrBlank() &&
                 !restored.mutationIdempotencyKey.isNullOrBlank()
@@ -300,9 +326,44 @@ class DashboardViewModel @Inject constructor(
             ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
             DashboardUiState(userId = userId, userEmail = email)
         }
+        val initialState = restorePaymentDraftState(userId, baseState)
         mutableState.value = initialState.copy(isLoading = true)
         flushPendingEarlyDelivery(userId)
+        flushPendingEarlyPaymentPdfDelivery(userId)
         launchSync(showInitialLoading = true, showPullRefresh = false)
+    }
+
+    private fun restorePaymentDraftState(
+        userId: String,
+        baseState: DashboardUiState
+    ): DashboardUiState {
+        val restoredPayment = paymentDraftStore.restoreDraft(userId) ?: run {
+            activePaymentFormToken = UUID.randomUUID().toString()
+            PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
+            return baseState
+        }
+        activePaymentFormToken = restoredPayment.formToken
+        if (!restoredPayment.mutationOperationName.isNullOrBlank() &&
+            !restoredPayment.mutationIdempotencyKey.isNullOrBlank()
+        ) {
+            operationKeys[restoredPayment.mutationOperationName] =
+                restoredPayment.mutationIdempotencyKey
+        }
+        pendingPaymentReceiptRetryTarget = restoredPayment.retryTarget?.let { rt ->
+            PendingPaymentReceiptRetryTarget(
+                householdId = rt.householdId,
+                settlementId = rt.settlementId,
+                fileName = rt.fileName,
+                uploadedStoragePath = rt.uploadedStoragePath
+            )
+        }
+        return baseState.copy(
+            selectedCreditorMemberId = restoredPayment.selectedCreditorMemberId,
+            paymentAmount = restoredPayment.amountInput,
+            availablePaymentMinor = restoredPayment.availablePaymentMinor,
+            paymentReason = restoredPayment.reason,
+            pendingPaymentReceipt = restoredPayment.pendingReceipt
+        )
     }
 
     fun clear() {
@@ -319,9 +380,15 @@ class DashboardViewModel @Inject constructor(
         pendingReceiptRetryTarget = null
         pendingPaymentReceiptRetryTarget = null
         activeFormToken = UUID.randomUUID().toString()
+        activePaymentFormToken = UUID.randomUUID().toString()
         pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
         pendingEarlyDelivery = null
+        pendingEarlyPaymentPdfDelivery?.let {
+            PaymentReceiptProcessor.deleteFileQuietly(it.persistedFilePath)
+        }
+        pendingEarlyPaymentPdfDelivery = null
         ReceiptImageProcessor.deleteFileQuietly(draftStore.clearAll())
+        PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
         mutableState.value = DashboardUiState()
     }
 
@@ -336,6 +403,120 @@ class DashboardViewModel @Inject constructor(
 
     fun clearPendingPickSession() {
         draftStore.clearPendingPickSession()
+    }
+
+    fun beginPaymentReceiptPick(): Boolean {
+        val uid = boundUserId ?: return false
+        persistPaymentDraft(mutableState.value)
+        paymentDraftStore.savePendingPickSession(uid, activePaymentFormToken)
+        return true
+    }
+
+    internal fun consumePendingPaymentPickSession(): PendingPaymentPickSession? =
+        paymentDraftStore.consumePendingPickSession()
+
+    fun clearPendingPaymentPickSession() {
+        paymentDraftStore.clearPendingPickSession()
+    }
+
+    fun deliverPickedPaymentReceipt(
+        expectedUserId: String,
+        expectedFormToken: String,
+        bytes: ByteArray,
+        fileName: String,
+        persistedFilePath: String? = null
+    ) {
+        val currentUser = boundUserId
+        when {
+            bytes.isEmpty() -> {
+                PaymentReceiptProcessor.deleteFileQuietly(persistedFilePath)
+                deliverPickedPaymentReceiptFailure(
+                    expectedUserId = expectedUserId,
+                    expectedFormToken = expectedFormToken,
+                    feedback = DashboardFeedback.PAYMENT_RECEIPT_INVALID_PDF
+                )
+            }
+            currentUser == null -> {
+                pendingEarlyPaymentPdfDelivery?.let {
+                    PaymentReceiptProcessor.deleteFileQuietly(it.persistedFilePath)
+                }
+                pendingEarlyPaymentPdfDelivery = EarlyPaymentPdfDelivery(
+                    expectedUserId = expectedUserId,
+                    expectedFormToken = expectedFormToken,
+                    bytes = bytes,
+                    fileName = fileName,
+                    persistedFilePath = persistedFilePath,
+                    failureFeedback = null
+                )
+            }
+            currentUser != expectedUserId || activePaymentFormToken != expectedFormToken -> {
+                PaymentReceiptProcessor.deleteFileQuietly(persistedFilePath)
+            }
+            else -> onPaymentReceiptSelected(bytes, fileName, persistedFilePath)
+        }
+    }
+
+    fun deliverPickedPaymentReceiptFailure(
+        expectedUserId: String,
+        expectedFormToken: String,
+        feedback: DashboardFeedback
+    ) {
+        val currentUser = boundUserId
+        if (currentUser == null) {
+            pendingEarlyPaymentPdfDelivery?.let {
+                PaymentReceiptProcessor.deleteFileQuietly(it.persistedFilePath)
+            }
+            pendingEarlyPaymentPdfDelivery = EarlyPaymentPdfDelivery(
+                expectedUserId = expectedUserId,
+                expectedFormToken = expectedFormToken,
+                bytes = null,
+                fileName = "",
+                persistedFilePath = null,
+                failureFeedback = feedback
+            )
+            return
+        }
+        if (currentUser != expectedUserId || activePaymentFormToken != expectedFormToken) return
+        applyPaymentReceiptFailure(feedback)
+    }
+
+    private fun flushPendingEarlyPaymentPdfDelivery(activeUserId: String) {
+        val delivery = pendingEarlyPaymentPdfDelivery ?: return
+        pendingEarlyPaymentPdfDelivery = null
+        if (delivery.expectedUserId != activeUserId ||
+            delivery.expectedFormToken != activePaymentFormToken
+        ) {
+            PaymentReceiptProcessor.deleteFileQuietly(delivery.persistedFilePath)
+            return
+        }
+        val failure = delivery.failureFeedback
+        if (failure != null || delivery.bytes == null) {
+            applyPaymentReceiptFailure(failure ?: DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED)
+        } else {
+            onPaymentReceiptSelected(delivery.bytes, delivery.fileName, delivery.persistedFilePath)
+        }
+    }
+
+    private fun applyPaymentReceiptFailure(feedback: DashboardFeedback) {
+        mutableState.update {
+            it.copy(
+                actionError = DashboardLoadError.GENERAL,
+                feedback = feedback
+            )
+        }
+    }
+
+    private fun persistPaymentDraft(
+        snapshot: DashboardUiState,
+        pendingPdfFilePath: String? = UNCHANGED_PATH
+    ) {
+        val uid = boundUserId ?: return
+        val resolvedPath = if (pendingPdfFilePath == UNCHANGED_PATH) {
+            paymentDraftStore.getPendingPdfFilePath()
+        } else {
+            pendingPdfFilePath
+        }
+        paymentDraftStore.saveDraft(uid, activePaymentFormToken, snapshot, resolvedPath)
     }
 
     fun deliverPickedReceipt(
@@ -1062,9 +1243,15 @@ class DashboardViewModel @Inject constructor(
         pendingReceiptRetryTarget = null
         pendingPaymentReceiptRetryTarget = null
         activeFormToken = UUID.randomUUID().toString()
+        activePaymentFormToken = UUID.randomUUID().toString()
         pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
         pendingEarlyDelivery = null
+        pendingEarlyPaymentPdfDelivery?.let {
+            PaymentReceiptProcessor.deleteFileQuietly(it.persistedFilePath)
+        }
+        pendingEarlyPaymentPdfDelivery = null
         ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
+        PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
         draftStore.clearPendingPickSession()
         draftStore.clearMutationKey()
         mutableState.update { old ->
@@ -1607,12 +1794,16 @@ class DashboardViewModel @Inject constructor(
         val debt = currentDebtTo(creditorMemberId) ?: 0L
         val amount = if (debt > 0L) MoneyText.formatInput(debt) else ""
         val current = mutableState.value
-        if (current.selectedCreditorMemberId != creditorMemberId ||
-            current.paymentAmount != amount || current.paymentReason.isNotEmpty()
-        ) {
+        val changed = current.selectedCreditorMemberId != creditorMemberId ||
+            current.paymentAmount != amount ||
+            current.paymentReason.isNotEmpty()
+        if (changed) {
             operationKeys.remove("request-payment-$creditorMemberId")
+            paymentDraftStore.clearMutationKey()
         }
         pendingPaymentReceiptRetryTarget = null
+        activePaymentFormToken = UUID.randomUUID().toString()
+        PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
         mutableState.update {
             it.copy(
                 route = DashboardRoute.PAYMENT_FORM,
@@ -1625,31 +1816,45 @@ class DashboardViewModel @Inject constructor(
                 feedback = null
             )
         }
+        persistPaymentDraft(mutableState.value, pendingPdfFilePath = null)
     }
 
     fun onPaymentAmountChanged(value: String) {
         val snapshot = mutableState.value
         if (snapshot.paymentAmount != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+            paymentDraftStore.clearMutationKey()
         }
         mutableState.update { it.copy(paymentAmount = value) }
+        persistPaymentDraft(mutableState.value)
     }
 
     fun onPaymentReasonChanged(value: String) {
         val snapshot = mutableState.value
         if (snapshot.paymentReason != value) {
             operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+            paymentDraftStore.clearMutationKey()
         }
         mutableState.update { it.copy(paymentReason = value) }
+        persistPaymentDraft(mutableState.value)
     }
 
-    fun onPaymentReceiptSelected(bytes: ByteArray, fileName: String) {
+    fun onPaymentReceiptSelected(
+        bytes: ByteArray,
+        fileName: String,
+        persistedFilePath: String? = null
+    ) {
         if (bytes.isEmpty()) return onPaymentReceiptInvalidFormat()
         val safeName = fileName.trim().ifBlank { "dekont.pdf" }
+        val previousPath = paymentDraftStore.getPendingPdfFilePath()
+        if (previousPath != null && previousPath != persistedFilePath) {
+            PaymentReceiptProcessor.deleteFileQuietly(previousPath)
+        }
         pendingPaymentReceiptRetryTarget = pendingPaymentReceiptRetryTarget?.copy(
             fileName = safeName,
             uploadedStoragePath = null
         )
+        paymentDraftStore.saveRetryTarget(pendingPaymentReceiptRetryTarget?.toPersisted())
         mutableState.update {
             it.copy(
                 pendingPaymentReceipt = PaymentPdfDraft(
@@ -1661,13 +1866,17 @@ class DashboardViewModel @Inject constructor(
                 feedback = null
             )
         }
+        persistPaymentDraft(mutableState.value, pendingPdfFilePath = persistedFilePath)
     }
 
     fun onPaymentReceiptCleared() {
+        PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.getPendingPdfFilePath())
         pendingPaymentReceiptRetryTarget = pendingPaymentReceiptRetryTarget?.copy(
             uploadedStoragePath = null
         )
+        paymentDraftStore.saveRetryTarget(pendingPaymentReceiptRetryTarget?.toPersisted())
         mutableState.update { it.copy(pendingPaymentReceipt = null) }
+        persistPaymentDraft(mutableState.value, pendingPdfFilePath = null)
     }
 
     fun onPaymentReceiptInvalidFormat() {
@@ -1805,13 +2014,17 @@ class DashboardViewModel @Inject constructor(
             householdId = household.householdId,
             receiverMemberId = snapshot.selectedCreditorMemberId,
             amount = MinorAmount(amountMinor),
-            reason = snapshot.paymentReason
+            reason = snapshot.paymentReason,
+            expectsReceipt = snapshot.pendingPaymentReceipt != null
         )
+        val opName = "request-payment-${snapshot.selectedCreditorMemberId}"
         mutate {
-            val key = keyFor("request-payment-${snapshot.selectedCreditorMemberId}")
+            val key = keyFor(opName)
+            paymentDraftStore.saveMutationKey(opName, key)
             when (val result = settlementRepository.requestSettlement(request, key)) {
                 is SettlementResult.Success -> {
-                    operationKeys.remove("request-payment-${snapshot.selectedCreditorMemberId}")
+                    operationKeys.remove(opName)
+                    paymentDraftStore.clearMutationKey()
                     val pendingPdf = snapshot.pendingPaymentReceipt
                     if (pendingPdf == null) {
                         finishPaymentRequest()
@@ -1822,6 +2035,7 @@ class DashboardViewModel @Inject constructor(
                             fileName = pendingPdf.fileName
                         )
                         pendingPaymentReceiptRetryTarget = target
+                        paymentDraftStore.saveRetryTarget(target.toPersisted())
                         attemptPaymentReceiptAttachAndFinish(target, pendingPdf)
                     }
                 }
@@ -1841,6 +2055,7 @@ class DashboardViewModel @Inject constructor(
         val storagePath = resolvePaymentReceiptStoragePath(target, pending) ?: return
         val withPath = target.copy(uploadedStoragePath = storagePath)
         pendingPaymentReceiptRetryTarget = withPath
+        paymentDraftStore.saveRetryTarget(withPath.toPersisted())
         val fileName = pending?.fileName ?: target.fileName
         when (
             val attached = settlementRepository.attachSettlementReceipt(
@@ -1851,10 +2066,18 @@ class DashboardViewModel @Inject constructor(
             )
         ) {
             is SettlementResult.Success -> finishPaymentRequest()
-            is SettlementResult.Failure -> failPaymentReceiptAttach(
-                withPath,
-                attached.error.toLoadError()
-            )
+            is SettlementResult.Failure -> {
+                val feedback = if (attached.error == SettlementError.ReceiptAlreadyAttached) {
+                    DashboardFeedback.PAYMENT_RECEIPT_ALREADY_ATTACHED
+                } else {
+                    DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED
+                }
+                failPaymentReceiptAttach(
+                    target = withPath,
+                    error = attached.error.toLoadError(),
+                    feedback = feedback
+                )
+            }
         }
     }
 
@@ -1881,13 +2104,15 @@ class DashboardViewModel @Inject constructor(
 
     private fun failPaymentReceiptAttach(
         target: PendingPaymentReceiptRetryTarget,
-        error: DashboardLoadError
+        error: DashboardLoadError,
+        feedback: DashboardFeedback = DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED
     ) {
         pendingPaymentReceiptRetryTarget = target
+        paymentDraftStore.saveRetryTarget(target.toPersisted())
         mutableState.update {
             it.copy(
                 actionError = error,
-                feedback = DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_FAILED
+                feedback = feedback
             )
         }
         refresh()
@@ -1895,6 +2120,8 @@ class DashboardViewModel @Inject constructor(
 
     private fun finishPaymentRequest() {
         pendingPaymentReceiptRetryTarget = null
+        activePaymentFormToken = UUID.randomUUID().toString()
+        PaymentReceiptProcessor.deleteFileQuietly(paymentDraftStore.clearDraft())
         mutableState.update {
             it.copy(
                 pendingPaymentReceipt = null,
@@ -1943,7 +2170,20 @@ class DashboardViewModel @Inject constructor(
                     mutableState.update { it.copy(feedback = success) }
                     refresh()
                 }
-                is SettlementResult.Failure -> fail(result.error.toLoadError())
+                is SettlementResult.Failure -> {
+                    if (result.error == SettlementError.ReceiptUploadPending) {
+                        operationKeys.remove(operation)
+                        mutableState.update {
+                            it.copy(
+                                actionError = DashboardLoadError.GENERAL,
+                                feedback = DashboardFeedback.PAYMENT_RECEIPT_UPLOAD_PENDING
+                            )
+                        }
+                        refresh()
+                    } else {
+                        fail(result.error.toLoadError())
+                    }
+                }
             }
         }
     }

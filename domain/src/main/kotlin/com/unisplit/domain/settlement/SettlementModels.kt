@@ -6,7 +6,8 @@ data class RequestSettlementParams(
     val householdId: String,
     val receiverMemberId: String,
     val amount: MinorAmount,
-    val reason: String = ""
+    val reason: String = "",
+    val expectsReceipt: Boolean = false
 ) {
     init {
         require(householdId.isNotBlank() && receiverMemberId.isNotBlank())
@@ -29,7 +30,8 @@ data class SettlementRecord(
     val reversed: Boolean = false,
     val createdAt: String = "",
     val receiptPath: String? = null,
-    val receiptFileName: String? = null
+    val receiptFileName: String? = null,
+    val receiptPending: Boolean = false
 )
 
 data class SettlementCorrectionRecord(
@@ -57,6 +59,8 @@ enum class SettlementError {
     IdempotencyConflict,
     NotFound,
     ReceiptNotFound,
+    ReceiptUploadPending,
+    ReceiptAlreadyAttached,
     NetworkUnavailable,
     NotConfigured,
     Unknown
