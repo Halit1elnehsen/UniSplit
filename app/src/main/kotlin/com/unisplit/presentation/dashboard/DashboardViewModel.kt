@@ -364,7 +364,8 @@ class DashboardViewModel @Inject constructor(
             availablePaymentMinor = restoredPayment.availablePaymentMinor,
             paymentReason = restoredPayment.reason,
             pendingPaymentReceipt = restoredPayment.pendingReceipt,
-            hasPendingPaymentReceiptRetry = pendingPaymentReceiptRetryTarget != null
+            hasPendingPaymentReceiptRetry = pendingPaymentReceiptRetryTarget != null ||
+                !restoredPayment.mutationIdempotencyKey.isNullOrBlank()
         )
     }
 
@@ -1795,10 +1796,13 @@ class DashboardViewModel @Inject constructor(
     fun preparePayment(creditorMemberId: String) {
         val current = mutableState.value
         val activeRetry = pendingPaymentReceiptRetryTarget
+        val opName = "request-payment-$creditorMemberId"
+        val hasPendingSubmitRetry = operationKeys.containsKey(opName) &&
+            current.selectedCreditorMemberId == creditorMemberId
         val resumeRetryForCreditor = activeRetry != null &&
             current.selectedCreditorMemberId == creditorMemberId &&
             (current.household == null || activeRetry.householdId == current.household.householdId)
-        if (resumeRetryForCreditor) {
+        if (resumeRetryForCreditor || hasPendingSubmitRetry) {
             mutableState.update {
                 it.copy(
                     route = DashboardRoute.PAYMENT_FORM,
@@ -2028,8 +2032,12 @@ class DashboardViewModel @Inject constructor(
                     it <= RequestSettlementParams.MAX_AMOUNT_KURUS
             }
             ?: return fail()
-        val available = currentDebtTo(snapshot.selectedCreditorMemberId) ?: return fail()
-        if (amountMinor > available) return fail()
+        val opName = "request-payment-${snapshot.selectedCreditorMemberId}"
+        val isReplayingPreviousAttempt = operationKeys.containsKey(opName)
+        val available = currentDebtTo(snapshot.selectedCreditorMemberId)
+        if (!isReplayingPreviousAttempt && (available == null || amountMinor > available)) {
+            return fail()
+        }
         val request = RequestSettlementParams(
             householdId = household.householdId,
             receiverMemberId = snapshot.selectedCreditorMemberId,
@@ -2037,30 +2045,45 @@ class DashboardViewModel @Inject constructor(
             reason = snapshot.paymentReason,
             expectsReceipt = snapshot.pendingPaymentReceipt != null
         )
-        val opName = "request-payment-${snapshot.selectedCreditorMemberId}"
         mutate {
             val key = keyFor(opName)
             paymentDraftStore.saveMutationKey(opName, key)
             when (val result = settlementRepository.requestSettlement(request, key)) {
-                is SettlementResult.Success -> {
-                    operationKeys.remove(opName)
-                    paymentDraftStore.clearMutationKey()
-                    val pendingPdf = snapshot.pendingPaymentReceipt
-                    if (pendingPdf == null) {
-                        finishPaymentRequest()
-                    } else {
-                        val target = PendingPaymentReceiptRetryTarget(
-                            householdId = household.householdId,
-                            settlementId = result.value.settlementId,
-                            fileName = pendingPdf.fileName
-                        )
-                        pendingPaymentReceiptRetryTarget = target
-                        paymentDraftStore.saveRetryTarget(target.toPersisted())
-                        attemptPaymentReceiptAttachAndFinish(target, pendingPdf)
+                is SettlementResult.Success -> handlePaymentRequestSuccess(
+                    opName = opName,
+                    householdId = household.householdId,
+                    settlementId = result.value.settlementId,
+                    pendingPdf = snapshot.pendingPaymentReceipt
+                )
+                is SettlementResult.Failure -> {
+                    if (result.error == SettlementError.NetworkUnavailable) {
+                        mutableState.update { it.copy(hasPendingPaymentReceiptRetry = true) }
                     }
+                    fail(result.error.toLoadError())
                 }
-                is SettlementResult.Failure -> fail(result.error.toLoadError())
             }
+        }
+    }
+
+    private suspend fun handlePaymentRequestSuccess(
+        opName: String,
+        householdId: String,
+        settlementId: String,
+        pendingPdf: PaymentPdfDraft?
+    ) {
+        operationKeys.remove(opName)
+        paymentDraftStore.clearMutationKey()
+        if (pendingPdf == null) {
+            finishPaymentRequest()
+        } else {
+            val target = PendingPaymentReceiptRetryTarget(
+                householdId = householdId,
+                settlementId = settlementId,
+                fileName = pendingPdf.fileName
+            )
+            pendingPaymentReceiptRetryTarget = target
+            paymentDraftStore.saveRetryTarget(target.toPersisted())
+            attemptPaymentReceiptAttachAndFinish(target, pendingPdf)
         }
     }
 

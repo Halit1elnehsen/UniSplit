@@ -107,6 +107,7 @@ AS $$
             WHERE sr.household_id = split_part(lower(p_object_name), '/', 1)::uuid
               AND sr.settlement_id = split_part(lower(p_object_name), '/', 2)::uuid
               AND sr.storage_path = lower(p_object_name)
+              AND unisplit_security.is_active_member(s.household_id)
               AND (
                   unisplit_security.is_own_member(s.household_id, s.payer_member_id)
                   OR unisplit_security.is_own_member(s.household_id, s.receiver_member_id)

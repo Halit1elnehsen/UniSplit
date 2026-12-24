@@ -387,6 +387,18 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO anon, authenticated, serv
     }
     Assert-Check ($conf.Status -eq 200 -and $conf.Json.ok -eq $true -and $conf.Json.data.status -eq 'confirmed' -and $reattachSame.Json.ok -eq $true) "Receiver confirms after PDF attach and same-PDF re-attach still returns ok=true"
 
+    # Former member who leaves household loses Storage download access while active receiver retains it
+    $bobLeave = Invoke-Rpc $bob.Token 'leave_household' @{
+        p_household_id = $h1Id; p_idempotency_key = 't16-s-bob-leave'
+    }
+    $bobFormerDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path1" 'GET' @{
+        'apikey' = $anonKey; 'Authorization' = "Bearer $($bob.Token)"
+    }
+    $aliceStillDl = Invoke-HttpBytes "http://127.0.0.1:$storPort/object/settlement-receipts/$path1" 'GET' @{
+        'apikey' = $anonKey; 'Authorization' = "Bearer $($alice.Token)"
+    }
+    Assert-Check ($bobLeave.Status -eq 200 -and $bobLeave.Json.ok -eq $true -and $bobFormerDl.Status -ge 400 -and $aliceStillDl.Status -eq 200) "Former member denied Storage download after leaving (HTTP $($bobFormerDl.Status)) while active receiver retains access (HTTP $($aliceStillDl.Status))"
+
     Write-Output "T16_LIVE_STORAGE_PASSED=$passed"
 } finally {
     Remove-QuietDockerResources

@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(15);
+SELECT plan(16);
 
 CREATE OR REPLACE FUNCTION pg_temp.set_actor(p_user uuid) RETURNS void
 LANGUAGE plpgsql AS $$
@@ -230,7 +230,20 @@ SELECT ok(
     'T14 receiver can read ONLY the attached PDF (unattached upload in same folder is denied)'
 );
 
--- T15: RPC EXECUTE privileges are authenticated-only
+-- T15: Former member who leaves household loses PDF receipt read access while active party retains it
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000002'::uuid);
+SELECT public.leave_household(:'h1_id'::uuid, 't16-leave-u2') AS r_leave_u2 \gset
+SELECT public.can_read_settlement_receipt(:'valid_path') AS former_payer_can_read \gset
+SELECT pg_temp.set_actor('b6000000-0000-4000-8000-000000000001'::uuid);
+SELECT public.can_read_settlement_receipt(:'valid_path') AS active_recv_can_read \gset
+SELECT ok(
+    (:'r_leave_u2'::jsonb ->> 'ok') = 'true'
+    AND :'former_payer_can_read' = 'f'
+    AND :'active_recv_can_read' = 't',
+    'T15 former member who left household is denied PDF receipt access while active party retains access'
+);
+
+-- T16: RPC EXECUTE privileges are authenticated-only
 SELECT ok(
     has_function_privilege('authenticated', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.request_settlement_with_receipt(uuid, uuid, bigint, text, text)', 'EXECUTE')
@@ -238,7 +251,7 @@ SELECT ok(
     AND NOT has_function_privilege('anon', 'public.attach_settlement_receipt(uuid, uuid, text, text)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.clear_settlement_receipt_requirement(uuid, uuid)', 'EXECUTE'),
-    'T15 T16 settlement receipt RPC EXECUTE privileges are authenticated-only'
+    'T16 T16 settlement receipt RPC EXECUTE privileges are authenticated-only'
 );
 
 SELECT * FROM finish();

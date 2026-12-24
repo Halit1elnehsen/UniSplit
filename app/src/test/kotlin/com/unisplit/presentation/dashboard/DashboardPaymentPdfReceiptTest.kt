@@ -466,6 +466,82 @@ class DashboardPaymentPdfReceiptTest {
             assertEquals(keys[0], keys[1])
         }
 
+    @Test
+    fun `re-entering payment form after network drop preserves idempotency key and draft`() =
+        runTest(dispatcher) {
+            val pdfBytes = "%PDF-1.4\n%%EOF".toByteArray()
+            val settlementId = "22222222-2222-4222-8222-222222222222"
+            val keys = stubNetworkDropThenReplay(settlementId, pdfBytes)
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.preparePayment("member-b")
+            viewModel.onPaymentReasonChanged("Kira havalesi")
+            viewModel.onPaymentReceiptSelected(pdfBytes, "havale.pdf")
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.hasPendingPaymentReceiptRetry)
+
+            coEvery {
+                settlementRepository.listHouseholdSettlements("house-1", any(), any())
+            } returns SettlementResult.Success(listOf(samplePendingSettlement(settlementId)))
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            viewModel.preparePayment("member-b")
+            assertEquals("Kira havalesi", viewModel.state.value.paymentReason)
+            assertEquals("havale.pdf", viewModel.state.value.pendingPaymentReceipt?.fileName)
+            assertTrue(viewModel.state.value.hasPendingPaymentReceiptRetry)
+
+            viewModel.requestPayment()
+            advanceUntilIdle()
+            assertEquals(2, keys.size)
+            assertEquals(keys[0], keys[1])
+            assertEquals(DashboardFeedback.PAYMENT_REQUESTED, viewModel.state.value.feedback)
+            coVerify(exactly = 1) {
+                settlementRepository.attachSettlementReceipt(any(), any(), any(), any())
+            }
+        }
+
+    private fun samplePendingSettlement(settlementId: String) = SettlementRecord(
+        settlementId = settlementId,
+        payerMemberId = "member-a",
+        receiverMemberId = "member-b",
+        amount = MinorAmount(5_000L),
+        status = "pending",
+        receiptPending = true
+    )
+
+    private fun stubNetworkDropThenReplay(
+        settlementId: String,
+        pdfBytes: ByteArray
+    ): MutableList<String> {
+        val storagePath = sampleReceiptStoragePath()
+        val keys = mutableListOf<String>()
+        var callCount = 0
+        coEvery { settlementRepository.requestSettlement(any(), any()) } coAnswers {
+            keys += secondArg<String>()
+            callCount += 1
+            if (callCount == 1) {
+                SettlementResult.Failure(SettlementError.NetworkUnavailable)
+            } else {
+                SettlementResult.Success(samplePendingSettlement(settlementId))
+            }
+        }
+        coEvery {
+            settlementRepository.uploadSettlementReceipt("house-1", settlementId, pdfBytes)
+        } returns SettlementResult.Success(storagePath)
+        coEvery {
+            settlementRepository.attachSettlementReceipt(
+                "house-1",
+                settlementId,
+                storagePath,
+                "havale.pdf"
+            )
+        } returns SettlementResult.Success(Unit)
+        return keys
+    }
+
     private fun sampleReceiptStoragePath(): String = "11111111-1111-4111-8111-111111111111/" +
         "22222222-2222-4222-8222-222222222222/" +
         "33333333-3333-4333-8333-333333333333.pdf"
