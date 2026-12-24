@@ -58,4 +58,27 @@ class RemoteHouseholdBalanceRepositoryTest {
             RemoteHouseholdBalanceRepository(gateway).getBalances("h")
         )
     }
+
+    @Test
+    fun `period balances decode monthly house total and my share including zero`() = runBlocking {
+        val zeroGateway = Gateway(
+            """{"ok":true,"data":{"household_id":"h","year":2026,"month":12,
+            |"monthly_house_total_minor":0,"my_share_minor":0,"pairs":[],"members":[]}}"""
+                .trimMargin()
+        )
+        val zeroResult = RemoteHouseholdBalanceRepository(zeroGateway)
+            .getPeriodBalances("h", BalancePeriod(2026, 12)) as BalanceResult.Success
+        assertEquals(0L, zeroResult.value.monthlyHouseTotalMinor)
+        assertEquals(0L, zeroResult.value.myShareMinor)
+
+        val activeGateway = Gateway(
+            """{"ok":true,"data":{"household_id":"h","year":2026,"month":12,
+            |"monthly_house_total_minor":420000,"my_share_minor":140000,"pairs":[],"members":[]}}"""
+                .trimMargin()
+        )
+        val activeResult = RemoteHouseholdBalanceRepository(activeGateway)
+            .getPeriodBalances("h", BalancePeriod(2026, 12)) as BalanceResult.Success
+        assertEquals(420_000L, activeResult.value.monthlyHouseTotalMinor)
+        assertEquals(140_000L, activeResult.value.myShareMinor)
+    }
 }

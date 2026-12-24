@@ -27,7 +27,10 @@ import com.unisplit.presentation.uifidelity.model.FidelitySettlementUi
 
 @Suppress("TooManyFunctions")
 internal object FidelityUiMapper {
-    fun dashboardSummary(state: DashboardUiState): FidelityDashboardSummaryUi {
+    fun dashboardSummary(
+        state: DashboardUiState,
+        period: BalancePeriod = currentPeriod()
+    ): FidelityDashboardSummaryUi {
         val household = state.household
         val balance = state.balance
         val currentMemberId = household?.currentMemberId
@@ -55,13 +58,14 @@ internal object FidelityUiMapper {
             ?.firstOrNull { it.memberId == currentMemberId }
             ?.displayName
             .orEmpty()
+        val currentPeriodBalance = state.periodBalance?.takeIf { it.period == period }
         return FidelityDashboardSummaryUi(
             currentUserDisplayName = displayName,
             netBalanceMinor = net,
             totalDebtMinor = debt,
             totalReceivableMinor = receivable,
-            monthlyHouseTotalMinor = null,
-            myShareMinor = null,
+            monthlyHouseTotalMinor = currentPeriodBalance?.monthlyHouseTotalMinor,
+            myShareMinor = currentPeriodBalance?.myShareMinor,
             pendingPaymentsCount = state.settlements.count { it.status == STATUS_PENDING },
             unreadNotificationsCount = state.unreadNotificationsCount
         )

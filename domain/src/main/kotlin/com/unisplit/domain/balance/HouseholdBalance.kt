@@ -61,7 +61,9 @@ data class HouseholdPeriodBalance(
     val householdId: String,
     val period: BalancePeriod,
     val pairs: List<PeriodBalancePair>,
-    val members: List<PeriodMemberBalance>
+    val members: List<PeriodMemberBalance>,
+    val monthlyHouseTotalMinor: Long? = null,
+    val myShareMinor: Long? = null
 )
 
 enum class BalanceError {
