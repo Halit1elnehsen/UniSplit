@@ -11,6 +11,7 @@ import com.unisplit.domain.settlement.SettlementReversalRecord
 import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
 import java.io.IOException
+import java.util.UUID
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -25,14 +26,21 @@ import kotlinx.serialization.json.put
 
 interface SettlementGateway {
     suspend fun call(name: String, params: JsonObject): JsonObject
+
+    suspend fun uploadSettlementReceiptObject(storagePath: String, bytes: ByteArray): Unit =
+        error("NOT_CONFIGURED")
+
+    suspend fun downloadSettlementReceiptObject(storagePath: String): ByteArray =
+        error("NOT_CONFIGURED")
 }
 
+@Suppress("TooManyFunctions")
 class RemoteSettlementRepository(private val gateway: SettlementGateway) : SettlementRepository {
     override suspend fun requestSettlement(
         params: RequestSettlementParams,
         idempotencyKey: String
     ): SettlementResult<SettlementRecord> = execute(
-        "request_settlement",
+        if (params.expectsReceipt) "request_settlement_with_receipt" else "request_settlement",
         buildJsonObject {
             put("p_household_id", params.householdId)
             put("p_receiver_member_id", params.receiverMemberId)
@@ -46,7 +54,9 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
             payerMemberId = data.required("payer_member_id"),
             receiverMemberId = data.required("receiver_member_id"),
             amount = MinorAmount(data.getValue("amount_minor").jsonPrimitive.long),
-            status = data.required("status")
+            status = data.required("status"),
+            receiptPending =
+            data["receipt_pending"]?.jsonPrimitive?.boolean ?: params.expectsReceipt
         )
     }
 
@@ -157,8 +167,80 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
                 status = obj.required("status"),
                 reason = obj["reason"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 reversed = obj["reversed"]?.jsonPrimitive?.boolean ?: false,
-                createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                receiptPath = obj["receipt_path"]?.jsonPrimitive?.contentOrNull,
+                receiptFileName = obj["receipt_file_name"]?.jsonPrimitive?.contentOrNull,
+                receiptPending = obj["receipt_pending"]?.jsonPrimitive?.boolean ?: false
             )
+        }
+    }
+
+    @Suppress("ReturnCount")
+    override suspend fun uploadSettlementReceipt(
+        householdId: String,
+        settlementId: String,
+        bytes: ByteArray
+    ): SettlementResult<String> {
+        val normHouse = householdId.trim().lowercase()
+        val normSettlement = settlementId.trim().lowercase()
+        val validIds = UUID_REGEX.matches(normHouse) && UUID_REGEX.matches(normSettlement)
+        if (!validIds || !isValidPdfBytes(bytes)) {
+            return SettlementResult.Failure(SettlementError.InvalidInput)
+        }
+        val storagePath = "$normHouse/$normSettlement/${UUID.randomUUID()}.pdf"
+        return try {
+            gateway.uploadSettlementReceiptObject(storagePath, bytes)
+            SettlementResult.Success(storagePath)
+        } catch (_: HttpRequestException) {
+            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+        } catch (_: IOException) {
+            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+        } catch (state: IllegalStateException) {
+            SettlementResult.Failure(mapSettlementError(state.message))
+        }
+    }
+
+    override suspend fun attachSettlementReceipt(
+        householdId: String,
+        settlementId: String,
+        storagePath: String,
+        fileName: String
+    ): SettlementResult<Unit> = execute(
+        "attach_settlement_receipt",
+        buildJsonObject {
+            put("p_household_id", householdId.trim().lowercase())
+            put("p_settlement_id", settlementId.trim().lowercase())
+            put("p_storage_path", storagePath.trim().lowercase())
+            put("p_file_name", fileName.trim().ifBlank { DEFAULT_PDF_NAME })
+        }
+    ) { Unit }
+
+    override suspend fun clearSettlementReceiptRequirement(
+        householdId: String,
+        settlementId: String
+    ): SettlementResult<Unit> = execute(
+        "clear_settlement_receipt_requirement",
+        buildJsonObject {
+            put("p_household_id", householdId.trim().lowercase())
+            put("p_settlement_id", settlementId.trim().lowercase())
+        }
+    ) { Unit }
+
+    override suspend fun downloadSettlementReceipt(
+        storagePath: String
+    ): SettlementResult<ByteArray> {
+        val normalized = storagePath.trim().lowercase()
+        if (!RECEIPT_PATH_REGEX.matches(normalized)) {
+            return SettlementResult.Failure(SettlementError.InvalidInput)
+        }
+        return try {
+            SettlementResult.Success(gateway.downloadSettlementReceiptObject(normalized))
+        } catch (_: HttpRequestException) {
+            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+        } catch (_: IOException) {
+            SettlementResult.Failure(SettlementError.NetworkUnavailable)
+        } catch (state: IllegalStateException) {
+            SettlementResult.Failure(mapSettlementError(state.message))
         }
     }
 
@@ -193,15 +275,34 @@ class RemoteSettlementRepository(private val gateway: SettlementGateway) : Settl
 private fun JsonObject.required(key: String): String =
     requireNotNull(this[key]?.jsonPrimitive?.contentOrNull).also { require(it.isNotBlank()) }
 
-private fun mapSettlementError(code: String?): SettlementError = when (code) {
-    "AUTH_REQUIRED" -> SettlementError.AuthRequired
-    "FORBIDDEN" -> SettlementError.Forbidden
-    "INVALID_INPUT" -> SettlementError.InvalidInput
-    "PAYMENT_EXCEEDS_DEBT" -> SettlementError.PaymentExceedsDebt
-    "PENDING_CONFLICT" -> SettlementError.PendingConflict
-    "VERSION_CONFLICT" -> SettlementError.VersionConflict
-    "MEMBERSHIP_CONFLICT" -> SettlementError.MembershipConflict
-    "IDEMPOTENCY_CONFLICT" -> SettlementError.IdempotencyConflict
-    "NOT_FOUND" -> SettlementError.NotFound
-    else -> SettlementError.Unknown
+private val SETTLEMENT_ERROR_MAP = mapOf(
+    "AUTH_REQUIRED" to SettlementError.AuthRequired,
+    "FORBIDDEN" to SettlementError.Forbidden,
+    "INVALID_INPUT" to SettlementError.InvalidInput,
+    "PAYMENT_EXCEEDS_DEBT" to SettlementError.PaymentExceedsDebt,
+    "PENDING_CONFLICT" to SettlementError.PendingConflict,
+    "VERSION_CONFLICT" to SettlementError.VersionConflict,
+    "MEMBERSHIP_CONFLICT" to SettlementError.MembershipConflict,
+    "IDEMPOTENCY_CONFLICT" to SettlementError.IdempotencyConflict,
+    "NOT_FOUND" to SettlementError.NotFound,
+    "RECEIPT_NOT_FOUND" to SettlementError.ReceiptNotFound,
+    "RECEIPT_UPLOAD_PENDING" to SettlementError.ReceiptUploadPending,
+    "RECEIPT_ALREADY_ATTACHED" to SettlementError.ReceiptAlreadyAttached,
+    "NOT_CONFIGURED" to SettlementError.NotConfigured
+)
+
+private fun mapSettlementError(code: String?): SettlementError =
+    SETTLEMENT_ERROR_MAP[code] ?: SettlementError.Unknown
+
+private const val MAX_PDF_RECEIPT_BYTES = 5 * 1024 * 1024
+private const val DEFAULT_PDF_NAME = "dekont.pdf"
+private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
+private val UUID_REGEX = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+private val RECEIPT_PATH_REGEX = Regex(
+    "^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\\.pdf$"
+)
+
+private fun isValidPdfBytes(bytes: ByteArray): Boolean {
+    if (bytes.size < PDF_MAGIC.size || bytes.size > MAX_PDF_RECEIPT_BYTES) return false
+    return PDF_MAGIC.indices.all { idx -> bytes[idx] == PDF_MAGIC[idx] }
 }

@@ -295,7 +295,10 @@ internal object FidelityUiMapper {
             reason = reason,
             isCurrentUserReceiver = currentMemberId == receiverMemberId,
             isCurrentUserPayer = currentMemberId == payerMemberId,
-            isReversed = reversed
+            isReversed = reversed,
+            receiptPath = receiptPath,
+            receiptFileName = receiptFileName,
+            receiptPending = receiptPending
         )
 
     @Suppress("ReturnCount")

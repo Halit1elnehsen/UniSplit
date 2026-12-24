@@ -151,6 +151,13 @@
     <string name="ui_pay_partial">Kısmi Öde</string>
     <string name="ui_pay_amount_label">Tutar (₺)</string>
     <string name="ui_pay_note_placeholder">Ödeme açıklaması (opsiyonel)</string>
+    <string name="ui_pay_add_pdf_btn">Dekont ekle (PDF)</string>
+    <string name="ui_pay_view_pdf_btn">Dekontu Görüntüle (PDF)</string>
+    <string name="ui_pay_pdf_meta">PDF • %1$s</string>
+    <string name="ui_pay_pdf_preview">Önizle</string>
+    <string name="ui_pay_pdf_replace">Değiştir</string>
+    <string name="ui_pay_pdf_remove">Kaldır</string>
+    <string name="ui_pay_pdf_close">Kapat</string>
     <string name="ui_pay_send_approval">Onaya Gönder</string>
     <string name="ui_pay_correction_title">Onaylı Ödeme Düzeltme</string>
     <string name="ui_pay_original_immutable">Orijinal ödeme tutarı değiştirilemez</string>
@@ -189,4 +196,5 @@
     <string name="ui_profile_signout_body">Ev bilgilerini görmek için istediğin zaman tekrar giriş yapabilirsin.</string>
     <string name="ui_profile_delete_disabled">Hesabımı Sil (Yakında)</string>
     <string name="ui_feature_not_available">Bu özellik henüz kullanılamıyor.</string>
+    <string name="ui_pay_receipt_pending_note">Dekont yüklemesi tamamlanana kadar onay bekleniyor.</string>
 </resources>

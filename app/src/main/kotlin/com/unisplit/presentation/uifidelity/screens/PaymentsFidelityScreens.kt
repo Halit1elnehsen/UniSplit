@@ -9,9 +9,12 @@
 
 package com.unisplit.presentation.uifidelity.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,16 +39,27 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.unisplit.R
+import com.unisplit.presentation.payment.PaymentReceiptProcessor
 import com.unisplit.presentation.uifidelity.components.StitchDarkChoice
 import com.unisplit.presentation.uifidelity.components.UniSplitIcons
 import com.unisplit.presentation.uifidelity.components.WarmCardContainer
@@ -59,6 +75,8 @@ import com.unisplit.presentation.uifidelity.model.FidelityMoneyFormatter
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementStatus
 import com.unisplit.presentation.uifidelity.model.FidelitySettlementUi
 import com.unisplit.presentation.uifidelity.theme.LocalUniSplitColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PaymentsListFidelityScreen(
@@ -71,7 +89,8 @@ fun PaymentsListFidelityScreen(
     onCancelSettlement: (String) -> Unit,
     onOpenCorrection: ((String) -> Unit)? = null,
     isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onOpenReceipt: ((String, String) -> Unit)? = null
 ) {
     val ext = LocalUniSplitColors.current
     val pending = settlements.filter { it.status == FidelitySettlementStatus.PENDING }
@@ -150,107 +169,14 @@ fun PaymentsListFidelityScreen(
                     }
                 } else {
                     items(pending, key = { it.settlementId }) { item ->
-                        WarmCardContainer(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = ext.surfaceFlat,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${item.payerName} → ${item.receiverName}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (item.reason.isNotBlank()) {
-                                            Text(
-                                                text = item.reason,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = FidelityMoneyFormatter.formatTry(item.amountMinor),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                if (item.isCurrentUserReceiver) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Surface(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(40.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .warmSpringClickable(enabled = !isSubmitting) {
-                                                    onConfirmSettlement(item.settlementId)
-                                                },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = ext.success
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.ui_common_approve
-                                                    ),
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(40.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .warmSpringClickable(enabled = !isSubmitting) {
-                                                    onRejectSettlement(item.settlementId)
-                                                },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = ext.errorBg
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.ui_common_reject
-                                                    ),
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else if (item.isCurrentUserPayer) {
-                                    WarmOutlinedButton(
-                                        text = stringResource(R.string.ui_pay_cancel_req),
-                                        onClick = { onCancelSettlement(item.settlementId) },
-                                        enabled = !isSubmitting,
-                                        modifier = Modifier.fillMaxWidth().height(40.dp)
-                                    )
-                                }
-                            }
-                        }
+                        PendingSettlementCard(
+                            item = item,
+                            isSubmitting = isSubmitting,
+                            onConfirmSettlement = onConfirmSettlement,
+                            onRejectSettlement = onRejectSettlement,
+                            onCancelSettlement = onCancelSettlement,
+                            onOpenReceipt = onOpenReceipt
+                        )
                     }
                 }
 
@@ -298,60 +224,217 @@ fun PaymentsListFidelityScreen(
                     }
                 } else {
                     items(history, key = { it.settlementId }) { item ->
-                        WarmCardContainer(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = ext.surfaceFlat,
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${item.payerName} → ${item.receiverName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (item.reason.isNotBlank()) {
-                                            "${item.dateLabel} • ${item.reason}"
-                                        } else {
-                                            item.dateLabel
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = FidelityMoneyFormatter.formatTry(item.amountMinor),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = stringResource(settlementStatusLabel(item.status)),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (item.isReversed ||
-                                            item.status == FidelitySettlementStatus.REVERSAL
-                                        ) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
+                        HistorySettlementCard(item = item, onOpenReceipt = onOpenReceipt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingSettlementCard(
+    item: FidelitySettlementUi,
+    isSubmitting: Boolean,
+    onConfirmSettlement: (String) -> Unit,
+    onRejectSettlement: (String) -> Unit,
+    onCancelSettlement: (String) -> Unit,
+    onOpenReceipt: ((String, String) -> Unit)?
+) {
+    val ext = LocalUniSplitColors.current
+    WarmCardContainer(
+        modifier = Modifier.fillMaxWidth(),
+        color = ext.surfaceFlat,
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${item.payerName} → ${item.receiverName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.reason.isNotBlank()) {
+                        Text(
+                            text = item.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = FidelityMoneyFormatter.formatTry(item.amountMinor),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (item.receiptPath != null && onOpenReceipt != null) {
+                SettlementReceiptChip(
+                    settlementId = item.settlementId,
+                    fileName = item.receiptFileName,
+                    onClick = {
+                        onOpenReceipt(
+                            item.receiptPath,
+                            item.receiptFileName.orEmpty().ifBlank { "dekont.pdf" }
+                        )
+                    }
+                )
+            }
+            if (item.receiptPending) {
+                Text(
+                    text = stringResource(R.string.ui_pay_receipt_pending_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.warning,
+                    modifier = Modifier.testTag("payment.receipt.pending.${item.settlementId}")
+                )
+            }
+            if (item.isCurrentUserReceiver) {
+                val canApprove = !isSubmitting && !item.receiptPending
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .warmSpringClickable(enabled = canApprove) {
+                                onConfirmSettlement(item.settlementId)
                             }
+                            .testTag("payment.approve.${item.settlementId}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (canApprove) ext.success else ext.success.copy(alpha = 0.4f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ui_common_approve),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .warmSpringClickable(enabled = !isSubmitting) {
+                                onRejectSettlement(item.settlementId)
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = ext.errorBg
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ui_common_reject),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
+            } else if (item.isCurrentUserPayer) {
+                WarmOutlinedButton(
+                    text = stringResource(R.string.ui_pay_cancel_req),
+                    onClick = { onCancelSettlement(item.settlementId) },
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistorySettlementCard(
+    item: FidelitySettlementUi,
+    onOpenReceipt: ((String, String) -> Unit)?
+) {
+    val ext = LocalUniSplitColors.current
+    WarmCardContainer(
+        modifier = Modifier.fillMaxWidth(),
+        color = ext.surfaceFlat,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${item.payerName} → ${item.receiverName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (item.reason.isNotBlank()) {
+                            "${item.dateLabel} • ${item.reason}"
+                        } else {
+                            item.dateLabel
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = FidelityMoneyFormatter.formatTry(item.amountMinor),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(settlementStatusLabel(item.status)),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (item.isReversed ||
+                            item.status == FidelitySettlementStatus.REVERSAL
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+            if (item.receiptPath != null && onOpenReceipt != null) {
+                SettlementReceiptChip(
+                    settlementId = item.settlementId,
+                    fileName = item.receiptFileName,
+                    onClick = {
+                        onOpenReceipt(
+                            item.receiptPath,
+                            item.receiptFileName.orEmpty().ifBlank { "dekont.pdf" }
+                        )
+                    }
+                )
             }
         }
     }
@@ -379,9 +462,16 @@ fun PaymentFormFidelityScreen(
     onModeChanged: (Boolean) -> Unit,
     onAmountChanged: (String) -> Unit,
     onNoteChanged: (String) -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    pendingReceiptFileName: String? = null,
+    pendingReceiptSizeBytes: Int? = null,
+    pendingReceiptBytes: ByteArray? = null,
+    onPickReceipt: (() -> Unit)? = null,
+    onClearReceipt: (() -> Unit)? = null,
+    isRetryingReceiptUpload: Boolean = false
 ) {
     val ext = LocalUniSplitColors.current
+    var showLocalPdfPreview by remember { mutableStateOf(false) }
     val active =
         creditors.firstOrNull { it.otherMemberId == selectedCreditorId } ?: creditors.firstOrNull()
 
@@ -423,58 +513,11 @@ fun PaymentFormFidelityScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.ui_pay_creditor_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (ext.isDark) {
-                        StitchDarkChoice(
-                            options = creditors.map { it.otherMemberId to it.otherName },
-                            selectedId = active?.otherMemberId,
-                            placeholder = stringResource(R.string.ui_pay_creditor_label),
-                            onSelect = onSelectCreditor
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            creditors.forEach { creditor ->
-                                val selected = creditor.otherMemberId == active?.otherMemberId
-                                Surface(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .warmSpringClickable {
-                                            onSelectCreditor(creditor.otherMemberId)
-                                        },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                ) {
-                                    Text(
-                                        text = creditor.otherName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(
-                                            horizontal = 12.dp,
-                                            vertical = 8.dp
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                PaymentCreditorPickerSection(
+                    creditors = creditors,
+                    active = active,
+                    onSelectCreditor = onSelectCreditor
+                )
             }
 
             if (active != null) {
@@ -585,27 +628,48 @@ fun PaymentFormFidelityScreen(
             }
 
             item {
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = onNoteChanged,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    enabled = !isSubmitting,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = warmOutlinedTextFieldColors(),
-                    placeholder = { Text(stringResource(R.string.ui_pay_note_placeholder)) }
+                PaymentNoteWithReceiptRow(
+                    note = note,
+                    isSubmitting = isSubmitting,
+                    onNoteChanged = onNoteChanged,
+                    onPickReceipt = onPickReceipt
                 )
+            }
+
+            if (pendingReceiptFileName != null && pendingReceiptBytes != null) {
+                item {
+                    PaymentPdfAttachmentCard(
+                        fileName = pendingReceiptFileName,
+                        sizeBytes = pendingReceiptSizeBytes ?: pendingReceiptBytes.size,
+                        pdfBytes = pendingReceiptBytes,
+                        enabled = !isSubmitting,
+                        onPreview = { showLocalPdfPreview = true },
+                        onReplace = { onPickReceipt?.invoke() },
+                        onRemove = { onClearReceipt?.invoke() }
+                    )
+                }
             }
 
             item {
                 WarmPrimaryButton(
                     text = stringResource(R.string.ui_pay_send_approval),
                     onClick = onSubmit,
-                    enabled = !isSubmitting && (active?.payableMinor ?: 0L) > 0L,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = !isSubmitting &&
+                        (isRetryingReceiptUpload || (active?.payableMinor ?: 0L) > 0L),
+                    modifier = Modifier.fillMaxWidth().testTag("payment.form.submit")
                 )
             }
         }
+    }
+
+    if (showLocalPdfPreview && pendingReceiptFileName != null && pendingReceiptBytes != null) {
+        PaymentPdfViewerDialog(
+            fileName = pendingReceiptFileName,
+            pdfBytes = pendingReceiptBytes,
+            isLoading = false,
+            hasError = false,
+            onDismiss = { showLocalPdfPreview = false }
+        )
     }
 }
 

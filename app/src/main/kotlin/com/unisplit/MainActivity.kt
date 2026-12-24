@@ -45,6 +45,7 @@ import com.unisplit.presentation.auth.SignOutCoordinator
 import com.unisplit.presentation.auth.SignOutInFlightGuard
 import com.unisplit.presentation.branding.BrandSplashOverlay
 import com.unisplit.presentation.dashboard.DashboardActions
+import com.unisplit.presentation.dashboard.DashboardFeedback
 import com.unisplit.presentation.dashboard.DashboardViewModel
 import com.unisplit.presentation.expense.PendingPickSession
 import com.unisplit.presentation.expense.ReceiptImageProcessor
@@ -54,6 +55,8 @@ import com.unisplit.presentation.notifications.NotificationDeliveryPolicy
 import com.unisplit.presentation.notifications.NotificationNavigationTarget
 import com.unisplit.presentation.notifications.NotificationSessionStore
 import com.unisplit.presentation.notifications.PushNotificationManager
+import com.unisplit.presentation.payment.PaymentReceiptProcessor
+import com.unisplit.presentation.payment.PdfReadResult
 import com.unisplit.presentation.theme.ThemePreferenceStore
 import com.unisplit.presentation.uifidelity.integration.FidelityApplication
 import com.unisplit.presentation.uifidelity.theme.DarkWarmScheme
@@ -111,6 +114,55 @@ class MainActivity : ComponentActivity() {
             return@registerForActivityResult
         }
         processPickedReceiptUri(captureUri, session, deleteSourceCaptureUri = true)
+    }
+
+    private val paymentPdfLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val session = dashboardViewModel.consumePendingPaymentPickSession()
+            ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val read = PaymentReceiptProcessor.readAndValidatePdf(contentResolver, uri)
+                if (read is PdfReadResult.Success) {
+                    val persisted = PaymentReceiptProcessor.persistDraftPdf(
+                        applicationContext,
+                        read.bytes
+                    )
+                    Triple(read, persisted, null)
+                } else {
+                    Triple(read, null, null)
+                }
+            }
+            when (val result = outcome.first) {
+                is PdfReadResult.Success -> dashboardViewModel.deliverPickedPaymentReceipt(
+                    expectedUserId = session.userId,
+                    expectedFormToken = session.formToken,
+                    bytes = result.bytes,
+                    fileName = result.fileName,
+                    persistedFilePath = outcome.second
+                )
+                PdfReadResult.InvalidFormat ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_INVALID_PDF
+                    )
+                PdfReadResult.FileTooLarge ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_TOO_LARGE
+                    )
+                PdfReadResult.ReadFailed ->
+                    dashboardViewModel.deliverPickedPaymentReceiptFailure(
+                        expectedUserId = session.userId,
+                        expectedFormToken = session.formToken,
+                        feedback = DashboardFeedback.PAYMENT_RECEIPT_LOAD_FAILED
+                    )
+            }
+        }
     }
 
     private fun processPickedReceiptUri(
@@ -408,7 +460,20 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onClearReceipt = dashboardViewModel::onReceiptCleared,
-                onLoadReceipt = dashboardViewModel::loadReceiptImage
+                onLoadReceipt = dashboardViewModel::loadReceiptImage,
+                onPickPaymentReceipt = {
+                    if (dashboardViewModel.beginPaymentReceiptPick()) {
+                        runCatching {
+                            paymentPdfLauncher.launch(arrayOf("application/pdf"))
+                        }.onFailure {
+                            dashboardViewModel.clearPendingPaymentPickSession()
+                            dashboardViewModel.onPaymentReceiptLoadFailed()
+                        }
+                    }
+                },
+                onClearPaymentReceipt = dashboardViewModel::onPaymentReceiptCleared,
+                onOpenSettlementReceipt = dashboardViewModel::openSettlementReceipt,
+                onCloseSettlementReceipt = dashboardViewModel::closeSettlementReceipt
             )
             Box(Modifier.fillMaxSize()) {
                 when (val currentAuth = authState.authState) {
