@@ -137,6 +137,7 @@
     <string name="household_none">No household</string>
     <string name="feedback_household_created">Household created.</string>
     <string name="feedback_household_joined">You joined the household.</string>
+    <string name="feedback_household_left">You left the household.</string>
     <string name="feedback_expense_created">Expense saved.</string>
     <string name="feedback_payment_requested">Payment request sent.</string>
     <string name="feedback_payment_confirmed">Payment confirmed.</string>

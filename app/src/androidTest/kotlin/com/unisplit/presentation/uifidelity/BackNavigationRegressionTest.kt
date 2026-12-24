@@ -75,8 +75,12 @@ class BackNavigationRegressionTest {
         assertEquals("Kampus Evi", uiState.householdName)
 
         // Re-opening create form still shows unsaved household name.
+        // Wait for any IME hide animation triggered by leaving the TextField to finish settling.
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText(str(R.string.ui_house_create_cta)).performClick()
         composeRule.waitForIdle()
+        assertTrue(hasEnabledBackCallbacks())
         composeRule.onNodeWithText("Kampus Evi").assertIsDisplayed()
     }
 

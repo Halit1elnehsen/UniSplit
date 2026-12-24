@@ -204,6 +204,7 @@ data class DashboardActions(
     val onCancelPayment: (String) -> Unit,
     val onCreateInvitation: () -> Unit = {},
     val onTransferOwnership: (String) -> Unit = {},
+    val onLeaveHousehold: () -> Unit = {},
     val onLoadExpenseRevisions: (String) -> Unit = {},
     val onCopyInvitation: (String) -> Unit = {},
     val onShareInvitation: (String) -> Unit = {},
@@ -1351,6 +1352,10 @@ private fun SuccessToast(feedback: DashboardFeedback, modifier: Modifier, onDism
 private fun feedbackLabel(feedback: DashboardFeedback): Int = when (feedback) {
     DashboardFeedback.HOUSEHOLD_CREATED -> R.string.feedback_household_created
     DashboardFeedback.HOUSEHOLD_JOINED -> R.string.feedback_household_joined
+    DashboardFeedback.HOUSEHOLD_LEFT -> R.string.feedback_household_left
+    DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER -> R.string.ui_house_leave_blocked_owner
+    DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE -> R.string.ui_house_leave_blocked_balance
+    DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT -> R.string.ui_house_leave_blocked_pending
     DashboardFeedback.EXPENSE_CREATED -> R.string.feedback_expense_created
     DashboardFeedback.EXPENSE_UPDATED -> R.string.feedback_expense_updated
     DashboardFeedback.EXPENSE_CANCELLED -> R.string.feedback_expense_cancelled

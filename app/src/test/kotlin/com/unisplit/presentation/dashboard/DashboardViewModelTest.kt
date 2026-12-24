@@ -420,6 +420,194 @@ class DashboardViewModelTest {
             assertEquals("JJJJ9999", viewModel.state.value.activeInvitationCode)
         }
 
+    @Test
+    fun `leaveHousehold surfaces exact block reasons and issues fresh key after conflict`() =
+        runTest(dispatcher) {
+            val keys = mutableListOf<String>()
+            val responses = ArrayDeque(
+                listOf(
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedOwnerMustTransfer),
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedOpenBalance),
+                    HouseholdResult.Failure(HouseholdError.LeaveBlockedPendingSettlement),
+                    HouseholdResult.Success(Unit)
+                )
+            )
+            coEvery { householdRepository.leaveHousehold("house-1", any()) } coAnswers {
+                keys += secondArg<String>()
+                responses.removeFirst()
+            }
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT,
+                viewModel.state.value.feedback
+            )
+            assertEquals(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT,
+                viewModel.state.value.leaveErrorFeedback
+            )
+
+            viewModel.leaveHousehold()
+            advanceUntilIdle()
+            assertEquals(DashboardFeedback.HOUSEHOLD_LEFT, viewModel.state.value.feedback)
+            assertEquals(null, viewModel.state.value.household)
+            assertEquals(null, viewModel.state.value.leaveErrorFeedback)
+            assertEquals(4, keys.toSet().size)
+        }
+
+    @Test
+    fun `non-owner member creates expense cleanly with default payer and category fallback`() =
+        runTest(dispatcher) {
+            val memberHousehold = HouseholdSnapshot(
+                householdId = "house-1",
+                currentMemberId = "member-b",
+                name = "Test home",
+                members = listOf(
+                    HouseholdMember("member-a", "Owner A", "owner"),
+                    HouseholdMember("member-b", "Member B", "member")
+                )
+            )
+            coEvery { householdRepository.getMyHousehold() } returns
+                HouseholdResult.Success(memberHousehold)
+            val requestSlot = slot<com.unisplit.domain.expense.CreateExpenseRequest>()
+            coEvery { expenseRepository.createExpense(capture(requestSlot), any()) } returns
+                ExpenseResult.Success(
+                    com.unisplit.domain.expense.CreatedExpense(
+                        expenseId = "exp-1",
+                        revisionId = "rev-1",
+                        version = 1,
+                        periodId = "period-1",
+                        amount = MinorAmount(25_000L),
+                        splits = emptyList()
+                    )
+                )
+
+            val viewModel = createStartedViewModel()
+            advanceUntilIdle()
+            viewModel.onExpensePayerChanged("")
+            viewModel.onExpenseCategoryChanged("")
+            viewModel.onExpenseAmountChanged("250")
+            viewModel.onExpenseDescriptionChanged("Groceries")
+            viewModel.createExpense()
+            advanceUntilIdle()
+
+            assertEquals("member-b", requestSlot.captured.payerMemberId)
+            assertEquals("category-1", requestSlot.captured.categoryId)
+            assertEquals(DashboardFeedback.EXPENSE_CREATED, viewModel.state.value.feedback)
+        }
+
+    @Test
+    fun `leaveHousehold clears drafts caches and blocks stale requests`() = runTest(dispatcher) {
+        val receiptGate = kotlinx.coroutines.CompletableDeferred<ExpenseResult<ByteArray>>()
+        val revisionGate =
+            kotlinx.coroutines.CompletableDeferred<
+                ExpenseResult<List<com.unisplit.domain.expense.ExpenseRevision>>
+                >()
+        val existingExpense = sampleOldExpense()
+        coEvery { expenseRepository.listHouseholdExpenses("house-1", any(), any()) } returns
+            ExpenseResult.Success(listOf(existingExpense))
+        coEvery { balanceRepository.getBalances("house-1") } returns BalanceResult.Success(
+            HouseholdBalance(
+                "house-1",
+                listOf(BalancePair("member-a", "member-b", MinorAmount(5_000L))),
+                listOf(MemberBalance("member-a", -5_000L))
+            )
+        )
+        coEvery { expenseRepository.downloadReceipt("house-1/old.jpg") } coAnswers {
+            receiptGate.await()
+        }
+        coEvery { expenseRepository.getExpenseRevisions("house-1", "exp-old") } coAnswers {
+            revisionGate.await()
+        }
+        coEvery { householdRepository.leaveHousehold("house-1", any()) } returns
+            HouseholdResult.Success(Unit)
+
+        val tempReceiptFile = java.io.File.createTempFile("t17-r01-draft", ".jpg").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val viewModel = createStartedViewModel()
+        advanceUntilIdle()
+
+        viewModel.onExpenseAmountChanged("123.45")
+        viewModel.onExpenseDescriptionChanged("Old house groceries")
+        viewModel.onReceiptSelected(byteArrayOf(9, 8, 7), "image/jpeg", tempReceiptFile.path)
+        viewModel.beginReceiptPick(cameraUri = "content://old/camera.jpg")
+        viewModel.preparePayment("member-b")
+        viewModel.onPaymentReasonChanged("Old payment note")
+        viewModel.loadReceiptImage("house-1/old.jpg")
+        viewModel.loadExpenseRevisions("exp-old")
+
+        viewModel.leaveHousehold()
+        advanceUntilIdle()
+
+        receiptGate.complete(ExpenseResult.Success(byteArrayOf(42, 43)))
+        revisionGate.complete(ExpenseResult.Success(listOf(existingExpense.currentRevision)))
+        advanceUntilIdle()
+
+        val afterLeave = viewModel.state.value
+        assertEquals(DashboardFeedback.HOUSEHOLD_LEFT, afterLeave.feedback)
+        assertEquals(null, afterLeave.household)
+        assertEquals("", afterLeave.expenseAmount)
+        assertEquals("", afterLeave.expenseDescription)
+        assertEquals(null, afterLeave.pendingReceipt)
+        assertEquals(emptyMap<String, ByteArray>(), afterLeave.loadedReceipts)
+        assertEquals(0, afterLeave.expenseRevisionHistory.size)
+        assertEquals("", afterLeave.selectedCreditorMemberId)
+        assertEquals("", afterLeave.paymentAmount)
+        assertEquals("", afterLeave.paymentReason)
+        assertEquals(0L, afterLeave.availablePaymentMinor)
+        assertEquals(null, viewModel.consumePendingPickSession())
+        org.junit.Assert.assertFalse(tempReceiptFile.exists())
+    }
+
+    private fun sampleOldExpense() = com.unisplit.domain.expense.ExpenseSummary(
+        expenseId = "exp-old",
+        createdByMemberId = "member-a",
+        createdAt = "2026-12-20T10:00:00Z",
+        revisionCount = 1,
+        currentRevision = com.unisplit.domain.expense.ExpenseRevision(
+            revisionId = "rev-old",
+            version = 1,
+            payerMemberId = "member-a",
+            amount = MinorAmount(10_000L),
+            categoryId = "category-1",
+            expenseDateIso = "2026-12-20",
+            description = "Old Expense",
+            reason = "",
+            changedByMemberId = "member-a",
+            status = "active",
+            createdAt = "2026-12-20T10:00:00Z",
+            splits = emptyList(),
+            receiptPath = "house-1/old.jpg"
+        )
+    )
+
     private fun createStartedViewModel(): DashboardViewModel = DashboardViewModel(
         householdRepository,
         balanceRepository,

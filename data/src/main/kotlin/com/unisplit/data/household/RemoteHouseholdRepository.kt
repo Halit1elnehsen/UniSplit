@@ -26,6 +26,7 @@ interface HouseholdGateway {
     suspend fun call(name: String, params: JsonObject): JsonObject
 }
 
+@Suppress("TooManyFunctions")
 class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : HouseholdRepository {
 
     override suspend fun getMyHousehold(): HouseholdResult<HouseholdSnapshot> =
@@ -101,6 +102,15 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
         OwnershipTransfer(data.required("household_id"), data.required("new_owner_member_id"))
     }
 
+    override suspend fun leaveHousehold(householdId: String, key: String): HouseholdResult<Unit> =
+        execute(
+            "leave_household",
+            buildJsonObject {
+                put("p_household_id", householdId)
+                put("p_idempotency_key", key)
+            }
+        ) { Unit }
+
     private suspend fun <T> execute(
         method: String,
         params: JsonObject,
@@ -110,7 +120,12 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
         if (response["ok"]?.jsonPrimitive?.contentOrNull == "true") {
             HouseholdResult.Success(decode(response.getValue("data").jsonObject))
         } else {
-            HouseholdResult.Failure(mapError(response["code"]?.jsonPrimitive?.contentOrNull))
+            HouseholdResult.Failure(
+                mapError(
+                    code = response["code"]?.jsonPrimitive?.contentOrNull,
+                    reason = response["reason"]?.jsonPrimitive?.contentOrNull
+                )
+            )
         }
     } catch (_: HttpRequestException) {
         HouseholdResult.Failure(HouseholdError.NetworkUnavailable)
@@ -135,14 +150,19 @@ class RemoteHouseholdRepository(private val gateway: HouseholdGateway) : Househo
     private fun JsonObject.required(key: String): String =
         requireNotNull(this[key]?.jsonPrimitive?.contentOrNull).also { require(it.isNotBlank()) }
 
-    private fun mapError(code: String?): HouseholdError = when (code) {
+    private fun mapError(code: String?, reason: String? = null): HouseholdError = when (code) {
         "NOT_FOUND" -> HouseholdError.NotFound
         "AUTH_REQUIRED" -> HouseholdError.AuthRequired
         "FORBIDDEN" -> HouseholdError.Forbidden
         "INVALID_INPUT" -> HouseholdError.InvalidInput
         "INVALID_INVITATION" -> HouseholdError.InvalidInvitation
         "RATE_LIMITED" -> HouseholdError.RateLimited
-        "MEMBERSHIP_CONFLICT" -> HouseholdError.MembershipConflict
+        "MEMBERSHIP_CONFLICT" -> when (reason) {
+            "OWNER_MUST_TRANSFER" -> HouseholdError.LeaveBlockedOwnerMustTransfer
+            "OPEN_BALANCE" -> HouseholdError.LeaveBlockedOpenBalance
+            "PENDING_SETTLEMENT" -> HouseholdError.LeaveBlockedPendingSettlement
+            else -> HouseholdError.MembershipConflict
+        }
         "IDEMPOTENCY_CONFLICT" -> HouseholdError.IdempotencyConflict
         else -> HouseholdError.Unknown
     }

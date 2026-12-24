@@ -112,6 +112,9 @@ fun FidelityApplication(
     var selectedDebtId by rememberSaveable { mutableStateOf("") }
     var selectedExpenseId by rememberSaveable { mutableStateOf("") }
     var oweTab by rememberSaveable { mutableStateOf(true) }
+    var lastObservedHouseholdId by rememberSaveable {
+        mutableStateOf(state.household?.householdId)
+    }
     var language by rememberSaveable {
         mutableStateOf(
             FidelityLanguage.entries.firstOrNull {
@@ -159,6 +162,14 @@ fun FidelityApplication(
                 R.string.feedback_household_created to FidelityToastType.SUCCESS
             DashboardFeedback.HOUSEHOLD_JOINED ->
                 R.string.feedback_household_joined to FidelityToastType.SUCCESS
+            DashboardFeedback.HOUSEHOLD_LEFT ->
+                R.string.feedback_household_left to FidelityToastType.INFO
+            DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER ->
+                R.string.ui_house_leave_blocked_owner to FidelityToastType.ERROR
+            DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE ->
+                R.string.ui_house_leave_blocked_balance to FidelityToastType.ERROR
+            DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT ->
+                R.string.ui_house_leave_blocked_pending to FidelityToastType.ERROR
             DashboardFeedback.EXPENSE_CREATED ->
                 R.string.feedback_expense_created to FidelityToastType.SUCCESS
             DashboardFeedback.EXPENSE_UPDATED ->
@@ -194,6 +205,20 @@ fun FidelityApplication(
             message = stringResource(messageId),
             type = FidelityToastType.SUCCESS
         )
+    }
+
+    LaunchedEffect(state.household?.householdId, state.isLoading) {
+        if (state.isLoading) return@LaunchedEffect
+        val currentHouseholdId = state.household?.householdId
+        if (lastObservedHouseholdId != currentHouseholdId) {
+            if (lastObservedHouseholdId != null) {
+                selectedCategory = "all"
+                selectedDebtId = ""
+                selectedExpenseId = ""
+                oweTab = true
+            }
+            lastObservedHouseholdId = currentHouseholdId
+        }
     }
 
     LaunchedEffect(state.household?.householdId, state.isLoading, state.error) {
@@ -322,6 +347,15 @@ fun FidelityApplication(
                             onSubmit = actions.onJoinHousehold
                         )
                         FidelityRoute.HOUSE_MANAGE -> household?.let { model ->
+                            val leaveErrorMessage = when (state.leaveErrorFeedback) {
+                                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER ->
+                                    stringResource(R.string.ui_house_leave_blocked_owner)
+                                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE ->
+                                    stringResource(R.string.ui_house_leave_blocked_balance)
+                                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT ->
+                                    stringResource(R.string.ui_house_leave_blocked_pending)
+                                else -> null
+                            }
                             HouseholdManageFidelityScreen(
                                 household = model,
                                 isSubmitting = state.isSubmitting,
@@ -330,8 +364,9 @@ fun FidelityApplication(
                                 onCopyInvitation = actions.onCopyInvitation,
                                 onShareInvitation = actions.onShareInvitation,
                                 onTransferOwnership = actions.onTransferOwnership,
-                                onLeaveHousehold = {},
-                                canLeaveHousehold = false
+                                onLeaveHousehold = actions.onLeaveHousehold,
+                                canLeaveHousehold = true,
+                                leaveErrorMessage = leaveErrorMessage
                             )
                         } ?: UnavailableFidelityScreen()
                         FidelityRoute.DASHBOARD -> DashboardFidelityScreen(

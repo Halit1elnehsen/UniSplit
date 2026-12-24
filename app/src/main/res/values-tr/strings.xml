@@ -137,6 +137,7 @@
     <string name="household_none">Ev yok</string>
     <string name="feedback_household_created">Ev oluşturuldu.</string>
     <string name="feedback_household_joined">Eve katıldınız.</string>
+    <string name="feedback_household_left">Evden ayrıldınız.</string>
     <string name="feedback_expense_created">Gider kaydedildi.</string>
     <string name="feedback_payment_requested">Ödeme talebi gönderildi.</string>
     <string name="feedback_payment_confirmed">Ödeme onaylandı.</string>

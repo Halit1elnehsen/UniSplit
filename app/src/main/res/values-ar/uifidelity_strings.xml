@@ -70,6 +70,12 @@
     <string name="ui_house_admin_only_invite">إنشاء ومشاركة رمز الدعوة متاح لمشرف المنزل فقط.</string>
     <string name="ui_house_transfer_admin">نقل الإدارة</string>
     <string name="ui_house_leave">مغادرة المنزل</string>
+    <string name="ui_house_leave_confirm_title">تأكيد مغادرة المنزل</string>
+    <string name="ui_house_leave_confirm_desc">هل أنت متأكد من رغبتك في مغادرة هذا المنزل؟ سيبقى السجل المالي السابق محفوظاً.</string>
+    <string name="ui_house_leave_confirm_solo_owner_desc">أنت العضو النشط الوحيد. عند المغادرة سيتم أرشفة المنزل مع الحفاظ على السجل المالي.</string>
+    <string name="ui_house_leave_blocked_owner">يجب نقل صلاحية المشرف إلى عضو آخر قبل مغادرة المنزل.</string>
+    <string name="ui_house_leave_blocked_balance">لا يمكنك مغادرة المنزل بينما لديك ديون أو مستحقات غير مسوّاة.</string>
+    <string name="ui_house_leave_blocked_pending">لا يمكنك مغادرة المنزل بينما لديك دفعة معلّقة بانتظار التأكيد.</string>
     <string name="ui_house_transfer_confirm_title">تأكيد نقل صلاحية المشرف</string>
     <string name="ui_house_transfer_confirm_desc">عند نقل صلاحية المشرف إلى %1$s ستصبح عضواً عادياً.</string>
 

@@ -76,6 +76,10 @@ enum class ExpenseEntryMode {
 enum class DashboardFeedback {
     HOUSEHOLD_CREATED,
     HOUSEHOLD_JOINED,
+    HOUSEHOLD_LEFT,
+    LEAVE_BLOCKED_OWNER_TRANSFER,
+    LEAVE_BLOCKED_OPEN_BALANCE,
+    LEAVE_BLOCKED_PENDING_SETTLEMENT,
     EXPENSE_CREATED,
     EXPENSE_UPDATED,
     EXPENSE_CANCELLED,
@@ -160,7 +164,8 @@ data class DashboardUiState(
     val availablePaymentMinor: Long = 0L,
     val error: DashboardLoadError? = null,
     val actionError: DashboardLoadError? = null,
-    val feedback: DashboardFeedback? = null
+    val feedback: DashboardFeedback? = null,
+    val leaveErrorFeedback: DashboardFeedback? = null
 )
 
 enum class DashboardLoadError {
@@ -195,6 +200,8 @@ class DashboardViewModel @Inject constructor(
     private var activeSyncJob: Job? = null
     private var pendingResync = false
     private var pendingPullRefresh = false
+    private var householdSessionGeneration = 0L
+    private val householdDataJobs = mutableSetOf<Job>()
     private var activePushToken: String? = null
     private var pendingReceiptRetryTarget: PendingReceiptAttachTarget? = null
     private var activeFormToken: String = UUID.randomUUID().toString()
@@ -255,9 +262,11 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun clear() {
+        householdSessionGeneration += 1
         stopRealtimeSubscription()
         activeSyncJob?.cancel()
         activeSyncJob = null
+        cancelHouseholdDataJobs()
         pendingResync = false
         pendingPullRefresh = false
         boundUserId = null
@@ -371,7 +380,18 @@ class DashboardViewModel @Inject constructor(
     override fun onCleared() {
         stopRealtimeSubscription()
         activeSyncJob?.cancel()
+        cancelHouseholdDataJobs()
         super.onCleared()
+    }
+
+    private fun trackHouseholdDataJob(job: Job) {
+        householdDataJobs += job
+        job.invokeOnCompletion { householdDataJobs.remove(job) }
+    }
+
+    private fun cancelHouseholdDataJobs() {
+        householdDataJobs.toList().forEach { it.cancel() }
+        householdDataJobs.clear()
     }
 
     fun refresh() {
@@ -957,7 +977,7 @@ class DashboardViewModel @Inject constructor(
             ) {
                 is HouseholdResult.Success -> {
                     operationKeys.remove("transfer-ownership")
-                    mutableState.update { it.copy(feedback = null) }
+                    mutableState.update { it.copy(feedback = null, leaveErrorFeedback = null) }
                     refresh()
                 }
                 is HouseholdResult.Failure -> fail(result.error.toLoadError())
@@ -965,25 +985,115 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    fun loadExpenseRevisions(expenseId: String) {
-        val snapshot = mutableState.value
-        val householdId = snapshot.household?.householdId ?: return
-        if (snapshot.expenseRevisionHistory.containsKey(expenseId) ||
-            snapshot.expenses.none { it.expenseId == expenseId }
-        ) {
-            return
-        }
-        viewModelScope.launch {
-            when (val result = expenseRepository.getExpenseRevisions(householdId, expenseId)) {
-                is ExpenseResult.Success -> mutableState.update {
-                    it.copy(
-                        expenseRevisionHistory =
-                        it.expenseRevisionHistory + (expenseId to result.value)
-                    )
+    fun leaveHousehold() {
+        val household = mutableState.value.household ?: return fail()
+        val opName = "leave-household-${household.householdId}"
+        mutate {
+            mutableState.update { it.copy(leaveErrorFeedback = null) }
+            when (
+                val result = householdRepository.leaveHousehold(
+                    household.householdId,
+                    keyFor(opName)
+                )
+            ) {
+                is HouseholdResult.Success -> {
+                    operationKeys.remove(opName)
+                    handleLeaveHouseholdSuccess()
                 }
-                is ExpenseResult.Failure -> fail(result.error.toLoadError())
+                is HouseholdResult.Failure -> handleLeaveHouseholdFailure(opName, result.error)
             }
         }
+    }
+
+    private fun handleLeaveHouseholdSuccess() {
+        householdSessionGeneration += 1
+        stopRealtimeSubscription()
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        cancelHouseholdDataJobs()
+        pendingResync = false
+        pendingPullRefresh = false
+        operationKeys.clear()
+        pendingReceiptRetryTarget = null
+        activeFormToken = UUID.randomUUID().toString()
+        pendingEarlyDelivery?.let { ReceiptImageProcessor.deleteFileQuietly(it.persistedFilePath) }
+        pendingEarlyDelivery = null
+        ReceiptImageProcessor.deleteFileQuietly(draftStore.clearDraft())
+        draftStore.clearPendingPickSession()
+        draftStore.clearMutationKey()
+        mutableState.update { old ->
+            DashboardUiState(
+                userId = old.userId,
+                userEmail = old.userEmail,
+                route = DashboardRoute.HOME,
+                feedback = DashboardFeedback.HOUSEHOLD_LEFT
+            )
+        }
+    }
+
+    private fun handleLeaveHouseholdFailure(opName: String, error: HouseholdError) {
+        if (error in setOf(
+                HouseholdError.LeaveBlockedOwnerMustTransfer,
+                HouseholdError.LeaveBlockedOpenBalance,
+                HouseholdError.LeaveBlockedPendingSettlement,
+                HouseholdError.MembershipConflict,
+                HouseholdError.IdempotencyConflict
+            )
+        ) {
+            operationKeys.remove(opName)
+        }
+        when (error) {
+            HouseholdError.LeaveBlockedOwnerMustTransfer -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_OWNER_TRANSFER
+            )
+            HouseholdError.LeaveBlockedOpenBalance -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_OPEN_BALANCE
+            )
+            HouseholdError.LeaveBlockedPendingSettlement -> failLeave(
+                DashboardFeedback.LEAVE_BLOCKED_PENDING_SETTLEMENT
+            )
+            else -> fail(error.toLoadError())
+        }
+    }
+
+    private fun failLeave(reason: DashboardFeedback) {
+        mutableState.update {
+            it.copy(
+                actionError = DashboardLoadError.GENERAL,
+                feedback = reason,
+                leaveErrorFeedback = reason
+            )
+        }
+    }
+
+    fun loadExpenseRevisions(expenseId: String) {
+        val snapshot = mutableState.value
+        val householdId = snapshot.household?.householdId
+        val currentUser = boundUserId
+        val alreadyLoadedOrMissing = snapshot.expenseRevisionHistory.containsKey(expenseId) ||
+            snapshot.expenses.none { it.expenseId == expenseId }
+        if (householdId == null || currentUser == null || alreadyLoadedOrMissing) {
+            return
+        }
+        val expectedGeneration = householdSessionGeneration
+        val job = viewModelScope.launch {
+            val result = expenseRepository.getExpenseRevisions(householdId, expenseId)
+            val stillValid = boundUserId == currentUser &&
+                householdSessionGeneration == expectedGeneration &&
+                mutableState.value.household?.householdId == householdId
+            if (stillValid) {
+                when (result) {
+                    is ExpenseResult.Success -> mutableState.update {
+                        it.copy(
+                            expenseRevisionHistory =
+                            it.expenseRevisionHistory + (expenseId to result.value)
+                        )
+                    }
+                    is ExpenseResult.Failure -> fail(result.error.toLoadError())
+                }
+            }
+        }
+        trackHouseholdDataJob(job)
     }
 
     fun onExpenseAmountChanged(value: String) {
@@ -1152,16 +1262,26 @@ class DashboardViewModel @Inject constructor(
 
     fun loadReceiptImage(storagePath: String) {
         val trimmed = storagePath.trim()
-        val currentUser = boundUserId ?: return
-        if (trimmed.isEmpty() || mutableState.value.loadedReceipts.containsKey(trimmed)) return
-        viewModelScope.launch {
+        val currentUser = boundUserId
+        val householdId = mutableState.value.household?.householdId
+        val invalidOrCached = trimmed.isEmpty() ||
+            mutableState.value.loadedReceipts.containsKey(trimmed)
+        if (currentUser == null || householdId == null || invalidOrCached) {
+            return
+        }
+        val expectedGeneration = householdSessionGeneration
+        val job = viewModelScope.launch {
             val result = expenseRepository.downloadReceipt(trimmed)
-            if (result is ExpenseResult.Success && boundUserId == currentUser) {
+            val stillValid = boundUserId == currentUser &&
+                householdSessionGeneration == expectedGeneration &&
+                mutableState.value.household?.householdId == householdId
+            if (result is ExpenseResult.Success && stillValid) {
                 mutableState.update {
                     it.copy(loadedReceipts = it.loadedReceipts + (trimmed to result.value))
                 }
             }
         }
+        trackHouseholdDataJob(job)
     }
 
     @Suppress("ReturnCount")
@@ -1264,6 +1384,11 @@ class DashboardViewModel @Inject constructor(
             return fail()
         }
         val dateIso = snapshot.expenseDateIso.ifBlank { AppTime.today().toString() }
+        val resolvedPayerId = snapshot.expensePayerMemberId.ifBlank { household.currentMemberId }
+        val resolvedCategoryId = snapshot.expenseCategoryId.ifBlank {
+            snapshot.categories.firstOrNull()?.id.orEmpty()
+        }
+        if (resolvedPayerId.isBlank() || resolvedCategoryId.isBlank()) return fail()
         val editingId = snapshot.editingExpenseId
         val editingVersion = snapshot.editingExpectedVersion
         mutate {
@@ -1276,8 +1401,8 @@ class DashboardViewModel @Inject constructor(
                         householdId = household.householdId,
                         expenseId = editingId,
                         expectedVersion = editingVersion,
-                        payerMemberId = snapshot.expensePayerMemberId,
-                        categoryId = snapshot.expenseCategoryId,
+                        payerMemberId = resolvedPayerId,
+                        categoryId = resolvedCategoryId,
                         amount = MinorAmount(amountMinor),
                         expenseDateIso = dateIso,
                         splitMode = splitMode,
@@ -1301,8 +1426,8 @@ class DashboardViewModel @Inject constructor(
                 expenseRepository.createExpense(
                     CreateExpenseRequest(
                         householdId = household.householdId,
-                        payerMemberId = snapshot.expensePayerMemberId,
-                        categoryId = snapshot.expenseCategoryId,
+                        payerMemberId = resolvedPayerId,
+                        categoryId = resolvedCategoryId,
                         amount = MinorAmount(amountMinor),
                         expenseDateIso = dateIso,
                         splitMode = splitMode,
